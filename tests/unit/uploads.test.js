@@ -218,6 +218,9 @@ test('a file chosen or dropped itself is read whatever its name; a folder\'s fil
   const read = async (source) => offerStagedUploads([{ id: 1, result: await readUploadSource(source) }]).entries.map(({ dbId }) => dbId);
   const zipped = zipOf('db.json', database('zipped'));
   assert.deepEqual(await read({ kind: 'file', name: 'db.zip', file: file('db.zip', zipped) }), ['zipped']);
+  // A database list zipped under a plain .zip name, as downloader_bazset.zip is.
+  const zippedList = zipOf('downloader.ini', '[bazset]\ndb_url = https://example.com/bazset/db.json.zip\n');
+  assert.deepEqual(await read({ kind: 'file', name: 'downloader_bazset.zip', file: file('downloader_bazset.zip', zippedList) }), ['bazset']);
   assert.deepEqual(await read({ kind: 'file', name: 'database', entry: fileEntry('/database', JSON.stringify(database('bare'))) }), ['bare']);
   assert.deepEqual(await read({ kind: 'folder', name: 'dbs', entry: directoryEntry('/dbs', [fileEntry('/dbs/db.zip', zipped)]) }), []);
   // A list named as a database is not one inside a folder.
