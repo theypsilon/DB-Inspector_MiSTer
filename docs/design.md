@@ -26,7 +26,7 @@ The app is meant to run entirely in the browser, including on GitHub Pages, with
 - Let users preview Downloader-style filter behavior against an inspected database.
 - Let users combine several databases to inspect them together, with the paths they share listed as collisions.
 - Let users choose several databases at once, in the catalog and in database lists.
-- Let users upload several files, or whole folders, and choose among the databases they hold.
+- Let users upload files and whole folders, in as many drops as they need, and choose among the databases they hold.
 - Offer a light and a dark theme that follow the system's setting, unless the visitor picks one from the menu in the page's top corner.
 - Let users browse what the databases would install, one folder at a time, as a file explorer shows a drive.
 - Let users choose FILTER terms from the tags of the databases, beside FILTER.
@@ -182,13 +182,20 @@ Several databases can be inspected together, as Downloader would install them si
 - A selection of one database follows the single-database flows, including the FILTER replacement question for list entries. Several databases opened alone start a new session: the chosen `[mister]` filter, or else the current FILTER, is the shared filter, and each list section's filter is that database's own, as written. Combining adds only the selected databases that are not loaded yet, each with the filter its list gives it, resolved. A selection that ends up with one database shows it alone.
 - Selections are fetched six at a time, with progress. Failed loads are reported by URL, and a database whose `db_id` another selected database has is left out with an error.
 
-### 10. Uploading Several Files Or Folders
+### 10. Uploading Files And Folders
 
-- One chosen or dropped file opens as before. Several files, chosen or dropped, or any dropped folder (walked recursively) are read first and their databases offered in the upload picker. Folders can only be dropped: there is no folder chooser.
-- Only `.ini`, `.json` and `.json.zip` files are read, and only lists with a database and databases that Downloader would accept are kept; everything else is skipped without a word. When nothing is left, the user is told no databases were found.
-- Identical files (same content) are read once. Entries are listed by path, and show where they came from: the file name, or the path inside the dropped folder. The first database of each `db_id` is selected.
-- The `[mister]` filters of the lists among the files can be applied: one with a checkbox, several with a choice of one or none.
-- With databases loaded, they stay while the uploads are read and chosen, as with database lists.
+Uploads add up before they open, as upload areas of other web services do: files chosen and files and folders dropped, in as many goes as needed, wait in the Upload card, each read with its progress, until Open opens them together. Before, every choice or drop opened at once: one file opened, and several files or a folder replaced any choice still waiting, so databases spread over several folders could not be opened together without a database list.
+
+- Each file and each folder chosen or dropped is an item of the card's list (`StagedUploads`, under the drop area, whose text then asks for more): its kind, name and size, a bar that fills as it is read, what it holds, and a button that removes it. Below it, Add files (the file chooser), Clear, and Open, which says what it will open. Folders can only be dropped: there is no folder chooser. While files are listed, the cards beside the Upload card keep their own heights.
+- Items are read one at a time, in the order they were added (`readUploadSource` in `uploads.js`): a file a slice at a time, its bar filling with the bytes read, then "Checking…" while its content is read for databases; a folder is first walked (the bar sweeping, with how many files were looked at), then its files are read, the bar filling with all their bytes. Each row then says what the item holds: "1 database", "Database list with 3 databases", "5 databases in 7 files", "Already added" (its content is in an earlier item), "Not a database Downloader would accept", "No database files", or "Could not be read". Open waits until every item is read.
+- A folder's files are read only with a list's or a database's name (`.ini`, `.json`, `.json.zip`), and count only as what their name says; a file chosen or dropped itself is read whatever its name (a `db.zip` too). Only lists with a database and databases that Downloader would accept are offered.
+- Identical content (the same digest) is offered once, from the first item that holds it. Entries are listed in the order their items were added, a folder's by path, and show where they came from: the file name, or the path inside the dropped folder.
+- Open (`openUploads` in the model, by what `describeStagedUploads` says):
+  - A single file opens as one file always has (`openFile`): alone, or asking whether to combine, its list's own picker when it holds several databases, a FILTER question, or why it cannot be opened. A file Downloader would not accept still opens alone ("Open anyway"), with its issues listed, for database authors.
+  - The only database found in several items opens at once, as if chosen in the picker.
+  - More are offered in the upload picker ("Open 5 databases…"), the first database of each `db_id` selected, with the `[mister]` filters of the lists among them: one with a checkbox, several with a choice of one or none. Closing the picker goes back to the list, which stays until a selection from it opens (cancelling the question about combining keeps it too); no panel stands in for the picker.
+  - The list empties once its databases open. Removing an item gives the focus to the one in its place; once the list is empty, Choose files takes it.
+- With databases loaded, they stay while uploads are added and read, and while their databases are chosen, as with database lists. Uploads read like this, rather than at once like a fetched URL, because they can come in many drops; once opened, they follow the same questions as any other source.
 
 ### 11. The App Model And Its Binding To React
 

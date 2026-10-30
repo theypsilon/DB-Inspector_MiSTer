@@ -102,6 +102,7 @@ export default function App() {
     catalogModalOpen,
     runtimeCatalog,
     prompt,
+    uploads,
   } = state;
   const inspection = selectInspection(state);
   const isCombined = selectIsCombined(state);
@@ -141,7 +142,7 @@ export default function App() {
     setTermsDialog({ target, search, key: termsKeyRef.current });
     writeLinkAnchor(buildTermsAnchor(target === 'main' ? null : target, search));
   }, []);
-  const dropzone = useFileDropzone(model.openDrop);
+  const dropzone = useFileDropzone(model.addDrop);
   const handleDatabaseDetailedChange = useCallback((next) => {
     startTransition(() => {
       setDatabaseDetailed(next);
@@ -479,7 +480,11 @@ export default function App() {
       <SourceLoaders
         dropzone={dropzone}
         fileInputRef={fileInputRef}
-        onFilesChosen={model.openChosenFiles}
+        onFilesChosen={model.addChosenFiles}
+        uploads={uploads}
+        onRemoveUpload={model.removeUpload}
+        onClearUploads={model.clearUploads}
+        onOpenUploads={model.openUploads}
         databaseUrl={databaseUrl}
         onDatabaseUrlChange={model.setDatabaseUrl}
         onFetchSubmit={loadUrl}
@@ -499,7 +504,8 @@ export default function App() {
           </section>
         ) : null}
 
-        {choice ? <ChoicePanel choice={choice} onBrowseEntries={model.openChoicePicker} /> : null}
+        {/* Uploads wait in the Upload card instead (see SourceLoaders). */}
+        {choice && choice.kind !== 'upload' ? <ChoicePanel choice={choice} onBrowseEntries={model.openChoicePicker} /> : null}
 
         {combinedView ? (
           <>

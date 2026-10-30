@@ -1,18 +1,27 @@
 import { createRef } from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import SourceLoaders from '../../src/components/SourceLoaders.jsx';
+import { readUploadSource } from '../../src/lib/uploads.js';
 import ChoicePanel from '../../src/components/ChoicePanel.jsx';
 import ErrorPanel from '../../src/components/ErrorPanel.jsx';
 import FindBar from '../../src/components/FindBar.jsx';
 import { text } from './support.js';
 
 function renderLoaders(props = {}) {
-  const handlers = { onFilesChosen: vi.fn(), onDatabaseUrlChange: vi.fn(), onFetchSubmit: vi.fn((event) => event.preventDefault()), onBrowseCatalog: vi.fn() };
+  const handlers = {
+    onFilesChosen: vi.fn(),
+    onRemoveUpload: vi.fn(),
+    onClearUploads: vi.fn(),
+    onOpenUploads: vi.fn(),
+    onDatabaseUrlChange: vi.fn(),
+    onFetchSubmit: vi.fn((event) => event.preventDefault()),
+    onBrowseCatalog: vi.fn(),
+  };
   const fileInputRef = createRef();
-  render(
+  const { rerender } = render(
     <SourceLoaders
       dropzone={{ isDragActive: false, isDropPulseActive: false, dropzoneProps: {} }}
       fileInputRef={fileInputRef}
@@ -25,7 +34,31 @@ function renderLoaders(props = {}) {
       {...props}
     />,
   );
-  return { ...handlers, fileInputRef, user: userEvent.setup() };
+  return { ...handlers, fileInputRef, rerenderWith: rerender, user: userEvent.setup() };
+}
+
+// The loaders with uploads waiting in the Upload card, rendered again with others by `rerender`.
+function renderStaged(uploads) {
+  const result = renderLoaders({ uploads });
+  const { onFilesChosen, onRemoveUpload, onClearUploads, onOpenUploads, onDatabaseUrlChange, onFetchSubmit, onBrowseCatalog, fileInputRef } = result;
+  const handlers = { onFilesChosen, onRemoveUpload, onClearUploads, onOpenUploads, onDatabaseUrlChange, onFetchSubmit, onBrowseCatalog };
+  return {
+    ...result,
+    rerender: (next) =>
+      result.rerenderWith(
+        <SourceLoaders
+          dropzone={{ isDragActive: false, isDropPulseActive: false, dropzoneProps: {} }}
+          fileInputRef={fileInputRef}
+          databaseUrl=""
+          catalogReady
+          catalogCount={165}
+          catalogStatus="ready"
+          catalogError=""
+          uploads={next}
+          {...handlers}
+        />,
+      ),
+  };
 }
 
 describe('the ways to open a database', () => {
@@ -35,7 +68,8 @@ describe('the ways to open a database', () => {
     expect(input.multiple).toBe(true);
     expect(document.querySelector('input[webkitdirectory]')).toBeNull();
     expect(screen.queryByRole('button', { name: /choose a folder/i })).toBeNull();
-    expect(text(document.querySelector('.dropzone'))).toContain('Drop several files or whole folders to choose among their databases.');
+    expect(text(document.querySelector('.dropzone'))).toContain('Drop files and whole folders, as many times as you need, then open them together.');
+    expect(document.querySelector('.staged-uploads')).toBeNull();
 
     // The button chooses files, and so does a click on the area that takes drops.
     const clicked = vi.spyOn(fileInputRef.current, 'click');
@@ -49,6 +83,74 @@ describe('the ways to open a database', () => {
     expect(onFilesChosen).toHaveBeenCalledWith(files);
     // The input is emptied, so the same files can be chosen again.
     expect(input.value).toBe('');
+  });
+
+  test('chosen and dropped files wait in the card, each with a bar that fills as it is read, until Open opens them', async () => {
+    const database = (dbId) => JSON.stringify({ db_id: dbId, timestamp: 1, files: {}, folders: {} });
+    const done = async (id, name, content) => {
+      const result = await readUploadSource({ kind: 'file', name, file: new File([content], name) });
+      return { id, kind: 'file', name, phase: 'done', visited: 0, read: result.size, total: result.size, files: 1, result };
+    };
+    const alpha = await done(1, 'alpha.json', database('alpha'));
+    const reading = { id: 2, kind: 'file', name: 'big.json.zip', phase: 'reading', visited: 0, read: 1536, total: 4096, files: 1, result: null };
+    const folder = { id: 3, kind: 'folder', name: 'more', phase: 'listing', visited: 40, read: 0, total: 0, files: 0, result: null };
+    const { user, fileInputRef, onRemoveUpload, onClearUploads, onOpenUploads, rerender } = renderStaged([alpha, reading, folder]);
+
+    // The area that takes drops asks for more, and the card stops stretching its neighbours.
+    expect(screen.getByText('Drop more files or folders here')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Choose files' })).toBeNull();
+    expect(document.querySelector('.loader-grid').classList.contains('loader-grid-staging')).toBe(true);
+
+    const list = screen.getByRole('list', { name: 'Files and folders to open' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((row) => [...row.querySelectorAll('.staged-upload-kind, .staged-upload-name, .staged-upload-size, .staged-upload-status')].map(text))).toEqual([
+      ['FILE', 'alpha.json', `${alpha.result.size} B`, '1 database'],
+      ['FILE', 'big.json.zip', '4.0 KB', 'Reading… 37%'],
+      ['DIR', 'more', 'Looking inside… 40 files'],
+    ]);
+    expect(rows.map((row) => row.className)).toEqual(['staged-upload staged-upload-ok', 'staged-upload staged-upload-busy', 'staged-upload staged-upload-busy']);
+    const bars = within(list).getAllByRole('progressbar');
+    expect(bars.map((bar) => [bar.getAttribute('aria-label'), bar.getAttribute('aria-valuenow'), bar.hasAttribute('data-indeterminate')])).toEqual([
+      ['Reading alpha.json', '100', false],
+      ['Reading big.json.zip', '37', false],
+      ['Reading more', null, true],
+    ]);
+    expect(bars[1].querySelector('.staged-upload-fill').style.getPropertyValue('--progress')).toBe('0.37');
+    expect(text(document.querySelector('.staged-uploads .sr-only'))).toBe('Reading 2 items…');
+
+    // Nothing opens while items are read; each can be removed, all cleared, and more added.
+    const open = screen.getByRole('button', { name: 'Reading files…' });
+    expect(open.disabled).toBe(true);
+    await user.click(within(rows[1]).getByRole('button', { name: 'Remove big.json.zip' }));
+    expect(onRemoveUpload).toHaveBeenCalledWith(2);
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(onClearUploads).toHaveBeenCalledTimes(1);
+    const clicked = vi.spyOn(fileInputRef.current, 'click');
+    await user.click(screen.getByRole('button', { name: 'Add files' }));
+    expect(clicked).toHaveBeenCalledTimes(1);
+
+    // Read, Open says what it opens.
+    rerender([alpha, await done(4, 'beta.json', database('beta'))]);
+    expect(text(document.querySelector('.staged-uploads .sr-only'))).toBe('2 databases in 2 items, ready to open.');
+    await user.click(screen.getByRole('button', { name: 'Open 2 databases…' }));
+    expect(onOpenUploads).toHaveBeenCalledTimes(1);
+  });
+
+  test('removing an item gives the focus to the one in its place, and once none is left, to Choose files', async () => {
+    const item = (id, name) => ({ id, kind: 'file', name, phase: 'waiting', visited: 0, read: 0, total: 0, files: 0, result: null });
+    const [a, b, c] = [item(1, 'a.json'), item(2, 'b.json'), item(3, 'c.json')];
+    const { user, onRemoveUpload, rerender } = renderStaged([a, b, c]);
+
+    await user.click(screen.getByRole('button', { name: 'Remove b.json' }));
+    expect(onRemoveUpload).toHaveBeenCalledWith(2);
+    rerender([a, c]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove c.json' }));
+    await user.click(screen.getByRole('button', { name: 'Remove c.json' }));
+    rerender([a]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove a.json' }));
+    await user.click(screen.getByRole('button', { name: 'Remove a.json' }));
+    rerender([]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Choose files' }));
   });
 
   test('Fetch takes the URL typed in its box', async () => {

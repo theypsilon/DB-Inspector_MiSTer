@@ -7,7 +7,7 @@ import CatalogPickerModal from '../../src/components/modals/CatalogPickerModal.j
 import SourcePickerModal from '../../src/components/modals/SourcePickerModal.jsx';
 import { loadDatabaseSourceBytes } from '../../src/lib/database.js';
 import { UPDATE_ALL_DEFAULT_DATABASES, buildListChoice, buildUploadChoice } from '../../src/lib/selection.js';
-import { hashContent, scanUploads } from '../../src/lib/uploads.js';
+import { hashContent, offerStagedUploads, readUploadSource } from '../../src/lib/uploads.js';
 import { text } from './support.js';
 
 const defaultUrl = (dbId) => UPDATE_ALL_DEFAULT_DATABASES.find((database) => database.dbId === dbId).dbUrl;
@@ -237,9 +237,17 @@ describe('the picker of a database list', () => {
 describe('the picker of uploaded files', () => {
   const file = (path, content) => ({ file: new File([typeof content === 'string' ? content : JSON.stringify(content)], path.split('/').at(-1)), path });
   const database = (dbId) => ({ db_id: dbId, v: 1, timestamp: 1, files: {}, folders: {} });
+  // The choice the Upload card's Open offers for these files, each an item of its own.
+  const uploadChoice = async (files) => {
+    const items = [];
+    for (const [id, { file: chosen, path }] of files.entries()) {
+      items.push({ id, result: await readUploadSource({ kind: 'file', name: path, file: chosen }) });
+    }
+    return buildUploadChoice(offerStagedUploads(items));
+  };
 
   test('names each database by where it came from', async () => {
-    const choice = buildUploadChoice(await scanUploads([file('a.json', database('alpha')), file('b.json', database('beta'))]));
+    const choice = await uploadChoice([file('a.json', database('alpha')), file('b.json', database('beta'))]);
     render(<SourcePickerModal choice={choice} loadedDatabases={[]} onClose={() => {}} onOpenDatabases={() => {}} />);
     const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });
 
@@ -248,7 +256,7 @@ describe('the picker of uploaded files', () => {
   });
 
   test('marks the files whose content is loaded, and Close closes it', async () => {
-    const choice = buildUploadChoice(await scanUploads([file('a.json', database('alpha')), file('fork.json', database('alpha_fork'))]));
+    const choice = await uploadChoice([file('a.json', database('alpha')), file('fork.json', database('alpha_fork'))]);
     const loaded = { inspection: { source: { sourceKind: 'upload', sourceLabel: 'old.json', contentHash: await hashContent(strToU8(JSON.stringify(database('alpha')))) } } };
     const onClose = vi.fn();
     render(<SourcePickerModal choice={choice} loadedDatabases={[loaded]} onClose={onClose} onOpenDatabases={() => {}} />);
@@ -263,9 +271,10 @@ describe('the picker of uploaded files', () => {
   });
 
   test('names the list whose [mister] filter it offers', async () => {
-    const choice = buildUploadChoice(
-      await scanUploads([file('a.json', database('alpha')), file('list.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n')]),
-    );
+    const choice = await uploadChoice([
+      file('a.json', database('alpha')),
+      file('list.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n'),
+    ]);
     render(<SourcePickerModal choice={choice} loadedDatabases={[]} onClose={() => {}} onOpenDatabases={() => {}} />);
     const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });
 
@@ -274,12 +283,10 @@ describe('the picker of uploaded files', () => {
   });
 
   test('lets one of several [mister] filters, or none, apply', async () => {
-    const choice = buildUploadChoice(
-      await scanUploads([
-        file('lists/a/downloader.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n'),
-        file('lists/b/other.ini', '[mister]\nfilter=console\n\n[alpha_list]\ndb_url=https://example.com/alpha.json\n'),
-      ]),
-    );
+    const choice = await uploadChoice([
+      file('lists/a/downloader.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n'),
+      file('lists/b/other.ini', '[mister]\nfilter=console\n\n[alpha_list]\ndb_url=https://example.com/alpha.json\n'),
+    ]);
     const onOpenDatabases = vi.fn();
     render(<SourcePickerModal choice={choice} loadedDatabases={[]} onClose={() => {}} onOpenDatabases={onOpenDatabases} />);
     const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });

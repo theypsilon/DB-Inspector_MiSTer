@@ -1,7 +1,11 @@
-import { readUploadCandidate } from './database.js';
+import { formatBytes, readUploadCandidate } from './database.js';
+import { countOf } from './selection.js';
 
-// Several files, or whole folders, uploaded at once. Only database lists (`.ini`) and databases
-// (`.json`, `.json.zip`) that Downloader would accept are kept; every other file is skipped.
+// Files and whole folders uploaded to be opened together. They wait in the Upload card, one item
+// for each file and each folder chosen or dropped, each read in turn with its progress, until Open
+// opens what they hold (see the app model). Only database lists (`.ini`) and databases that
+// Downloader would accept are offered; a folder's files are read only with those names
+// (`.ini`, `.json`, `.json.zip`), while a file chosen or dropped itself is read whatever its name.
 
 const UPLOAD_SUFFIXES = ['.ini', '.json', '.json.zip'];
 
@@ -10,9 +14,33 @@ export function isUploadCandidateName(name) {
   return UPLOAD_SUFFIXES.some((suffix) => lowerName.endsWith(suffix));
 }
 
-// The files of a file input, by name.
-export function listChosenFiles(fileList) {
-  return [...fileList].map((file) => ({ file, path: file.name }));
+/**
+ * An item of the Upload card's list: a file or a folder to read, from a FileSystemEntry when it was
+ * dropped (`entry`) or as a file (`file`).
+ * @typedef {{ kind: 'file' | 'folder', name: string, entry?: any, file?: File }} UploadSource
+ */
+
+/**
+ * The items chosen files add: one for each file.
+ * @param {Iterable<File>} files
+ * @returns {UploadSource[]}
+ */
+export function sourcesFromChosenFiles(files) {
+  return [...files].map((file) => ({ kind: 'file', name: file.name, file }));
+}
+
+/**
+ * The items a drop adds: one for each file and each folder dropped, or for each file when the
+ * browser cannot list folders.
+ * @param {{ entries: any[] | null, files: File[] }} drop
+ * @returns {UploadSource[]}
+ */
+export function sourcesFromDrop({ entries, files }) {
+  if (entries) {
+    return entries.map((entry) => ({ kind: entry.isDirectory ? 'folder' : 'file', name: entry.name, entry }));
+  }
+
+  return files.map((file) => ({ kind: 'file', name: file.name, file }));
 }
 
 // What a drop holds. Runs during the drop event, since the browser empties the drop data after it.
@@ -22,15 +50,6 @@ export function captureDrop(dataTransfer) {
   const entries = items.map((item) => item.webkitGetAsEntry?.() ?? null);
   const files = [...(dataTransfer?.files ?? [])];
   return entries.length && entries.every(Boolean) ? { entries, files } : { entries: null, files };
-}
-
-// A drop of a single file is opened like a chosen file; anything else is a set of uploads.
-export function isSingleFileDrop({ entries, files }) {
-  return entries ? entries.length === 1 && entries[0].isFile : files.length === 1;
-}
-
-export function readSingleDroppedFile({ entries, files }) {
-  return files[0] ? Promise.resolve(files[0]) : readFileEntry(entries[0]);
 }
 
 // How often walking a dropped folder reports how many files it has gone through.
@@ -95,35 +114,63 @@ async function readDirectoryEntries(directory) {
   }
 }
 
-// Reads uploaded files ({ file, path }) and lists the databases they offer, in path order: each
-// database file, and each entry of each database list, with the path it came from. Identical files
-// are read once. `misterOptions` are the lists' [mister] filters.
+// How much of a file is read at a time, so its progress can be told.
+const READ_CHUNK_BYTES = 1 << 20;
+
 /**
- * @param {{ file: File, path: string }[]} files
- * @param {{ onProgress?: (read: number, total: number) => void }} [options]
+ * A file's bytes, read a slice at a time; `onBytes` gets how many are read so far.
+ * @param {File} file
+ * @param {(read: number) => void} [onBytes]
  */
-export async function scanUploads(files, { onProgress = () => {} } = {}) {
-  const candidates = files
-    .filter(({ path }) => isUploadCandidateName(path))
-    .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }));
-  const seenHashes = new Set();
+export async function readFileBytes(file, onBytes = () => {}) {
+  const bytes = new Uint8Array(file.size);
+  for (let offset = 0; offset < file.size; offset += READ_CHUNK_BYTES) {
+    const chunk = new Uint8Array(await file.slice(offset, offset + READ_CHUNK_BYTES).arrayBuffer());
+    bytes.set(chunk, offset);
+    onBytes(offset + chunk.length);
+  }
+  return bytes;
+}
+
+const byPath = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * Reads one uploaded file: its digest, and what it offers (readUploadCandidate), or nothing. A file
+ * found in a folder counts only as what its name says, a list (`.ini`) or a database.
+ * @param {{ file: File, path: string }} upload
+ * @param {{ inFolder?: boolean, onBytes?: (read: number) => void }} [options]
+ */
+async function readUploadRecord({ file, path }, { inFolder = false, onBytes } = {}) {
+  const bytes = await readFileBytes(file, onBytes);
+  const hash = await hashContent(bytes);
+  const candidate = readUploadCandidate(bytes, file.name);
+  const expectedKind = path.toLowerCase().endsWith('.ini') ? 'ini' : 'database';
+  return { file, path, hash, candidate: inFolder && candidate?.kind !== expectedKind ? null : candidate };
+}
+
+/**
+ * What read files offer, in their order: each database file, and each entry of each database
+ * list, with the path it came from; `misterOptions` are the lists' [mister] filters. Content in
+ * `seenHashes`, or offered by an earlier file, is offered once: `duplicates` counts the files left out
+ * for it. `seenHashes` gains what is read.
+ * @param {{ file: File, path: string, hash: string, candidate: any }[]} records
+ * @param {Set<string>} [seenHashes]
+ */
+export function offerUploads(records, seenHashes = new Set()) {
   const entries = [];
   const lists = [];
   const misterOptions = [];
   let fileCount = 0;
+  let duplicates = 0;
 
-  for (const [index, { file, path }] of candidates.entries()) {
-    onProgress(index, candidates.length);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const hash = await hashContent(bytes);
+  for (const { file, path, hash, candidate } of records) {
     if (seenHashes.has(hash)) {
+      duplicates += candidate ? 1 : 0;
       continue;
     }
 
     seenHashes.add(hash);
-    const candidate = readUploadCandidate(bytes, file.name);
-    const expectedKind = path.toLowerCase().endsWith('.ini') ? 'ini' : 'database';
-    if (candidate?.kind !== expectedKind) {
+    if (!candidate) {
       continue;
     }
 
@@ -143,8 +190,136 @@ export async function scanUploads(files, { onProgress = () => {} } = {}) {
     }
   }
 
-  onProgress(candidates.length, candidates.length);
-  return { entries, lists, misterOptions, fileCount };
+  return { entries, lists, misterOptions, fileCount, duplicates };
+}
+
+/**
+ * Reads an item of the Upload card's list. `onProgress` gets `{ visited }` while a folder is walked,
+ * then `{ read, total, files }`: the bytes read of all those to read, and how many files they are.
+ * @param {UploadSource} source
+ * @param {(progress: { visited?: number, read?: number, total?: number, files?: number }) => void} [onProgress]
+ * @returns {Promise<{ size: number, files: number, records: any[] }>}
+ */
+export async function readUploadSource(source, onProgress = () => {}) {
+  if (source.kind === 'folder') {
+    const found = await listDroppedFiles({ entries: [source.entry] }, (visited) => onProgress({ visited }));
+    found.sort(byPath);
+    const total = found.reduce((sum, { file }) => sum + file.size, 0);
+    onProgress({ read: 0, total, files: found.length });
+    const records = [];
+    let before = 0;
+    for (const upload of found) {
+      records.push(await readUploadRecord(upload, { inFolder: true, onBytes: (read) => onProgress({ read: before + read, total, files: found.length }) }));
+      before += upload.file.size;
+    }
+    return { size: total, files: found.length, records };
+  }
+
+  const file = source.file ?? (await readFileEntry(source.entry));
+  onProgress({ read: 0, total: file.size, files: 1 });
+  const record = await readUploadRecord({ file, path: source.name }, { onBytes: (read) => onProgress({ read, total: file.size, files: 1 }) });
+  return { size: file.size, files: 1, records: [record] };
+}
+
+/**
+ * What the items read so far offer together, in the order they were added: content an earlier item
+ * offers is offered once. `byItem` holds, for each item read, the databases it adds and how many of
+ * its files were already there.
+ * @param {{ id: number, result: { records: any[] } | null }[]} items
+ */
+export function offerStagedUploads(items) {
+  const seenHashes = new Set();
+  const entries = [];
+  const lists = [];
+  const misterOptions = [];
+  let fileCount = 0;
+  const byItem = new Map();
+  for (const item of items) {
+    if (!item.result) {
+      continue;
+    }
+
+    const offer = offerUploads(item.result.records, seenHashes);
+    entries.push(...offer.entries);
+    lists.push(...offer.lists);
+    misterOptions.push(...offer.misterOptions);
+    fileCount += offer.fileCount;
+    byItem.set(item.id, { databases: offer.entries.length, files: offer.fileCount, duplicates: offer.duplicates });
+  }
+
+  return { entries, lists, misterOptions, fileCount, byItem };
+}
+
+/**
+ * What the Upload card shows of its items, and what its Open button does: `file` opens the only
+ * item as a single file always opened (alone or combined, a list's own picker, or why it cannot be
+ * opened); `one` opens the only database found; `choose` offers them all in the picker. A file whose
+ * database Downloader would not accept can still be opened alone ('Open anyway'), with its issues.
+ * @param {{ id: number, kind: 'file' | 'folder', name: string, phase: string, visited: number, read: number, total: number, files: number, result: any }[]} items
+ */
+export function describeStagedUploads(items) {
+  const offer = offerStagedUploads(items);
+  const rows = items.map((item) => describeStagedUpload(item, offer.byItem.get(item.id)));
+  const busy = items.filter(({ phase }) => phase !== 'done' && phase !== 'failed').length;
+  const count = offer.entries.length;
+  const lone = items.length === 1 && items[0].kind === 'file' && items[0].phase === 'done' ? items[0] : null;
+
+  let action;
+  if (busy) {
+    action = { kind: 'busy', label: 'Reading files…', disabled: true };
+  } else if (lone) {
+    action = { kind: 'file', label: count === 0 ? 'Open anyway' : count === 1 ? 'Open database' : `Open ${count} databases…`, disabled: false };
+  } else if (count === 0) {
+    action = { kind: 'none', label: 'No databases to open', disabled: true };
+  } else {
+    action = { kind: count === 1 ? 'one' : 'choose', label: count === 1 ? 'Open database' : `Open ${count} databases…`, disabled: false };
+  }
+
+  const summary = busy
+    ? `Reading ${countOf(busy, 'item')}…`
+    : `${countOf(count, 'database')} in ${countOf(items.length, 'item')}, ready to open.`;
+  return { rows, action, summary, offer };
+}
+
+function describeStagedUpload(item, offered) {
+  const row = { id: item.id, kind: item.kind, name: item.name, size: '', progress: 0, tone: 'busy', status: '' };
+  if (item.phase === 'waiting') {
+    return { ...row, status: 'Waiting' };
+  }
+  if (item.phase === 'listing') {
+    return { ...row, progress: null, status: item.visited ? `Looking inside… ${countOf(item.visited, 'file')}` : 'Looking inside…' };
+  }
+
+  const percent = item.total ? Math.floor((100 * item.read) / item.total) : 0;
+  if (item.phase === 'reading') {
+    // Read, it is checked for databases.
+    const size = item.kind === 'file' ? formatBytes(item.total) : countOf(item.files, 'file');
+    return { ...row, size, progress: percent / 100, status: percent === 100 ? 'Checking…' : `Reading… ${percent}%` };
+  }
+  if (item.phase === 'failed') {
+    return { ...row, progress: 1, tone: 'error', status: 'Could not be read' };
+  }
+
+  const { result } = item;
+  const size = item.kind === 'file' ? formatBytes(result.size) : countOf(result.files, 'file');
+  const done = { ...row, size, progress: 1 };
+  const { databases, files, duplicates } = offered;
+  const already = duplicates ? `, ${countOf(duplicates, 'file')} already added` : '';
+  if (!databases) {
+    if (duplicates) {
+      return { ...done, tone: 'muted', status: 'Already added' };
+    }
+    if (item.kind === 'folder') {
+      return { ...done, tone: 'warn', status: result.files ? 'No databases Downloader would accept' : 'No database files' };
+    }
+    return { ...done, tone: 'warn', status: 'Not a database Downloader would accept' };
+  }
+
+  if (item.kind === 'file') {
+    const list = result.records[0].candidate?.kind === 'ini';
+    return { ...done, tone: 'ok', status: list ? `Database list with ${countOf(databases, 'database')}` : countOf(databases, 'database') };
+  }
+  return { ...done, tone: 'ok', status: `${countOf(databases, 'database')} in ${countOf(files, 'file')}${already}` };
 }
 
 // A digest of a file's content, to recognize identical files. Pages served over plain HTTP have no

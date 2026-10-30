@@ -99,7 +99,7 @@ test('a dropped folder offers the databases of all its folders, one selected per
   assert.ok(app.view.files.includes('fork.rbf'));
 });
 
-test('several lists offer their [mister] filters to choose one from, and a folder always opens the picker', async () => {
+test('several lists offer their [mister] filters to choose one from, and a folder holding one database opens it', async () => {
   const alphaListUrl = GAMMA_URL.replace('gamma.json', 'alpha.json');
   app = await openApp('/', { routes: { ...ROUTES, [alphaListUrl]: { body: database('alpha_list', {}) } } });
 
@@ -120,10 +120,15 @@ test('several lists offer their [mister] filters to choose one from, and a folde
   await picker.open();
   assert.deepEqual(app.view.appliedFilters, ['gammaconsoleshared filter', 'alpha_listconsoleshared filter']);
 
-  // A folder offers its databases even when it holds only one.
-  await app.drop(droppedEntries({ 'single/alpha.json': ALPHA }));
-  assert.equal(app.state.choicePickerOpen, true);
-  assert.deepEqual(app.openChoice().selected, ['alpha (single/alpha.json)']);
+  // A folder holding one database opens it, as the only database found always does: here, asking
+  // first whether to combine it with the loaded ones.
+  await app.addDrop(droppedEntries({ 'single/alpha.json': ALPHA }));
+  assert.deepEqual(app.uploads, { rows: ['single · 1 file · 1 database in 1 file'], open: 'Open database' });
+  await app.openUploads();
+  assert.equal(app.state.choicePickerOpen, false);
+  await app.loadAlone();
+  assert.equal(app.view.heading, 'alpha');
+  assert.deepEqual(app.uploads.rows, []);
 });
 
 test('databases opened together share the chosen [mister] filter, else the current FILTER', async () => {
@@ -176,14 +181,110 @@ test('dropped folders and files are walked the same way, and a single dropped fi
   assert.equal(app.state.choicePickerOpen, false);
 });
 
-test('files without databases say so', async () => {
+test('files without databases say so, and leave nothing to open, but a file alone opens anyway', async () => {
   app = await openApp('/', { routes: ROUTES });
-  await app.upload(file('notes.txt', 'hello'), file('settings.json', { theme: 'dark' }));
-
-  assert.equal(app.errorMessage, 'No databases or database lists were found in your files.');
+  await app.addFiles(file('notes.txt', 'hello'), file('settings.json', { theme: 'dark' }));
+  assert.deepEqual(app.uploads, {
+    rows: ['notes.txt · 5 B · Not a database Downloader would accept', 'settings.json · 16 B · Not a database Downloader would accept'],
+    open: 'No databases to open (disabled)',
+  });
+  await app.openUploads();
   assert.equal(app.prompt, null);
   assert.equal(app.state.choicePickerOpen, false);
-  assert.equal(app.state.catalogModalOpen, false);
+  assert.equal(app.view.heading, null);
+
+  // A file Downloader would not accept still opens alone, as one file always has, with its issues.
+  await app.clearUploads();
+  await app.addFiles(file('no-timestamp.json', { db_id: 'loose_db', files: {}, folders: {} }));
+  assert.equal(app.uploads.open, 'Open anyway');
+  await app.openUploads();
+  assert.equal(app.view.heading, 'loose_db');
+  assert.ok(app.view.issues.length > 0);
+  // And one that is not a database at all says why.
+  await app.addFiles(file('broken.json', '{'));
+  await app.openUploads();
+  assert.match(app.errorMessage, /^Could not parse JSON inside broken\.json/);
+});
+
+test('drops and chosen files add up in the Upload card, each read in turn, until Open offers all their databases', async () => {
+  app = await openApp('/', { routes: ROUTES });
+  await app.addDrop(droppedEntries({ 'more/x/beta.json.zip': BETA_ZIP, 'more/y/alpha-fork.json': ALPHA_FORK, 'more/readme.md': '# More' }));
+  await app.addFiles(file('a.json', ALPHA), file('list.ini', LIST_INI));
+  // The same file again, under another name, adds nothing.
+  await app.addDrop(droppedEntries({ 'copy-of-a.json': ALPHA }));
+  assert.equal(app.view.heading, null);
+  assert.deepEqual(app.uploads, {
+    rows: [
+      `more · 2 files · 2 databases in 2 files`,
+      `a.json · ${JSON.stringify(ALPHA).length} B · 1 database`,
+      `list.ini · ${LIST_INI.length} B · Database list with 1 database`,
+      `copy-of-a.json · ${JSON.stringify(ALPHA).length} B · Already added`,
+    ],
+    open: 'Open 4 databases…',
+  });
+
+  await app.openUploads();
+  const picker = app.openChoice();
+  assert.equal(app.view.choice.title, 'Choose databases from your files');
+  assert.equal(app.view.choice.description, 'Found 4 databases in 4 files.');
+  assert.deepEqual(picker.names, [
+    'beta (more/x/beta.json.zip)',
+    'alpha (more/y/alpha-fork.json)',
+    'alpha (a.json)',
+    'gamma (list.ini)',
+  ]);
+  // One per db_id, the first of each.
+  assert.deepEqual(picker.selected, ['beta (more/x/beta.json.zip)', 'alpha (more/y/alpha-fork.json)', 'gamma (list.ini)']);
+  await picker.open();
+  assert.equal(app.view.heading, '3 combined databases');
+  // Opened, they leave the Upload card.
+  assert.deepEqual(app.uploads.rows, []);
+});
+
+test('closing the picker goes back to the uploads, which stay until a selection from them opens', async () => {
+  app = await openApp('/', { routes: ROUTES });
+  await app.fetch(GAMMA_URL);
+  await app.addFiles(file('a.json', ALPHA), file('b.json', BETA));
+  assert.equal(app.view.heading, 'gamma');
+
+  await app.openUploads();
+  assert.equal(app.state.choicePickerOpen, true);
+  await app.openChoice().close();
+  // No panel stands in for the picker: the uploads are still in the Upload card.
+  assert.equal(app.view.choice, null);
+  assert.equal(app.uploads.rows.length, 2);
+
+  // Cancelling the question about combining leaves them there too.
+  await app.openUploads();
+  await app.openChoice().open();
+  await app.cancelLoad();
+  assert.equal(app.view.heading, 'gamma');
+  assert.equal(app.uploads.rows.length, 2);
+
+  await app.openUploads();
+  await app.openChoice().open();
+  await app.combine();
+  assert.equal(app.view.heading, '3 combined databases');
+  assert.deepEqual(app.uploads.rows, []);
+});
+
+test('uploads can be removed one by one or cleared, and the only database left opens at once', async () => {
+  app = await openApp('/', { routes: ROUTES });
+  await app.addFiles(file('a.json', ALPHA), file('b.json', BETA), file('notes.txt', 'hello'));
+  assert.equal(app.uploads.open, 'Open 2 databases…');
+
+  await app.removeUpload('b.json');
+  assert.deepEqual(app.uploads.rows.map((row) => row.split(' · ')[0]), ['a.json', 'notes.txt']);
+  assert.equal(app.uploads.open, 'Open database');
+  await app.openUploads();
+  assert.equal(app.view.heading, 'alpha');
+  assert.equal(app.state.choicePickerOpen, false);
+  assert.deepEqual(app.uploads.rows, []);
+
+  await app.addFiles(file('b.json', BETA));
+  await app.clearUploads();
+  assert.deepEqual(app.uploads, { rows: [], open: 'No databases to open (disabled)' });
+  assert.equal(app.view.heading, 'alpha');
 });
 
 test('files uploaded while databases are loaded are chosen first, then combined or opened alone', async () => {

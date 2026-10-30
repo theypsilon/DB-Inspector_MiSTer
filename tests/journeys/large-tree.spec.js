@@ -406,8 +406,10 @@ function buildLargeDatabase() {
   };
 }
 
-function upload(page, name, json) {
-  return page.locator('#database-file-input').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
+// Chooses the file, then opens it from the Upload card's list, where chosen files wait.
+async function upload(page, name, json) {
+  await page.locator('#database-file-input').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
+  await page.getByRole('button', { name: 'Open database' }).click();
 }
 
 async function scrollListBy(page, selector, offset) {

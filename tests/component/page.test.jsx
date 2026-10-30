@@ -470,19 +470,53 @@ describe('the page and the app model', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  test('chosen files offer their databases in a picker, which closes to a panel and opens them', async () => {
+  test('chosen files wait in the Upload card, Open offers their databases, and closing the picker goes back to them', async () => {
     const user = openPage('/', {});
     const upload = (dbId) => new File([JSON.stringify(database(dbId))], `${dbId}.json`, { type: 'application/json' });
     await user.upload(document.getElementById('database-file-input'), [upload('alpha'), upload('beta')]);
 
+    const staged = () => screen.queryByRole('list', { name: 'Files and folders to open' });
+    await waitFor(() => expect(within(staged()).getAllByText('1 database')).toHaveLength(2));
+    expect(screen.getByRole('heading', { name: 'No database loaded yet' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Open 2 databases…' }));
     let picker = await screen.findByRole('dialog', { name: 'Choose databases from your files' });
+    // Behind it, no panel stands in for the uploads either.
+    expect(screen.queryByRole('button', { name: 'Browse entries', hidden: true })).toBeNull();
     await user.click(within(picker).getByRole('button', { name: 'Close', exact: true }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByText('Found 2 databases in 2 files. Choose the ones you want to open.')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Browse entries' }));
+    // No panel stands in for the picker: the files are still in the Upload card.
+    expect(screen.queryByRole('button', { name: 'Browse entries' })).toBeNull();
+    expect(within(staged()).getAllByRole('listitem')).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: 'Open 2 databases…' }));
     picker = screen.getByRole('dialog', { name: 'Choose databases from your files' });
     await user.click(within(picker).getByRole('button', { name: 'Open 2 selected databases' }));
     expect(await screen.findByRole('heading', { name: '2 combined databases' })).toBeTruthy();
+    expect(staged()).toBeNull();
+  });
+
+  test('files dropped on the Upload card join its list, where each can be removed, or all cleared', async () => {
+    const user = openPage('/', {});
+    const upload = (dbId) => new File([JSON.stringify(database(dbId))], `${dbId}.json`, { type: 'application/json' });
+    const card = document.querySelector('.dropzone');
+    const drop = (files) => fireEvent.drop(card, { dataTransfer: { items: [], files, types: ['Files'] } });
+    const names = () => [...document.querySelectorAll('.staged-upload-name')].map(text);
+
+    drop([upload('alpha')]);
+    drop([upload('beta'), upload('gamma')]);
+    await waitFor(() => expect(names()).toEqual(['alpha.json', 'beta.json', 'gamma.json']));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open 3 databases…' }).disabled).toBe(false));
+    await user.click(screen.getByRole('button', { name: 'Remove beta.json' }));
+    expect(names()).toEqual(['alpha.json', 'gamma.json']);
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.queryByRole('list', { name: 'Files and folders to open' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose files' })).toBeTruthy();
+
+    // A file alone opens as one always has.
+    drop([upload('delta')]);
+    await user.click(await screen.findByRole('button', { name: 'Open database' }));
+    expect(await screen.findByRole('heading', { name: 'delta' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Files and folders to open' })).toBeNull();
   });
 
   test('a list entry with its own filter asks before replacing FILTER, and each answer does what it says', async () => {

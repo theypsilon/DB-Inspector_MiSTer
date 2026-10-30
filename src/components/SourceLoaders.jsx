@@ -1,3 +1,6 @@
+import { useLayoutEffect, useRef } from 'react';
+import StagedUploads from './StagedUploads.jsx';
+
 // Takes the chosen files out of a file input, then empties it so the same files can be chosen again.
 function takeChosenFiles(input) {
   const files = [...(input.files ?? [])];
@@ -7,11 +10,16 @@ function takeChosenFiles(input) {
 
 // The three ways to open a database: upload, fetch by URL, and the catalog. Each card has the same
 // layout: its heading, a short text, and its action at the bottom, ending in a full-width button.
-// Uploads take files, chosen or dropped, and whole folders, dropped.
+// Uploads take files, chosen or dropped, and whole folders, dropped, as many times as needed: they
+// wait in the card until Open opens them together.
 function SourceLoaders({
   dropzone,
   fileInputRef,
   onFilesChosen,
+  uploads = [],
+  onRemoveUpload,
+  onClearUploads,
+  onOpenUploads,
   databaseUrl,
   onDatabaseUrlChange,
   onFetchSubmit,
@@ -26,13 +34,25 @@ function SourceLoaders({
     fileInputRef.current?.click();
   };
 
+  const staging = uploads.length > 0;
+  // Once the uploads are gone (cleared, removed or opened), Choose files takes the focus they had.
+  const chooseButtonRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const wasStaging = useRef(staging);
+  useLayoutEffect(() => {
+    if (wasStaging.current && !staging && (document.activeElement === document.body || !document.activeElement)) {
+      chooseButtonRef.current?.focus({ preventScroll: true });
+    }
+    wasStaging.current = staging;
+  }, [staging]);
+
   return (
-    <section className="loader-grid">
+    <section className={staging ? 'loader-grid loader-grid-staging' : 'loader-grid'}>
       <section
         className={[
           'panel',
           'dropzone',
           'source-card',
+          staging ? 'dropzone-staging' : '',
           dropzone.isDragActive ? 'dropzone-active' : '',
           dropzone.isDropPulseActive ? 'dropzone-drop-feedback' : '',
         ]
@@ -46,16 +66,26 @@ function SourceLoaders({
         </div>
         <p className="helper-copy">
           Database files (<code>.json</code>), drop-in databases (<code>.ini</code>) and <code>downloader.ini</code>,
-          zipped or not. Drop several files or whole folders to choose among their databases.
+          zipped or not. Drop files and whole folders, as many times as you need, then open them together.
         </p>
         <div className="source-card-action">
           {/* The whole card takes drops; this shows where, and opens the file chooser too. */}
           <div className="dropzone-surface" onClick={chooseFiles}>
-            <span className="dropzone-note">Drop files or folders here</span>
+            <span className="dropzone-note">{staging ? 'Drop more files or folders here' : 'Drop files or folders here'}</span>
           </div>
-          <button type="button" className="dropzone-action" onClick={chooseFiles}>
-            Choose files
-          </button>
+          {staging ? (
+            <StagedUploads
+              uploads={uploads}
+              onAddFiles={chooseFiles}
+              onRemove={onRemoveUpload}
+              onClear={onClearUploads}
+              onOpen={onOpenUploads}
+            />
+          ) : (
+            <button ref={chooseButtonRef} type="button" className="dropzone-action" onClick={chooseFiles}>
+              Choose files
+            </button>
+          )}
         </div>
         <input
           id="database-file-input"

@@ -5,12 +5,15 @@ import { strToU8, zipSync } from 'fflate';
 import { isDownloaderDatabase, readUploadCandidate } from '../../src/lib/database.js';
 import {
   captureDrop,
+  describeStagedUploads,
   hashContent,
-  isSingleFileDrop,
   isUploadCandidateName,
-  listChosenFiles,
   listDroppedFiles,
-  scanUploads,
+  offerStagedUploads,
+  readFileBytes,
+  readUploadSource,
+  sourcesFromChosenFiles,
+  sourcesFromDrop,
 } from '../../src/lib/uploads.js';
 
 const database = (dbId, extra = {}) => ({ db_id: dbId, timestamp: 1710000000, files: {}, folders: {}, ...extra });
@@ -61,41 +64,6 @@ test('only .ini, .json and .json.zip files are read', () => {
     ['a.json', 'B.JSON.ZIP', 'downloader.ini', 'a.zip', 'a.ini.zip', 'a.txt', 'json'].map(isUploadCandidateName),
     [true, true, true, false, false, false, false],
   );
-});
-
-test('uploaded files are listed by path, with identical files read once and other files skipped', async () => {
-  const listText = '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\nfilter=[mister] snes\n';
-  const files = [
-    { path: 'root/z/list.ini', file: file('list.ini', listText) },
-    { path: 'root/b.json.zip', file: file('b.json.zip', zipOf('db.json', database('beta'))) },
-    { path: 'root/a10.json', file: file('a10.json', database('alpha', { timestamp: 2 })) },
-    { path: 'root/a2.json', file: file('a2.json', database('alpha')) },
-    { path: 'root/copy/a2.json', file: file('a2.json', database('alpha')) },
-    { path: 'root/zipped-list.json.zip', file: file('zipped-list.json.zip', zipOf('list.ini', listText)) },
-    { path: 'root/notes.txt', file: file('notes.txt', 'hello') },
-    { path: 'root/settings.json', file: file('settings.json', { theme: 'dark' }) },
-  ];
-  const progress = [];
-
-  const scan = await scanUploads(files, { onProgress: (read, total) => progress.push(`${read}/${total}`) });
-
-  assert.deepEqual(
-    scan.entries.map(({ dbId, origin, title }) => [dbId, origin, title ?? null]),
-    [
-      ['alpha', 'root/a2.json', 'Database file'],
-      ['alpha', 'root/a10.json', 'Database file'],
-      ['beta', 'root/b.json.zip', 'Database file'],
-      ['gamma', 'root/z/list.ini', null],
-    ],
-  );
-  assert.equal(new Set(scan.entries.map(({ key }) => key)).size, 4);
-  assert.equal(scan.entries[0].file, files[3].file);
-  assert.equal(scan.entries[3].dbUrl, 'https://example.com/gamma.json');
-  assert.equal(scan.entries[3].sectionFilter, '[mister] snes');
-  assert.equal(scan.fileCount, 4);
-  assert.deepEqual(scan.misterOptions.map(({ label, filter }) => [label, filter]), [['root/z/list.ini', 'arcade']]);
-  assert.deepEqual(scan.lists.map(({ source }) => source.sourceLabel), ['root/z/list.ini']);
-  assert.deepEqual(progress, ['0/7', '1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']);
 });
 
 test('identical content always gets the same digest, with or without SubtleCrypto', async () => {
@@ -158,21 +126,205 @@ test('dropped folders are walked through every batch of every subfolder', async 
   assert.ok(found.every(({ file: found }) => found instanceof File));
 });
 
-test('a drop is read as entries when the browser can list folders, else as files', () => {
+test('a drop is read as entries when the browser can list folders, else as files, and adds an item for each', () => {
   const plainFile = file('a.json', '{}');
   const item = (entry) => ({ kind: 'file', webkitGetAsEntry: () => entry });
+  const kinds = (drop) => sourcesFromDrop(drop).map(({ kind, name }) => `${kind} ${name}`);
 
-  const withEntries = captureDrop({ items: [item(fileEntry('/a.json'))], files: [plainFile] });
-  assert.equal(withEntries.entries.length, 1);
-  assert.equal(isSingleFileDrop(withEntries), true);
-  assert.equal(isSingleFileDrop(captureDrop({ items: [item(directoryEntry('/dbs', []))], files: [] })), false);
+  const withEntries = captureDrop({ items: [item(fileEntry('/a.json')), item(directoryEntry('/dbs', []))], files: [plainFile] });
+  assert.equal(withEntries.entries.length, 2);
+  assert.deepEqual(kinds(withEntries), ['file a.json', 'folder dbs']);
 
-  const withoutEntries = captureDrop({ items: [item(null), item(null)], files: [plainFile, plainFile] });
+  const withoutEntries = captureDrop({ items: [item(null), item(null)], files: [plainFile, file('b.json', '{}')] });
   assert.equal(withoutEntries.entries, null);
-  assert.equal(isSingleFileDrop(withoutEntries), false);
+  assert.deepEqual(kinds(withoutEntries), ['file a.json', 'file b.json']);
   assert.deepEqual(captureDrop({ items: [{ kind: 'string' }], files: [] }), { entries: null, files: [] });
 });
 
-test('chosen files are listed by name', () => {
-  assert.deepEqual(listChosenFiles([file('a.json', '{}'), file('b.json', '{}')]).map(({ path }) => path), ['a.json', 'b.json']);
+test('chosen files add an item each, by name', () => {
+  const chosen = [file('a.json', '{}'), file('b.json', '{}')];
+  assert.deepEqual(sourcesFromChosenFiles(chosen), [
+    { kind: 'file', name: 'a.json', file: chosen[0] },
+    { kind: 'file', name: 'b.json', file: chosen[1] },
+  ]);
 });
+
+test('a file is read a slice at a time, telling how much is read', async () => {
+  const content = new Uint8Array(2.5 * 1024 * 1024).map((_, index) => index % 251);
+  const read = [];
+  const bytes = await readFileBytes(new File([content], 'big.json'), (count) => read.push(count));
+  assert.deepEqual(read, [1048576, 2097152, 2621440]);
+  assert.deepEqual(bytes, content);
+  assert.deepEqual(await readFileBytes(new File([], 'empty.json')), new Uint8Array());
+});
+
+test('a dropped folder offers its databases in path order, identical files read once and other files skipped', async () => {
+  const listText = '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\nfilter=[mister] snes\n';
+  const contents = {
+    'root/z/list.ini': listText,
+    'root/b.json.zip': zipOf('db.json', database('beta')),
+    'root/a10.json': database('alpha', { timestamp: 2 }),
+    'root/a2.json': database('alpha'),
+    'root/copy/a2.json': database('alpha'),
+    'root/zipped-list.json.zip': zipOf('list.ini', listText),
+    'root/notes.txt': 'hello',
+    'root/settings.json': { theme: 'dark' },
+    'root/db.zip': zipOf('db.json', database('zipped')),
+  };
+  const root = directoryEntry(
+    '/root',
+    [
+      ...Object.entries(contents)
+        .filter(([path]) => path.split('/').length === 2)
+        .map(([path, content]) => fileEntry(`/${path}`, content instanceof Uint8Array || typeof content === 'string' ? content : JSON.stringify(content))),
+      directoryEntry('/root/z', [fileEntry('/root/z/list.ini', listText)]),
+      directoryEntry('/root/copy', [fileEntry('/root/copy/a2.json', JSON.stringify(database('alpha')))]),
+    ],
+    { batchSize: 3 },
+  );
+  const progress = [];
+
+  const result = await readUploadSource({ kind: 'folder', name: 'root', entry: root }, (step) => progress.push(step));
+  const offer = offerStagedUploads([{ id: 1, result }]);
+
+  assert.deepEqual(
+    offer.entries.map(({ dbId, origin, title }) => [dbId, origin, title ?? null]),
+    [
+      ['alpha', 'root/a2.json', 'Database file'],
+      ['alpha', 'root/a10.json', 'Database file'],
+      ['beta', 'root/b.json.zip', 'Database file'],
+      ['gamma', 'root/z/list.ini', null],
+    ],
+  );
+  assert.equal(new Set(offer.entries.map(({ key }) => key)).size, 4);
+  assert.equal(offer.entries[0].file.name, 'a2.json');
+  assert.equal(offer.entries[3].dbUrl, 'https://example.com/gamma.json');
+  assert.equal(offer.entries[3].sectionFilter, '[mister] snes');
+  assert.equal(offer.fileCount, 4);
+  assert.deepEqual(offer.misterOptions.map(({ label, filter }) => [label, filter]), [['root/z/list.ini', 'arcade']]);
+  assert.deepEqual(offer.lists.map(({ source }) => source.sourceLabel), ['root/z/list.ini']);
+  // The files named for databases or lists are read: not notes.txt, nor db.zip.
+  assert.equal(result.files, 7);
+  // copy/a2.json is a2.json again.
+  assert.deepEqual(offer.byItem.get(1), { databases: 4, files: 4, duplicates: 1 });
+  // The bytes read, file after file, out of all of them.
+  const reads = progress.filter((step) => step.read !== undefined);
+  assert.equal(reads[0].read, 0);
+  assert.ok(reads.every((step, index) => step.total === result.size && step.files === 7 && (index === 0 || step.read >= reads[index - 1].read)));
+  assert.equal(reads.at(-1).read, result.size);
+});
+
+test('a file chosen or dropped itself is read whatever its name; a folder\'s files only with a database\'s or a list\'s', async () => {
+  const read = async (source) => offerStagedUploads([{ id: 1, result: await readUploadSource(source) }]).entries.map(({ dbId }) => dbId);
+  const zipped = zipOf('db.json', database('zipped'));
+  assert.deepEqual(await read({ kind: 'file', name: 'db.zip', file: file('db.zip', zipped) }), ['zipped']);
+  assert.deepEqual(await read({ kind: 'file', name: 'database', entry: fileEntry('/database', JSON.stringify(database('bare'))) }), ['bare']);
+  assert.deepEqual(await read({ kind: 'folder', name: 'dbs', entry: directoryEntry('/dbs', [fileEntry('/dbs/db.zip', zipped)]) }), []);
+  // A list named as a database is not one inside a folder.
+  const listAsJson = fileEntry('/dbs/list.json.zip', zipOf('downloader.ini', '[a]\ndb_url=https://example.com/a.json\n'));
+  assert.deepEqual(await read({ kind: 'folder', name: 'dbs', entry: directoryEntry('/dbs', [listAsJson]) }), []);
+});
+
+test('items offer their databases together, in the order they were added, content already offered once', async () => {
+  const read = async (id, source) => ({ id, result: await readUploadSource(source) });
+  const items = [
+    await read(1, { kind: 'file', name: 'a.json', file: file('a.json', database('alpha')) }),
+    { id: 2, result: null },
+    await read(3, { kind: 'folder', name: 'more', entry: directoryEntry('/more', [fileEntry('/more/b.json', JSON.stringify(database('beta'))), fileEntry('/more/copy.json', JSON.stringify(database('alpha')))]) }),
+    await read(4, { kind: 'file', name: 'again.json', file: file('again.json', database('alpha')) }),
+    await read(5, { kind: 'file', name: 'list.ini', file: file('list.ini', '[mister]\nfilter=arcade\n\n[c]\ndb_url=https://example.com/c.json\n') }),
+  ];
+
+  const offer = offerStagedUploads(items);
+  assert.deepEqual(offer.entries.map(({ dbId, origin }) => `${dbId} ${origin}`), ['alpha a.json', 'beta more/b.json', 'c list.ini']);
+  assert.equal(offer.fileCount, 3);
+  assert.deepEqual(offer.misterOptions.map(({ label }) => label), ['list.ini']);
+  assert.deepEqual(
+    [1, 2, 3, 4, 5].map((id) => offer.byItem.get(id) ?? null),
+    [
+      { databases: 1, files: 1, duplicates: 0 },
+      null,
+      { databases: 1, files: 1, duplicates: 1 },
+      { databases: 0, files: 0, duplicates: 1 },
+      { databases: 1, files: 1, duplicates: 0 },
+    ],
+  );
+  // Without the first, the copy in the folder offers alpha.
+  assert.deepEqual(offerStagedUploads(items.slice(1)).entries.map(({ origin }) => origin), ['more/b.json', 'more/copy.json', 'list.ini']);
+});
+
+test('the Upload card says how far each item is read and what it holds, and what Open will do', async () => {
+  const done = async (id, source) => {
+    const result = await readUploadSource(source);
+    return { id, kind: source.kind, name: source.name, phase: 'done', visited: 0, read: result.size, total: result.size, files: result.files, result };
+  };
+  const pending = (id, kind, name, changes) => ({ id, kind, name, phase: 'waiting', visited: 0, read: 0, total: 0, files: 0, result: null, ...changes });
+  const describe = (items) => {
+    const { rows, action, summary } = describeStagedUploads(items);
+    return { rows: rows.map(({ size, progress, tone, status }) => [size, progress, tone, status]), action: [action.kind, action.label, action.disabled], summary };
+  };
+  const alpha = await done(1, { kind: 'file', name: 'a.json', file: file('a.json', database('alpha')) });
+  const list = await done(2, { kind: 'file', name: 'list.ini', file: file('list.ini', '[a]\ndb_url=https://example.com/a.json\n\n[b]\ndb_url=https://example.com/b.json\n') });
+  const settings = await done(3, { kind: 'file', name: 'settings.json', file: file('settings.json', { theme: 'dark' }) });
+  const folder = await done(4, {
+    kind: 'folder',
+    name: 'more',
+    entry: directoryEntry('/more', [fileEntry('/more/b.json', JSON.stringify(database('beta'))), fileEntry('/more/a.json', JSON.stringify(database('alpha')))]),
+  });
+  const notes = await done(5, { kind: 'folder', name: 'notes', entry: directoryEntry('/notes', [fileEntry('/notes/readme.md', '# notes')]) });
+  const odd = await done(6, { kind: 'folder', name: 'odd', entry: directoryEntry('/odd', [fileEntry('/odd/settings.json', '{}')]) });
+  const size = (item) => `${item.result.size} B`;
+
+  // While items are read, nothing opens yet.
+  assert.deepEqual(
+    describe([
+      pending(7, 'file', 'big.json.zip'),
+      pending(8, 'folder', 'dbs', { phase: 'listing' }),
+      pending(9, 'folder', 'dbs', { phase: 'listing', visited: 150 }),
+      pending(10, 'file', 'big.json.zip', { phase: 'reading', read: 1536, total: 4096 }),
+      pending(11, 'folder', 'dbs', { phase: 'reading', read: 5, total: 10, files: 12 }),
+      pending(12, 'file', 'gone.json', { phase: 'failed' }),
+      pending(13, 'file', 'big.json.zip', { phase: 'reading', read: 4096, total: 4096 }),
+    ]),
+    {
+      rows: [
+        ['', 0, 'busy', 'Waiting'],
+        ['', null, 'busy', 'Looking inside…'],
+        ['', null, 'busy', 'Looking inside… 150 files'],
+        ['4.0 KB', 0.37, 'busy', 'Reading… 37%'],
+        ['12 files', 0.5, 'busy', 'Reading… 50%'],
+        ['', 1, 'error', 'Could not be read'],
+        // Read, it is checked for databases.
+        ['4.0 KB', 1, 'busy', 'Checking…'],
+      ],
+      action: ['busy', 'Reading files…', true],
+      summary: 'Reading 6 items…',
+    },
+  );
+
+  // Once read: what each holds, what was already there, and what Open opens.
+  assert.deepEqual(describe([alpha, list, settings, folder, notes, odd]), {
+    rows: [
+      [size(alpha), 1, 'ok', '1 database'],
+      [size(list), 1, 'ok', 'Database list with 2 databases'],
+      [size(settings), 1, 'warn', 'Not a database Downloader would accept'],
+      ['2 files', 1, 'ok', '1 database in 1 file, 1 file already added'],
+      ['0 files', 1, 'warn', 'No database files'],
+      ['1 file', 1, 'warn', 'No databases Downloader would accept'],
+    ],
+    action: ['choose', 'Open 4 databases…', false],
+    summary: '4 databases in 6 items, ready to open.',
+  });
+  assert.deepEqual(describe([alpha, { ...alpha, id: 9 }]).rows[1], [size(alpha), 1, 'muted', 'Already added']);
+  assert.deepEqual(describe([settings, alpha]).action, ['one', 'Open database', false]);
+  assert.deepEqual(describe([settings, notes]).action, ['none', 'No databases to open', true]);
+
+  // A file alone opens as a file always has: its database, its list's databases, or, when
+  // Downloader would not accept it, anyway, to show its issues.
+  assert.deepEqual(describe([alpha]).action, ['file', 'Open database', false]);
+  assert.deepEqual(describe([list]).action, ['file', 'Open 2 databases…', false]);
+  assert.deepEqual(describe([settings]).action, ['file', 'Open anyway', false]);
+  assert.deepEqual(describe([folder]).action, ['choose', 'Open 2 databases…', false]);
+  assert.deepEqual(describe([pending(12, 'file', 'gone.json', { phase: 'failed' })]).action, ['none', 'No databases to open', true]);
+});
+

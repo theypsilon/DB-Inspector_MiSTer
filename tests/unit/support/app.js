@@ -34,6 +34,7 @@ import {
   startPickerSelection,
 } from '../../../src/lib/pickerSelection.js';
 import { findSearchMatches } from '../../../src/lib/search.js';
+import { describeStagedUploads } from '../../../src/lib/uploads.js';
 import { FILTER_INPUT_DEBOUNCE_MS, buildCombinedFilterSummaryCopy, buildFilterSummaryCopy } from '../../../src/lib/utils.js';
 import { installBrowser } from './browser.js';
 
@@ -394,13 +395,49 @@ function startApp(browser) {
     },
 
     // Chosen files: one opens as it is; several offer their databases to choose from.
+    // Chooses files, waits as they are read, then presses Open: one opens as before, several
+    // offer their databases in the picker.
     async upload(...files) {
-      model.openChosenFiles(files);
+      await app.addFiles(...files);
+      await app.openUploads();
+    },
+    // Drops files and folders (see droppedEntries), waits as they are read, then presses Open.
+    async drop(entries) {
+      await app.addDrop(entries);
+      await app.openUploads();
+    },
+    // The Upload card's list: chosen files and dropped files and folders wait in it until Open.
+    async addFiles(...files) {
+      model.addChosenFiles(files);
       await settle();
     },
-    async drop(entries) {
-      await model.openDrop({ entries, files: [] });
+    async addDrop(entries) {
+      model.addDrop({ entries, files: [] });
       await settle();
+    },
+    async openUploads() {
+      model.openUploads();
+      await settle();
+    },
+    async removeUpload(name) {
+      const upload = model.getState().uploads.find((candidate) => candidate.name === name);
+      if (!upload) {
+        throw new Error(`No upload named ${name}`);
+      }
+      model.removeUpload(upload.id);
+      await settle();
+    },
+    async clearUploads() {
+      model.clearUploads();
+      await settle();
+    },
+    // What the Upload card shows of its list: each row as `name · size · status`, and its Open button.
+    get uploads() {
+      const { rows, action } = describeStagedUploads(model.getState().uploads);
+      return {
+        rows: rows.map(({ name, size, status }) => [name, size, status].filter(Boolean).join(' · ')),
+        open: action.disabled ? `${action.label} (disabled)` : action.label,
+      };
     },
     // Types the URL, then presses Fetch.
     async fetch(url) {

@@ -27,7 +27,7 @@ export const UPDATE_ALL_DEFAULT_DATABASES = Object.freeze([
 const LIST_SEARCH = { id: 'ini-modal-search', label: 'Search list', placeholder: 'Search by ID or URL' };
 const UPLOAD_SEARCH = { id: 'upload-modal-search', label: 'Search your files', placeholder: 'Search by ID, URL, or file' };
 
-function countOf(count, noun) {
+export function countOf(count, noun) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
@@ -48,7 +48,7 @@ export function buildListChoice(list) {
   };
 }
 
-// What the picker of uploaded files shows: the databases scanUploads found, with where each came
+// What the picker of uploaded files shows: the databases offerStagedUploads found, with where each came
 // from, and the [mister] filters of the lists among them.
 export function buildUploadChoice({ entries, misterOptions, fileCount }) {
   return {

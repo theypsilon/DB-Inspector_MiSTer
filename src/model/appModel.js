@@ -36,13 +36,13 @@ import {
   isReloadOf,
   selectionIncludesLoadedDatabases,
 } from '../lib/selection.js';
+import { chosenMisterFilter, firstMisterKey } from '../lib/pickerSelection.js';
 import {
+  describeStagedUploads,
   hashContent,
-  isSingleFileDrop,
-  listChosenFiles,
-  listDroppedFiles,
-  readSingleDroppedFile,
-  scanUploads,
+  readUploadSource,
+  sourcesFromChosenFiles,
+  sourcesFromDrop,
 } from '../lib/uploads.js';
 import {
   isCombinedLink,
@@ -112,6 +112,8 @@ function initialState() {
     iniSource: null,
     uploadChoice: null,
     choicePickerOpen: false,
+    // Files and folders chosen or dropped, waiting in the Upload card to be opened (see addUploads).
+    uploads: [],
     catalogModalOpen: false,
     customCatalogOptions: [],
     runtimeCatalog: { entries: [], status: 'loading', error: '' },
@@ -164,6 +166,9 @@ export function createAppModel() {
   // db_ids.
   let runtimeCatalogLoad = null;
   let linkLookupMessage = '';
+  // The last upload's number, and whether uploads are being read.
+  let uploadCount = 0;
+  let readingUploads = false;
   let started = false;
   let connected = false;
 
@@ -370,8 +375,15 @@ export function createAppModel() {
 
   // Escape closes the pickers and dismisses the question.
   function escape() {
-    setState({ catalogModalOpen: false, choicePickerOpen: false });
+    setState({ catalogModalOpen: false });
+    closeChoicePicker();
     dismissPrompt();
+  }
+
+  // Closing the picker of uploaded files goes back to them, waiting in the Upload card; a list's
+  // picker leaves its panel.
+  function closeChoicePicker() {
+    setState((current) => (current.uploadChoice ? { choicePickerOpen: false, uploadChoice: null } : { choicePickerOpen: false }));
   }
 
   function clearLoadedSource() {
@@ -480,68 +492,105 @@ export function createAppModel() {
     );
   }
 
-  // A single file opens as before; several files, or folders, offer their databases to choose from.
-  async function openDrop(ctx, drop) {
-    if (!drop.files.length && !drop.entries?.length) {
+  // Files and folders chosen or dropped wait in the Upload card, each added as an item of its own,
+  // read one at a time with its progress, until Open opens what they hold (openUploads).
+  function addUploads(sources) {
+    if (!sources.length) {
       return;
     }
 
-    if (isSingleFileDrop(drop)) {
-      openFile(ctx, await readSingleDroppedFile(drop).catch(() => null));
-      return;
-    }
-
-    await openUploads(ctx, (onProgress) => listDroppedFiles(drop, onProgress));
+    const added = sources.map((source) => {
+      uploadCount += 1;
+      return { id: uploadCount, kind: source.kind, name: source.name, source, phase: 'waiting', visited: 0, read: 0, total: 0, files: 0, result: null };
+    });
+    setState((current) => ({ uploads: [...current.uploads, ...added] }));
+    void readUploads();
   }
 
-  // Chosen files: one opens as before; several offer their databases to choose from.
-  function openChosenFiles(ctx, files) {
-    if (files.length === 1) {
-      openFile(ctx, files[0]);
+  // Changes an upload, unless it was removed.
+  function updateUpload(id, changes) {
+    setState((current) =>
+      current.uploads.some((upload) => upload.id === id)
+        ? { uploads: current.uploads.map((upload) => (upload.id === id ? { ...upload, ...changes } : upload)) }
+        : {},
+    );
+  }
+
+  // Reads the waiting uploads in the order they were added. Progress is told at each whole percent.
+  async function readUploads() {
+    if (readingUploads) {
       return;
     }
 
-    if (files.length) {
-      void openUploads(ctx, async () => listChosenFiles(files));
-    }
-  }
-
-  // Finds the databases in uploaded files and offers them in a picker. Loaded databases stay while
-  // the new ones are chosen.
-  async function openUploads(ctx, listFiles) {
-    const keepLoaded = ctx.databases.length > 0;
-    const showProgress = (message) => setState(keepLoaded ? { addingMessage: message } : { loadingMessage: message });
-    setState({ errorMessage: '' });
-    if (!keepLoaded) {
-      clearLoadedSource();
-    }
-
-    showProgress('Looking for databases in your files...');
+    readingUploads = true;
     try {
-      const files = await listFiles((visited) =>
-        showProgress(`Looking for databases in your files... ${visited} files checked.`),
-      );
-      const scan = await scanUploads(files, {
-        onProgress: (read, total) => showProgress(`Reading ${total} files... ${read} of ${total} done.`),
-      });
-      if (!scan.entries.length) {
-        setState({ errorMessage: 'No databases or database lists were found in your files.' });
-        return;
+      for (let upload = nextWaitingUpload(); upload; upload = nextWaitingUpload()) {
+        const { id } = upload;
+        updateUpload(id, { phase: upload.kind === 'folder' ? 'listing' : 'reading' });
+        let percent = -1;
+        try {
+          const result = await readUploadSource(upload.source, ({ visited, read, total, files }) => {
+            if (visited !== undefined) {
+              updateUpload(id, { visited });
+              return;
+            }
+            const next = total ? Math.floor((100 * read) / total) : 0;
+            if (next !== percent) {
+              percent = next;
+              updateUpload(id, { phase: 'reading', read, total, files });
+            }
+          });
+          updateUpload(id, { phase: 'done', read: result.size, total: result.size, files: result.files, result });
+        } catch {
+          updateUpload(id, { phase: 'failed' });
+        }
       }
-
-      for (const list of scan.lists) {
-        registerSourceInCatalog(ctx, list);
-      }
-      showUploadChoice(buildUploadChoice(scan));
-      if (!keepLoaded) {
-        // Uploads cannot be shared, so the address no longer names a database.
-        setState({ databaseUrl: '' });
-        writeLinkDatabase('', { pushHistory: true });
-      }
-    } catch (error) {
-      setState({ errorMessage: error.message });
     } finally {
-      showProgress('');
+      readingUploads = false;
+    }
+  }
+
+  function nextWaitingUpload() {
+    return state.uploads.find(({ phase }) => phase === 'waiting') ?? null;
+  }
+
+  function removeUpload(id) {
+    setState((current) => ({ uploads: current.uploads.filter((upload) => upload.id !== id) }));
+  }
+
+  // Open, under the uploads: a single file opens as a file always has, alone or asking to combine;
+  // the only database found in several uploads opens at once; more are offered in the picker of
+  // uploaded files, and the uploads wait until a selection from it opens. Lists among them join the
+  // catalog for the session.
+  function openUploads(ctx) {
+    const { action, offer } = describeStagedUploads(committed.uploads);
+    if (action.disabled) {
+      return;
+    }
+
+    if (action.kind === 'file') {
+      const [{ result }] = committed.uploads;
+      setState({ uploads: [] });
+      openFile(ctx, result.records[0].file);
+      return;
+    }
+
+    for (const list of offer.lists) {
+      registerSourceInCatalog(ctx, list);
+    }
+    const choice = buildUploadChoice(offer);
+    if (action.kind === 'one') {
+      setState({ uploads: [] });
+      openChoiceSelection(ctx, choice.entries, { misterFilter: chosenMisterFilter(choice, firstMisterKey(choice)) });
+      return;
+    }
+
+    setState({ errorMessage: '' });
+    showUploadChoice(choice);
+    if (!ctx.databases.length) {
+      // Uploads cannot be shared, so the address no longer names a database.
+      setState({ databaseUrl: '' });
+      writeLinkDatabase('', { pushHistory: true });
     }
   }
 
@@ -1187,9 +1236,15 @@ export function createAppModel() {
     });
   }
 
-  // Opens databases chosen from a database list or from uploaded files.
+  // Opens databases chosen from a database list or from uploaded files. Uploads whose databases
+  // open leave the Upload card.
   function openChoiceSelection(ctx, entries, { misterFilter }) {
     requestSelectionLoad(ctx, entries, (mode) => {
+      const offered = new Set(describeStagedUploads(state.uploads).offer.entries.map(({ key }) => key));
+      if (entries.some(({ key }) => offered.has(key))) {
+        setState({ uploads: [] });
+      }
+
       if (entries.length === 1) {
         const [entry] = entries;
         if (entry.file) {
@@ -1405,13 +1460,16 @@ export function createAppModel() {
     clearDatabases,
     setDatabaseUrl: (databaseUrl) => setState({ databaseUrl }),
     loadUrl: () => loadUrl(makeCtx()),
-    openDrop: (drop) => openDrop(makeCtx(), drop),
-    openChosenFiles: (files) => openChosenFiles(makeCtx(), files),
+    addDrop: (drop) => addUploads(sourcesFromDrop(drop)),
+    addChosenFiles: (files) => addUploads(sourcesFromChosenFiles(files)),
+    removeUpload,
+    clearUploads: () => setState({ uploads: [] }),
+    openUploads: () => openUploads(makeCtx()),
     openCatalog: () => setState({ catalogModalOpen: true }),
     closeCatalog: () => setState({ catalogModalOpen: false }),
     openCatalogSelection: (entries) => openCatalogSelection(makeCtx(), entries),
     openChoicePicker: () => setState({ choicePickerOpen: true }),
-    closeChoicePicker: () => setState({ choicePickerOpen: false }),
+    closeChoicePicker,
     openChoiceSelection: (entries, options) => openChoiceSelection(makeCtx(), entries, options),
     setFilterInput: (filterInput) => setState({ filterInput }),
     resetFilter: () => setState({ filterInput: selectEffectiveDefaultFilter(committed) }),
