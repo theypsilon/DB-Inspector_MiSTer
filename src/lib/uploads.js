@@ -281,45 +281,53 @@ export function describeStagedUploads(items) {
   return { rows, action, summary, offer };
 }
 
+// A row: its status, short enough to share the line with the item's name, and in `detail`, the
+// whole sentence, for its tooltip.
 function describeStagedUpload(item, offered) {
-  const row = { id: item.id, kind: item.kind, name: item.name, size: '', progress: 0, tone: 'busy', status: '' };
+  const row = { id: item.id, kind: item.kind, name: item.name, size: '', progress: 0, tone: 'busy', status: '', detail: '' };
+  const say = (status, detail = status) => ({ status, detail });
   if (item.phase === 'waiting') {
-    return { ...row, status: 'Waiting' };
+    return { ...row, ...say('Waiting', 'Waiting to be read') };
   }
   if (item.phase === 'listing') {
-    return { ...row, progress: null, status: item.visited ? `Looking inside… ${countOf(item.visited, 'file')}` : 'Looking inside…' };
+    const size = item.visited ? countOf(item.visited, 'file') : '';
+    return { ...row, size, progress: null, ...say('Looking inside…', 'Looking for the files in the folder that can hold databases') };
   }
 
   const percent = item.total ? Math.floor((100 * item.read) / item.total) : 0;
   if (item.phase === 'reading') {
     // Read, it is checked for databases.
     const size = item.kind === 'file' ? formatBytes(item.total) : countOf(item.files, 'file');
-    return { ...row, size, progress: percent / 100, status: percent === 100 ? 'Checking…' : `Reading… ${percent}%` };
+    const status = percent === 100 ? say('Checking…', 'Looking for databases in what was read') : say(`Reading… ${percent}%`);
+    return { ...row, size, progress: percent / 100, ...status };
   }
   if (item.phase === 'failed') {
-    return { ...row, progress: 1, tone: 'error', status: 'Could not be read' };
+    return { ...row, progress: 1, tone: 'error', ...say('Could not be read', 'The browser could not read it') };
   }
 
   const { result } = item;
   const size = item.kind === 'file' ? formatBytes(result.size) : countOf(result.files, 'file');
   const done = { ...row, size, progress: 1 };
   const { databases, files, duplicates } = offered;
-  const already = duplicates ? `, ${countOf(duplicates, 'file')} already added` : '';
   if (!databases) {
     if (duplicates) {
-      return { ...done, tone: 'muted', status: 'Already added' };
+      return { ...done, tone: 'muted', ...say('Already added', 'Its content is in what was added before') };
     }
     if (item.kind === 'folder') {
-      return { ...done, tone: 'warn', status: result.files ? 'No databases Downloader would accept' : 'No database files' };
+      return result.files
+        ? { ...done, tone: 'warn', ...say('No databases', `No database Downloader would accept in its ${countOf(result.files, 'file')}`) }
+        : { ...done, tone: 'warn', ...say('No database files', 'No .json, .json.zip or .ini files in it') };
     }
-    return { ...done, tone: 'warn', status: 'Not a database Downloader would accept' };
+    return { ...done, tone: 'warn', ...say('Not a database', 'Not a database Downloader would accept') };
   }
 
+  const count = countOf(databases, 'database');
   if (item.kind === 'file') {
     const list = result.records[0].candidate?.kind === 'ini';
-    return { ...done, tone: 'ok', status: list ? `Database list with ${countOf(databases, 'database')}` : countOf(databases, 'database') };
+    return { ...done, tone: 'ok', ...say(count, list ? `A database list with ${count}` : count) };
   }
-  return { ...done, tone: 'ok', status: `${countOf(databases, 'database')} in ${countOf(files, 'file')}${already}` };
+  const already = duplicates ? `, ${countOf(duplicates, 'file')} already added` : '';
+  return { ...done, tone: 'ok', ...say(count, `${count} in ${countOf(files, 'file')}${already}`) };
 }
 
 // A digest of a file's content, to recognize identical files. Pages served over plain HTTP have no

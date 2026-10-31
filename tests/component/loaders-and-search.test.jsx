@@ -103,20 +103,30 @@ describe('the ways to open a database', () => {
 
     const list = screen.getByRole('list', { name: 'Files and folders to open' });
     const rows = within(list).getAllByRole('listitem');
-    expect(rows.map((row) => [...row.querySelectorAll('.staged-upload-kind, .staged-upload-name, .staged-upload-size, .staged-upload-status')].map(text))).toEqual([
-      ['FILE', 'alpha.json', `${alpha.result.size} B`, '1 database'],
-      ['FILE', 'big.json.zip', '4.0 KB', 'Reading… 37%'],
-      ['DIR', 'more', 'Looking inside… 40 files'],
+    // One line each: its icon (named for screen readers), name, size and status, the status's whole
+    // sentence in its tooltip.
+    expect(rows.map((row) => [...row.querySelectorAll('.sr-only, .staged-upload-name, .staged-upload-size, .staged-upload-status')].map(text))).toEqual([
+      ['File', 'alpha.json', `${alpha.result.size} B`, '1 database'],
+      ['File', 'big.json.zip', '4.0 KB', 'Reading… 37%'],
+      ['Folder', 'more', '40 files', 'Looking inside…'],
     ]);
-    expect(rows.map((row) => row.className)).toEqual(['staged-upload staged-upload-ok', 'staged-upload staged-upload-busy', 'staged-upload staged-upload-busy']);
-    const bars = within(list).getAllByRole('progressbar');
+    expect(rows.map((row) => row.querySelector('.explorer-entry-icon').classList[1])).toEqual(['explorer-file-icon', 'explorer-file-icon', 'explorer-folder-icon']);
+    expect(rows.map((row) => row.querySelector('.staged-upload-status').getAttribute('title'))).toEqual([
+      '1 database',
+      'Reading… 37%',
+      'Looking for the files in the folder that can hold databases',
+    ]);
+    // A read item's bar fades away (its class), and screen readers hear only the bars of items being read.
+    expect(rows.map((row) => row.className)).toEqual(['staged-upload staged-upload-ok staged-upload-done', 'staged-upload staged-upload-busy', 'staged-upload staged-upload-busy']);
+    expect(within(list).getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual(['Reading big.json.zip', 'Reading more']);
+    const bars = within(list).getAllByRole('progressbar', { hidden: true });
     expect(bars.map((bar) => [bar.getAttribute('aria-label'), bar.getAttribute('aria-valuenow'), bar.hasAttribute('data-indeterminate')])).toEqual([
       ['Reading alpha.json', '100', false],
       ['Reading big.json.zip', '37', false],
       ['Reading more', null, true],
     ]);
     expect(bars[1].querySelector('.staged-upload-fill').style.getPropertyValue('--progress')).toBe('0.37');
-    expect(text(document.querySelector('.staged-uploads .sr-only'))).toBe('Reading 2 items…');
+    expect(text(document.querySelector('.staged-uploads > .sr-only'))).toBe('Reading 2 items…');
 
     // Nothing opens while items are read; each can be removed, all cleared, and more added.
     const open = screen.getByRole('button', { name: 'Reading files…' });
@@ -131,7 +141,7 @@ describe('the ways to open a database', () => {
 
     // Read, Open says what it opens.
     rerender([alpha, await done(4, 'beta.json', database('beta'))]);
-    expect(text(document.querySelector('.staged-uploads .sr-only'))).toBe('2 databases in 2 items, ready to open.');
+    expect(text(document.querySelector('.staged-uploads > .sr-only'))).toBe('2 databases in 2 items, ready to open.');
     await user.click(screen.getByRole('button', { name: 'Open 2 databases…' }));
     expect(onOpenUploads).toHaveBeenCalledTimes(1);
   });

@@ -771,38 +771,50 @@ button, summary, a, label, [role='button'] { touch-action: manipulation; }
 .dropzone-note { color: var(--ink); font-size: 1.02rem; font-weight: 700; letter-spacing: -0.01em; }
 .dropzone-action { transition: box-shadow 160ms ease, transform 160ms ease; }
 
-/* Uploads waiting to be opened, under the drop area: each file or folder with the bar that fills as
-   it is read, then Add files and Clear, and Open. The other cards keep their own heights meanwhile. */
+/* Uploads waiting to be opened, under the drop area: each file or folder on one line, with a bar
+   along its bottom that fills as it is read (from empty as its row comes in, so even a file read at
+   once is seen filling) and then fades away, then Add files and Clear, and Open. The other cards keep their own heights
+   meanwhile. What a row holds keeps its room; the name takes what is left, and where the list is
+   narrow, sizes give theirs to it. */
 .loader-grid-staging { align-items: start; }
 .dropzone-staging .source-card-action { grid-template-rows: auto; }
 .dropzone-staging .dropzone-surface { padding: 1rem; }
-.staged-uploads { display: grid; gap: 0.75rem; min-width: 0; }
-.staged-upload-list { display: grid; gap: 0.4rem; max-height: 23rem; overflow-y: auto; overscroll-behavior: contain; }
-.staged-upload { display: grid; gap: 0.35rem; min-width: 0; padding: 0.5rem 0.65rem; border-radius: var(--radius-md); background: var(--card); box-shadow: inset 0 0 0 1px var(--card-line); }
-.staged-upload-head { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-.staged-upload-kind { flex: none; padding: 0.1rem 0.4rem; border-radius: var(--radius-badge); font-family: var(--mono); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; }
-.staged-upload-kind-file { color: var(--on-file); background: var(--file); }
-.staged-upload-kind-folder { color: var(--on-dir); background: var(--dir); }
-.staged-upload-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--ink); }
-.staged-upload-size { flex: none; font-size: 0.85rem; color: var(--muted); }
-.staged-upload-remove { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border-radius: var(--radius-sm); color: var(--on-quiet); background: var(--quiet); }
+.staged-uploads { display: grid; gap: 0.75rem; min-width: 0; container-type: inline-size; }
+.staged-upload-list { display: grid; gap: 0.3rem; max-height: 20rem; overflow-y: auto; overscroll-behavior: contain; }
+.staged-upload { position: relative; display: flex; align-items: center; gap: 0.5rem; min-width: 0; overflow: hidden; padding: 0.35rem 0.4rem 0.45rem 0.6rem; border-radius: var(--radius-md); background: var(--card); box-shadow: inset 0 0 0 1px var(--card-line); }
+.staged-upload-name { flex: 1 1 0; display: flex; min-width: 2.5rem; overflow: hidden; white-space: nowrap; font-size: 0.92rem; font-weight: 700; color: var(--ink); }
+/* The start gives way, down to its ellipsis; the end stays whole (clipped only where even it does
+   not fit). */
+.staged-upload-name-start { flex: 0 1 auto; min-width: 1em; overflow: hidden; text-overflow: ellipsis; }
+.staged-upload-name-end { flex: 0 0 auto; }
+.staged-upload-size { flex: none; font-size: 0.8rem; white-space: nowrap; color: var(--muted); }
+.staged-upload-status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+.staged-upload-ok .staged-upload-status { color: var(--on-ok); }
+.staged-upload-warn .staged-upload-status { color: var(--on-warn); }
+.staged-upload-error .staged-upload-status { color: var(--on-err); }
+.staged-upload-remove { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: var(--radius-sm); color: var(--on-quiet); background: var(--quiet); }
 .staged-upload-remove:hover { background: var(--quiet-hover); }
-.staged-upload-bar { position: relative; height: 0.4rem; overflow: hidden; border-radius: 999px; background: var(--quiet); }
-.staged-upload-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--progress)); background: var(--primary); transition: transform 180ms ease-out, background-color 180ms ease; }
+.staged-upload-bar { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; background: var(--quiet); }
+.staged-upload-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--progress)); background: var(--primary); transition: transform 180ms ease-out, background-color 180ms ease; animation: staged-upload-fill 450ms ease-out; }
 .staged-upload-bar[data-indeterminate] .staged-upload-fill { right: auto; width: 35%; transform: none; animation: staged-upload-sweep 1.1s ease-in-out infinite alternate; }
 .staged-upload-ok .staged-upload-fill { background: var(--on-ok); }
 .staged-upload-warn .staged-upload-fill, .staged-upload-muted .staged-upload-fill { background: var(--faint); }
 .staged-upload-error .staged-upload-fill { background: var(--on-err); }
-.staged-upload-status { font-size: 0.85rem; color: var(--muted); }
-.staged-upload-ok .staged-upload-status { color: var(--on-ok); }
-.staged-upload-warn .staged-upload-status { color: var(--on-warn); }
-.staged-upload-error .staged-upload-status { color: var(--on-err); }
+/* Read, an item's bar shows full a moment (past the fill from empty), then fades away. An animation
+   rather than a transition, so a row that comes in already read shows its bar too. */
+.staged-upload-done .staged-upload-bar { animation: staged-upload-bar-out 300ms ease 600ms both; }
 .staged-upload-actions { display: flex; gap: 0.5rem; }
 .staged-upload-actions > button { flex: 1 1 0; }
 .staged-upload-open:disabled { opacity: 0.55; cursor: default; }
+@keyframes staged-upload-fill { from { transform: scaleX(0); } }
 @keyframes staged-upload-sweep { from { left: 0; } to { left: 65%; } }
+@keyframes staged-upload-bar-out { from { opacity: 1; } to { opacity: 0; } }
+@container (max-width: 22rem) {
+  .staged-upload-size { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .staged-upload-fill { transition: none; }
+  .staged-upload-fill { transition: none; animation: none; }
+  .staged-upload-done .staged-upload-bar { opacity: 0; animation: none; }
   .staged-upload-bar[data-indeterminate] .staged-upload-fill { width: 100%; animation: none; opacity: 0.45; }
 }
 

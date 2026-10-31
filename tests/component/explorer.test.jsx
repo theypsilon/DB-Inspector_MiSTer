@@ -132,7 +132,8 @@ describe('the explorer', () => {
     expect(within(details).getByRole('button', { name: 'Download' })).toBeTruthy();
     // A file the browser cannot show itself has no OPEN.
     expect(within(details).queryByRole('link', { name: 'OPEN' })).toBeNull();
-    expect(lastLocation(onLocationChange)).toBe('_Arcade/720 Degrees (rev 4).mra');
+    // The link follows the details: it is told once they are drawn, which a busy machine can leave for later.
+    await waitFor(() => expect(lastLocation(onLocationChange)).toBe('_Arcade/720 Degrees (rev 4).mra'));
 
     // Once up, they show what is clicked at once.
     await user.click(option('notes.txt'));

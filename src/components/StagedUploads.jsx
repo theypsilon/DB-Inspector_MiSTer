@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
+import { EntryIcon } from './explorer/ExplorerIcons.jsx';
+import { splitNameEnd } from '../lib/explorer.js';
 import { describeStagedUploads } from '../lib/uploads.js';
 
 /**
- * The files and folders chosen or dropped, waiting in the Upload card to be opened: each with its
- * name, its size, a bar that fills as it is read, and what it holds; then Add files, Clear, and
- * Open, which says what it opens (see describeStagedUploads).
+ * The files and folders chosen or dropped, waiting in the Upload card to be opened: each on one line
+ * with the explorer's file or folder icon, its name, its size, what it holds (the whole sentence in its tooltip) and a bar along its
+ * bottom that fills as it is read, then fades away; then Add files, Clear, and Open, which says what it opens (see
+ * describeStagedUploads).
  * @param {{
  *   uploads: any[],
  *   onAddFiles: () => void,
@@ -31,30 +34,33 @@ function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onOpen }) {
     <div className="staged-uploads">
       <ul ref={listRef} className="staged-upload-list" aria-label="Files and folders to open">
         {rows.map((row, index) => (
-          <li key={row.id} className={`staged-upload staged-upload-${row.tone}`}>
-            <div className="staged-upload-head">
-              <span className={`staged-upload-kind staged-upload-kind-${row.kind}`}>{row.kind === 'folder' ? 'DIR' : 'FILE'}</span>
-              <span className="staged-upload-name" title={row.name}>
-                {row.name}
-              </span>
-              {row.size ? <span className="staged-upload-size">{row.size}</span> : null}
-              <button
-                type="button"
-                className="staged-upload-remove"
-                aria-label={`Remove ${row.name}`}
-                onClick={() => {
-                  focusAfterRemove.current = index;
-                  onRemove(row.id);
-                }}
-              >
-                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
-              </button>
-            </div>
+          <li key={row.id} className={`staged-upload staged-upload-${row.tone}${row.tone === 'busy' ? '' : ' staged-upload-done'}`}>
+            <EntryIcon kind={row.kind} />
+            <span className="sr-only">{row.kind === 'folder' ? 'Folder' : 'File'}</span>
+            <StagedUploadName name={row.name} />
+            {row.size ? <span className="staged-upload-size">{row.size}</span> : null}
+            <span className="staged-upload-status" title={row.detail}>
+              {row.status}
+            </span>
+            <button
+              type="button"
+              className="staged-upload-remove"
+              aria-label={`Remove ${row.name}`}
+              onClick={() => {
+                focusAfterRemove.current = index;
+                onRemove(row.id);
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+            {/* Along the row's bottom edge; once the item is read, it fades away, and what it holds says
+                the rest. */}
             <div
               className="staged-upload-bar"
               role="progressbar"
+              aria-hidden={row.tone === 'busy' ? undefined : true}
               aria-label={`Reading ${row.name}`}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -66,7 +72,6 @@ function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onOpen }) {
                 style={/** @type {import('react').CSSProperties} */ ({ '--progress': row.progress ?? 0 })}
               />
             </div>
-            <p className="staged-upload-status">{row.status}</p>
           </li>
         ))}
       </ul>
@@ -85,6 +90,19 @@ function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onOpen }) {
         {action.label}
       </button>
     </div>
+  );
+}
+
+// A name cut short gives way from its start, so its end, which tells files apart, stays (see
+// splitNameEnd, as the explorer's rows do).
+/** @param {{ name: string }} props */
+function StagedUploadName({ name }) {
+  const { start, end } = splitNameEnd(name);
+  return (
+    <span className="staged-upload-name" title={name}>
+      {start ? <span className="staged-upload-name-start">{start}</span> : null}
+      <span className="staged-upload-name-end">{end}</span>
+    </span>
   );
 }
 

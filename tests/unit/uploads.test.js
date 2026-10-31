@@ -293,7 +293,7 @@ test('the Upload card says how far each item is read and what it holds, and what
       rows: [
         ['', 0, 'busy', 'Waiting'],
         ['', null, 'busy', 'Looking inside…'],
-        ['', null, 'busy', 'Looking inside… 150 files'],
+        ['150 files', null, 'busy', 'Looking inside…'],
         ['4.0 KB', 0.37, 'busy', 'Reading… 37%'],
         ['12 files', 0.5, 'busy', 'Reading… 50%'],
         ['', 1, 'error', 'Could not be read'],
@@ -305,19 +305,29 @@ test('the Upload card says how far each item is read and what it holds, and what
     },
   );
 
-  // Once read: what each holds, what was already there, and what Open opens.
-  assert.deepEqual(describe([alpha, list, settings, folder, notes, odd]), {
+  // Once read: what each holds, what was already there, and what Open opens; each status short
+  // enough to share its row's line, the whole sentence in its detail.
+  const read = [alpha, list, settings, folder, notes, odd];
+  assert.deepEqual(describe(read), {
     rows: [
       [size(alpha), 1, 'ok', '1 database'],
-      [size(list), 1, 'ok', 'Database list with 2 databases'],
-      [size(settings), 1, 'warn', 'Not a database Downloader would accept'],
-      ['2 files', 1, 'ok', '1 database in 1 file, 1 file already added'],
+      [size(list), 1, 'ok', '2 databases'],
+      [size(settings), 1, 'warn', 'Not a database'],
+      ['2 files', 1, 'ok', '1 database'],
       ['0 files', 1, 'warn', 'No database files'],
-      ['1 file', 1, 'warn', 'No databases Downloader would accept'],
+      ['1 file', 1, 'warn', 'No databases'],
     ],
     action: ['choose', 'Open 4 databases…', false],
     summary: '4 databases in 6 items, ready to open.',
   });
+  assert.deepEqual(describeStagedUploads(read).rows.map(({ detail }) => detail), [
+    '1 database',
+    'A database list with 2 databases',
+    'Not a database Downloader would accept',
+    '1 database in 1 file, 1 file already added',
+    'No .json, .json.zip or .ini files in it',
+    'No database Downloader would accept in its 1 file',
+  ]);
   assert.deepEqual(describe([alpha, { ...alpha, id: 9 }]).rows[1], [size(alpha), 1, 'muted', 'Already added']);
   assert.deepEqual(describe([settings, alpha]).action, ['one', 'Open database', false]);
   assert.deepEqual(describe([settings, notes]).action, ['none', 'No databases to open', true]);

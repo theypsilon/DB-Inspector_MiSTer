@@ -123,7 +123,7 @@ test('several lists offer their [mister] filters to choose one from, and a folde
   // A folder holding one database opens it, as the only database found always does: here, asking
   // first whether to combine it with the loaded ones.
   await app.addDrop(droppedEntries({ 'single/alpha.json': ALPHA }));
-  assert.deepEqual(app.uploads, { rows: ['single · 1 file · 1 database in 1 file'], open: 'Open database' });
+  assert.deepEqual(app.uploads, { rows: ['single · 1 file · 1 database'], open: 'Open database' });
   await app.openUploads();
   assert.equal(app.state.choicePickerOpen, false);
   await app.loadAlone();
@@ -185,7 +185,7 @@ test('files without databases say so, and leave nothing to open, but a file alon
   app = await openApp('/', { routes: ROUTES });
   await app.addFiles(file('notes.txt', 'hello'), file('settings.json', { theme: 'dark' }));
   assert.deepEqual(app.uploads, {
-    rows: ['notes.txt · 5 B · Not a database Downloader would accept', 'settings.json · 16 B · Not a database Downloader would accept'],
+    rows: ['notes.txt · 5 B · Not a database', 'settings.json · 16 B · Not a database'],
     open: 'No databases to open (disabled)',
   });
   await app.openUploads();
@@ -215,9 +215,9 @@ test('drops and chosen files add up in the Upload card, each read in turn, until
   assert.equal(app.view.heading, null);
   assert.deepEqual(app.uploads, {
     rows: [
-      `more · 2 files · 2 databases in 2 files`,
+      `more · 2 files · 2 databases`,
       `a.json · ${JSON.stringify(ALPHA).length} B · 1 database`,
-      `list.ini · ${LIST_INI.length} B · Database list with 1 database`,
+      `list.ini · ${LIST_INI.length} B · 1 database`,
       `copy-of-a.json · ${JSON.stringify(ALPHA).length} B · Already added`,
     ],
     open: 'Open 4 databases…',
