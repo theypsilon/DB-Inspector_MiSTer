@@ -278,20 +278,21 @@ describe('the question before replacing FILTER', () => {
 });
 
 describe('the question about a selected db_id', () => {
-  test('names the db_id and both databases, and replaces or cancels', async () => {
+  test('names the db_id and both databases, and replaces, compares the two or cancels', async () => {
     const onReplace = vi.fn();
+    const onCompare = vi.fn();
     const onCancel = vi.fn();
     const selected = { dbId: 'distribution_mister', title: 'Main Distribution', dbUrl: 'https://example.com/main.zip' };
     const incoming = { dbId: 'distribution_mister', title: 'Edge Linux', dbUrl: 'https://example.com/edge.zip' };
-    render(<DbIdConflictModal selected={selected} incoming={incoming} onReplace={onReplace} onCancel={onCancel} />);
+    render(<DbIdConflictModal selected={selected} incoming={incoming} onReplace={onReplace} onCompare={onCompare} onCancel={onCancel} />);
     const dialog = screen.getByRole('dialog', { name: 'Replace the selected database?' });
 
     expect(text(dialog)).toContain('Another selected database has the db_id distribution_mister.');
     expect(text(dialog.querySelector('.filter-override-grid'))).toBe('SelectedMain Distributionhttps://example.com/main.zipReplace withEdge Linuxhttps://example.com/edge.zip');
     const user = userEvent.setup();
-    await user.click(within(dialog).getByRole('button', { name: 'Replace' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(onReplace).toHaveBeenCalledTimes(1);
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    for (const name of ['Replace', 'Compare the two', 'Cancel']) {
+      await user.click(within(dialog).getByRole('button', { name }));
+    }
+    expect([onReplace, onCompare, onCancel].map((handler) => handler.mock.calls.length)).toEqual([1, 1, 1]);
   });
 });

@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/App.jsx';
-import { fetchFromUrl, serve, text } from './support.js';
+import { addToDialog, fetchFromUrl, serve, text } from './support.js';
 
 // The page compares two databases for now, but nothing in it is made for two: here the limit alone is
 // raised to four, and the whole page follows.
@@ -52,9 +52,14 @@ test('three databases, and a fourth, are compared as two are, with a letter and 
   // Only two trade places.
   expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
 
+  // The dialog has the three, and a place for one more.
   await user.click(screen.getByRole('button', { name: 'Add database' }));
-  expect(text(screen.getByRole('region', { name: 'Compare' }))).toContain('is compared with alpha, beta and gamma: drop its file above');
-  await fetchFromUrl(user, urlOf('delta'));
+  const dialog = screen.getByRole('dialog', { name: 'Compare databases' });
+  const places = () => within(within(dialog).getByRole('list', { name: 'Databases to compare' })).getAllByRole('listitem').map(text);
+  expect(places().map((place) => place.replace(/https.*/, ''))).toEqual(['Aalpha', 'Bbeta', 'Cgamma', 'Add another']);
+  await addToDialog(user, dialog, urlOf('delta'));
+  await waitFor(() => expect(places().at(-1)).toBe(`Ddelta${urlOf('delta')}`));
+  await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
   expect(await screen.findByRole('heading', { name: '4 compared databases' })).toBeTruthy();
   expect(cards().at(-1)).toBe('D delta var(--side-d)');
   await waitFor(() => expect(rows()).toEqual(['≠ changed.rbf', 'D own.rbf', 'AB some.rbf']));

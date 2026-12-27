@@ -3,6 +3,7 @@ import DetailedToggle from './ui/DetailedToggle.jsx';
 import DiffMark from './ui/DiffMark.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import MetadataList from './ui/MetadataList.jsx';
+import RemoveIcon from './ui/RemoveIcon.jsx';
 import SectionAnchor from './ui/SectionAnchor.jsx';
 import ToggleButton from './ui/ToggleButton.jsx';
 import { compareOverviews, describeEqualContent } from '../lib/compare.js';
@@ -131,9 +132,7 @@ function ComparisonOverview({
                   title="Remove"
                   onClick={() => onRemove(index)}
                 >
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
+                  <RemoveIcon />
                 </button>
               </div>
               <MetadataList

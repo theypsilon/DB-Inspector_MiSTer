@@ -60,18 +60,3 @@ test('Compare compares two selected databases, and says so while there are more 
   assert.deepEqual([1, 2, 4, 5].map((count) => selected(count, { maxCompared: 4 }).compare.disabled), [true, false, false, true]);
   assert.equal(selected(1, { maxCompared: 4 }).compare.hint, 'Select two to 4 databases to compare them.');
 });
-
-test('while choosing what to compare the loaded database with, the picker’s only button compares it with the selected one', () => {
-  const loaded = { inspection: { overview: { dbId: 'loaded' }, source: { sourceKind: 'url', sourceLabel: 'https://example.com/loaded.json' } } };
-  const again = entry('loaded', { dbUrl: 'https://example.com/loaded.json' });
-  const next = (entries, options) => describePickerActions(entries, { loadedDatabases: [loaded], compareNext: true, ...options });
-  const url = (dbId) => entry(dbId, { dbUrl: `https://example.com/${dbId}.json` });
-
-  assert.deepEqual(next([]), { open: { label: 'Compare selected database', disabled: true }, compare: null });
-  assert.deepEqual(next([url('a')]).open, { label: 'Compare selected database', disabled: false });
-  assert.deepEqual(next([url('a'), url('b')]).open, { label: 'Compare 2 selected databases', disabled: true });
-  // The loaded one, selected with another, is already there; alone, it is compared with what its URL holds now.
-  assert.equal(next([url('a'), again]).open.disabled, false);
-  assert.equal(next([again]).open.disabled, false);
-  assert.equal(next([url('a'), url('b')], { maxCompared: 4 }).open.disabled, false);
-});

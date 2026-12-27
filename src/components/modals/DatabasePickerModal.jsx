@@ -1,15 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import ModalFrame from './ModalFrame.jsx';
+import DatabaseOption, { ApproximateDbIdLabel } from './DatabaseOption.jsx';
 import DbIdConflictModal from './DbIdConflictModal.jsx';
 import EmptyState from '../ui/EmptyState.jsx';
 import useDebouncedValue from '../../hooks/useDebouncedValue.js';
-import { formatFilterPromptValue } from '../../lib/filterDefaults.js';
 import { findLoadedKeys } from '../../lib/selection.js';
-import { MAX_COMPARED_DATABASES, nameDatabases } from '../../lib/compare.js';
+import { MAX_COMPARED_DATABASES } from '../../lib/compare.js';
 import {
   describePickerActions,
-  describePickerEntry,
   listedPickerEntries,
   pickerToggleAllLabel,
   reducePickerSelection,
@@ -17,25 +16,7 @@ import {
   startPickerSelection,
   summarizePickerSelection,
 } from '../../lib/pickerSelection.js';
-import { runAfterNextPaint, updateTooltipPlacement, FILTER_INPUT_DEBOUNCE_MS } from '../../lib/utils.js';
-
-const APPROXIMATE_DB_ID_TOOLTIP =
-  'The real database ID will be determined when the database is opened.';
-
-function ApproximateDbIdLabel() {
-  return (
-    <span
-      className="catalog-id-approximation info-hint"
-      aria-label={`Approximate ID. ${APPROXIMATE_DB_ID_TOOLTIP}`}
-      onMouseEnter={(event) => updateTooltipPlacement(event.currentTarget)}
-    >
-      Approximate ID
-      <span className="info-tip" role="tooltip">
-        {APPROXIMATE_DB_ID_TOOLTIP}
-      </span>
-    </span>
-  );
-}
+import { runAfterNextPaint, FILTER_INPUT_DEBOUNCE_MS } from '../../lib/utils.js';
 
 function countDatabases(count) {
   return count === 1 ? '1 database' : `${count} databases`;
@@ -43,8 +24,7 @@ function countDatabases(count) {
 
 // Chooses databases to open, from the catalog or a database list, or to compare with each other. Each
 // selected database has its own db_id: choosing one whose db_id is taken asks whether it should replace
-// the selected one, or be compared with it. While the loaded databases wait for one to be compared with
-// (`compareNext`), opening compares.
+// the selected one, or be compared with it.
 // `presets` are extra buttons that replace the selection with their `keys`, and `preferredKeys`
 // decide which database of a db_id "Select all" picks; while searching, it selects the databases
 // shown ("Select shown"), adding them to the selection. The list fills the dialog and is what
@@ -65,7 +45,6 @@ function countDatabases(count) {
  * @property {string} listLabel
  * @property {string} emptyMessage
  * @property {import('react').ReactNode} [intro]
- * @property {boolean} [compareNext]
  * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[]) => void} onOpen
@@ -85,7 +64,6 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   listLabel,
   emptyMessage,
   intro,
-  compareNext = false,
   maxCompared = MAX_COMPARED_DATABASES,
   onClose,
   onOpen,
@@ -144,8 +122,8 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   const loadedKeys = useMemo(() => findLoadedKeys(entries, loadedDatabases), [entries, loadedDatabases]);
   const hasApproximateDbIds = useMemo(() => entries.some((entry) => entry.dbIdApproximate), [entries]);
   const actions = useMemo(
-    () => describePickerActions(selectedEntries, { loadedDatabases, compareNext, maxCompared }),
-    [selectedEntries, loadedDatabases, compareNext, maxCompared],
+    () => describePickerActions(selectedEntries, { maxCompared }),
+    [selectedEntries, maxCompared],
   );
 
   // Lists only the selected databases (or all of them again), from the top of the list.
@@ -176,35 +154,21 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
             <button type="button" className="secondary-button" onClick={onClose}>
               Close
             </button>
-            {actions.compare ? (
-              <button
-                type="button"
-                className="secondary-button compare-button"
-                title={actions.compare.hint || undefined}
-                disabled={actions.compare.disabled}
-                onClick={() => leaveWith(selectedEntries, onCompare)}
-              >
-                {actions.compare.label}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="secondary-button compare-button"
+              title={actions.compare.hint || undefined}
+              disabled={actions.compare.disabled}
+              onClick={() => leaveWith(selectedEntries, onCompare)}
+            >
+              {actions.compare.label}
+            </button>
             <button type="button" onClick={() => leaveWith(selectedEntries, onOpen)} disabled={actions.open.disabled}>
               {actions.open.label}
             </button>
           </>
         }
       >
-        {compareNext ? (
-          <p className="helper-copy">
-            What you select is compared with{' '}
-            {nameDatabases(loadedDatabases.map(({ inspection }) => inspection.overview.dbId)).map((name, index) => (
-              <span key={index}>
-                {index ? ', ' : null}
-                <code>{name}</code>
-              </span>
-            ))}
-            .
-          </p>
-        ) : null}
         {intro}
         <div className="modal-toolbar picker-toolbar">
           <div className="catalog-search">
@@ -296,42 +260,15 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
         {ready ? (
           listedEntries.length ? (
             <div ref={listRef} className="catalog-list modal-list" role="group" aria-label={listLabel}>
-              {listedEntries.map((entry) => {
-                const selected = selectedKeys.has(entry.key);
-                return (
-                  <label
-                    key={entry.key}
-                    className={selected ? 'catalog-option catalog-option-selected' : 'catalog-option'}
-                  >
-                    <div className="catalog-option-head">
-                      <input
-                        type="checkbox"
-                        className="catalog-option-check"
-                        checked={selected}
-                        onChange={() => dispatch({ type: 'toggle', entry })}
-                        aria-label={describePickerEntry(entry)}
-                      />
-                      <div className="catalog-id-row">
-                        <code>{entry.dbId}</code>
-                        {entry.dbIdApproximate ? <ApproximateDbIdLabel /> : null}
-                        {loadedKeys.has(entry.key) ? <span className="catalog-loaded-badge">Loaded</span> : null}
-                      </div>
-                      <strong>{entry.title ?? 'Database'}</strong>
-                    </div>
-                    {entry.dbUrl ? <span className="catalog-option-url">{entry.dbUrl}</span> : null}
-                    {entry.origin ? (
-                      <span className="catalog-option-origin">
-                        From <code>{entry.origin}</code>
-                      </span>
-                    ) : null}
-                    {entry.sectionFilter != null ? (
-                      <span className="catalog-option-filter">
-                        Own filter: <code>{formatFilterPromptValue(entry.sectionFilter)}</code>
-                      </span>
-                    ) : null}
-                  </label>
-                );
-              })}
+              {listedEntries.map((entry) => (
+                <DatabaseOption
+                  key={entry.key}
+                  entry={entry}
+                  selected={selectedKeys.has(entry.key)}
+                  loaded={loadedKeys.has(entry.key)}
+                  onToggle={() => dispatch({ type: 'toggle', entry })}
+                />
+              ))}
             </div>
           ) : (
             <EmptyState message={emptyMessage} />
@@ -343,7 +280,7 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
           selected={conflict.selected}
           incoming={conflict.incoming}
           onReplace={() => dispatch({ type: 'replaceConflict' })}
-          onCompare={compareNext ? undefined : () => leaveWith([conflict.selected, conflict.incoming], onCompare)}
+          onCompare={() => leaveWith([conflict.selected, conflict.incoming], onCompare)}
           onCancel={() => dispatch({ type: 'cancelConflict' })}
         />
       ) : null}

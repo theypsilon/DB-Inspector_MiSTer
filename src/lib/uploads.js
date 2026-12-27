@@ -9,6 +9,16 @@ import { countOf } from './selection.js';
 // (`.ini`, `.json`, `.json.zip`), while a file chosen or dropped itself is read whatever its name.
 
 const UPLOAD_SUFFIXES = ['.ini', '.json', '.json.zip'];
+// The files a file chooser offers.
+export const UPLOAD_ACCEPT = '.json,.json.zip,.ini,.ini.zip,.zip,application/json,application/zip,text/plain';
+
+// Takes the chosen files out of a file input, then empties it so the same files can be chosen again.
+/** @param {HTMLInputElement} input */
+export function takeChosenFiles(input) {
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  return files;
+}
 
 export function isUploadCandidateName(name) {
   const lowerName = String(name).toLowerCase();

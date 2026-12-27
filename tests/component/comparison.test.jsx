@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import CompareNextPanel from '../../src/components/CompareNextPanel.jsx';
 import ComparisonOverview from '../../src/components/ComparisonOverview.jsx';
 import IssuesSection from '../../src/components/IssuesSection.jsx';
 import TreeEntryRow from '../../src/components/tree/TreeEntryRow.jsx';
@@ -375,29 +374,5 @@ describe('the overview of a comparison', () => {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
     expect(screen.getByRole('button', { name: 'Only differences toggle' }).getAttribute('aria-pressed')).toBe('false');
-  });
-});
-
-describe('waiting for the database to compare with', () => {
-  test('names the loaded database, takes the focus, and chooses from the catalog or cancels', async () => {
-    const handlers = { onBrowseCatalog: vi.fn(), onCancel: vi.fn() };
-    render(<CompareNextPanel loadedDbIds={['alpha']} catalogReady {...handlers} />);
-    const panel = screen.getByRole('region', { name: 'Compare' });
-    expect(within(panel).getByRole('heading', { name: 'Choose what to compare it with' })).toBeTruthy();
-    expect(text(panel)).toContain('The next database you open is compared with alpha: drop its file above, enter its URL, or choose it from the catalog.');
-    const choose = within(panel).getByRole('button', { name: 'Choose from the catalog' });
-    expect(document.activeElement).toBe(choose);
-
-    const user = userEvent.setup();
-    await user.click(choose);
-    await user.click(within(panel).getByRole('button', { name: 'Cancel' }));
-    expect([handlers.onBrowseCatalog.mock.calls.length, handlers.onCancel.mock.calls.length]).toEqual([1, 1]);
-  });
-
-  test('without a catalog to choose from, the focus goes to Cancel; several databases are all named', () => {
-    render(<CompareNextPanel loadedDbIds={['a (first)', 'a (second)', 'b']} catalogReady={false} onBrowseCatalog={() => {}} onCancel={() => {}} />);
-    expect(text(screen.getByRole('region', { name: 'Compare' }))).toContain('is compared with a (first), a (second) and b: drop');
-    expect(screen.getByRole('button', { name: 'Choose from the catalog' }).disabled).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
   });
 });

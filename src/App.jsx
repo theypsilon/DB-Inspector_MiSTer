@@ -25,6 +25,7 @@ import { createAppModel } from './model/appModel.js';
 import {
   selectCatalogOptions,
   selectCatalogStatus,
+  selectCatalogVersions,
   selectChoice,
   selectEffectiveDefaultFilter,
   selectInspection,
@@ -52,6 +53,7 @@ import {
 import useFileDropzone from './hooks/useFileDropzone.js';
 import useGlobalSearch from './hooks/useGlobalSearch.js';
 import CatalogPickerModal from './components/modals/CatalogPickerModal.jsx';
+import CompareModal from './components/modals/CompareModal.jsx';
 import SourcePickerModal from './components/modals/SourcePickerModal.jsx';
 import ReplaceLoadedModal from './components/modals/ReplaceLoadedModal.jsx';
 import FilterOverrideModal from './components/modals/FilterOverrideModal.jsx';
@@ -72,7 +74,6 @@ import IssuesSection from './components/IssuesSection.jsx';
 import CombinedOverview from './components/CombinedOverview.jsx';
 import CombinedFilterPanel from './components/CombinedFilterPanel.jsx';
 import ComparisonOverview from './components/ComparisonOverview.jsx';
-import CompareNextPanel from './components/CompareNextPanel.jsx';
 import CollisionsSection from './components/tree/CollisionsSection.jsx';
 import LoadModeModal from './components/modals/LoadModeModal.jsx';
 import ClearDatabasesModal from './components/modals/ClearDatabasesModal.jsx';
@@ -113,7 +114,7 @@ export default function App() {
     combinedFilters,
     debouncedCombinedFilters,
     compare,
-    compareNext,
+    compareDialog,
     choicePickerOpen,
     catalogModalOpen,
     runtimeCatalog,
@@ -207,9 +208,9 @@ export default function App() {
   const [loadedFiles, setLoadedFiles] = useState({ databases: null, comparing: false, count: 0 });
   const loadedFilesCounted = loadedFiles.databases === databases && loadedFiles.comparing === isComparing;
   const loadedFileCount = loadedFilesCounted ? loadedFiles.count : null;
-  // The explorer, the terms and a tree row's image cover the page.
+  // The explorer, the terms, a tree row's image and the Compare dialog cover the page.
   const imageViewerOpen = imageViewer !== null && Boolean(activeView);
-  const pageCovered = explorerOpen || termsOpen || imageViewerOpen;
+  const pageCovered = explorerOpen || termsOpen || imageViewerOpen || compareDialog !== null;
   const isFiltering = (comparison ?? combinedView)?.isFiltering ?? Boolean(displayedInspection?.activeFilter.isFiltering);
   const filesystemIndex = useMemo(() => buildFilesystemIndex(activeView), [activeView]);
   const archivesIndex = useMemo(() => buildArchivesIndex(activeView), [activeView]);
@@ -555,15 +556,6 @@ export default function App() {
         {/* Uploads wait in the Upload card instead (see SourceLoaders). */}
         {choice && choice.kind !== 'upload' ? <ChoicePanel choice={choice} onBrowseEntries={model.openChoicePicker} /> : null}
 
-        {compareNext ? (
-          <CompareNextPanel
-            loadedDbIds={nameDatabases(databases.map(({ inspection: database }) => database.overview.dbId))}
-            catalogReady={catalogReady}
-            onBrowseCatalog={model.openCatalog}
-            onCancel={model.cancelCompareNext}
-          />
-        ) : null}
-
         {comparison ? (
           <>
             <ComparisonOverview
@@ -640,7 +632,6 @@ export default function App() {
               onDetailedChange={handleDatabaseDetailedChange}
               onInstall={openInstallModal}
               onCompare={model.compareLoaded}
-              comparePending={compareNext}
               onClear={model.clearDatabases}
             />
 
@@ -743,6 +734,9 @@ export default function App() {
               Upload a local database file or open one from the web to inspect its details, files,
               folders, archives, and warnings.
             </p>
+            <button type="button" className="secondary-button" onClick={model.openCompareDialog}>
+              Compare databases
+            </button>
           </section>
         ) : null}
       </div>
@@ -753,7 +747,6 @@ export default function App() {
           status={catalogDisplayStatus}
           error={runtimeCatalog.error}
           loadedDatabases={databases}
-          compareNext={compareNext}
           maxCompared={model.maxCompared}
           onClose={model.closeCatalog}
           onOpenDatabases={model.openCatalogSelection}
@@ -765,11 +758,27 @@ export default function App() {
         <SourcePickerModal
           choice={choice}
           loadedDatabases={databases}
-          compareNext={compareNext}
           maxCompared={model.maxCompared}
           onClose={model.closeChoicePicker}
           onOpenDatabases={model.openChoiceSelection}
           onCompareDatabases={model.openChoiceComparison}
+        />
+      ) : null}
+
+      {compareDialog ? (
+        <CompareModal
+          dialog={compareDialog}
+          catalog={{ options: selectCatalogVersions(state), status: catalogDisplayStatus, error: runtimeCatalog.error }}
+          maxCompared={model.maxCompared}
+          onToggleEntry={model.toggleCompareEntry}
+          onUrlChange={model.setCompareUrl}
+          onAddUrl={model.addCompareUrl}
+          onAddFiles={model.addCompareFiles}
+          onAddDrop={model.addCompareDrop}
+          onShowCatalog={model.showCompareCatalog}
+          onRemove={model.removeCompareItem}
+          onCompare={model.compareChosen}
+          onClose={model.closeCompareDialog}
         />
       ) : null}
 

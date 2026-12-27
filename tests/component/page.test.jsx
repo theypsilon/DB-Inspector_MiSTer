@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import App from '../../src/App.jsx';
 import { SEARCH_FLASH_MS } from '../../src/lib/rowFlash.js';
 import { NARROW_SCREEN_QUERY, PHONE_SCREEN_QUERY } from '../../src/lib/utils.js';
-import { fetchFromUrl, serve, text } from './support.js';
+import { addToDialog, fetchFromUrl, serve, text } from './support.js';
 
 // The whole page in jsdom, with fetch answered from `routes`: how it is wired to the app model.
 // jsdom has no layout, so this checks what the page asks for (renders, questions, scrolls,
@@ -186,19 +186,20 @@ describe('the page and the app model', () => {
   // The rows of the files and folders, each with its mark.
   const comparedRows = () => [...document.querySelectorAll('#section-files .tree-entry')].map((row) => `${text(row.querySelector('.diff-mark'))} ${text(row.querySelector('h3'))}`.trim());
 
-  test('Compare, on a loaded database, compares it with the next one fetched, and shows what differs, in the link too', async () => {
+  test('Compare, on a loaded database, opens the dialog to choose what to compare it with, and shows what differs, in the link too', async () => {
     const user = openPage(`/#db=${OLD_URL}`, VERSION_ROUTES);
     expect(await screen.findByRole('heading', { name: 'versions_db' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Compare' }));
-    const panel = screen.getByRole('region', { name: 'Compare' });
-    expect(text(panel)).toContain('The next database you open is compared with versions_db');
-    expect(screen.getAllByRole('button', { name: 'Compare' }).map((button) => button.disabled)).toEqual([true]);
+    const dialog = screen.getByRole('dialog', { name: 'Compare databases' });
+    const places = () => within(within(dialog).getByRole('list', { name: 'Databases to compare' })).getAllByRole('listitem').map(text);
+    expect(places()).toEqual([`−versions_db${OLD_URL}`, '+Choose a database']);
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&compare`));
 
-    // Fetched, it is compared without a question.
-    await fetchFromUrl(user, NEW_URL);
+    await addToDialog(user, dialog, NEW_URL);
+    await waitFor(() => expect(places()).toEqual([`−versions_db (first)${OLD_URL}`, `+versions_db (second)${NEW_URL}`]));
+    await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
     expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Compare' })).toBeNull();
     await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare`));
     await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
 
@@ -223,17 +224,21 @@ describe('the page and the app model', () => {
       },
     });
     expect(await screen.findByRole('heading', { name: 'versions_db' })).toBeTruthy();
-    // The catalog, opened to choose what to compare it with, says so.
+    // The dialog has the catalog too, where the loaded one is checked and the new one takes the free
+    // place. Cancel leaves the page as it was.
     await user.click(screen.getByRole('button', { name: 'Compare' }));
-    await user.click(await waitFor(() => {
-      const choose = screen.getByRole('button', { name: 'Choose from the catalog' });
-      expect(choose.disabled).toBe(false);
-      return choose;
-    }));
-    const catalog = screen.getByRole('dialog', { name: 'Browse database catalog' });
-    expect(text(catalog)).toContain('What you select is compared with versions_db.');
-    await user.click(within(catalog).getByRole('button', { name: 'Close' }));
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = screen.getByRole('dialog', { name: 'Compare databases' });
+    const newest = await within(dialog).findByRole('checkbox', { name: 'New (versions_db)' });
+    expect(within(dialog).getAllByRole('checkbox').filter((box) => box.checked)).toHaveLength(1);
+    await user.click(newest);
+    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare.'));
+    expect(newest.checked).toBe(true);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove versions_db (second)' }));
+    expect(newest.checked).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'versions_db' })).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}`));
 
     await fetchFromUrl(user, NEW_URL);
     const question = await screen.findByRole('dialog', { name: 'Combine with the loaded databases?' });
@@ -242,6 +247,31 @@ describe('the page and the app model', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear databases' }));
     expect(screen.getByRole('dialog', { name: 'Clear the loaded databases?' })).toBeTruthy();
+  });
+
+  test('the start page, and a link without databases, open the dialog to choose what to compare', async () => {
+    const user = openPage('/', VERSION_ROUTES);
+    await user.click(screen.getByRole('button', { name: 'Compare databases' }));
+    expect(screen.getByRole('dialog', { name: 'Compare databases' })).toBeTruthy();
+    expect(window.location.hash).toBe('#compare');
+    // The page behind it stays still.
+    expect(document.body.style.overflow).toBe('hidden');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.location.hash).toBe('');
+    expect(document.body.style.overflow).toBe('');
+    cleanup();
+
+    openPage('/#compare', VERSION_ROUTES);
+    const dialog = await screen.findByRole('dialog', { name: 'Compare databases' });
+    const upload = (name, content) => new File([JSON.stringify(content)], name, { type: 'application/json' });
+    await user.upload(within(dialog).getByLabelText('Files to compare'), upload('old.json', VERSIONS[0]));
+    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Choose one more database.'));
+    fireEvent.drop(dialog, { dataTransfer: { items: [], files: [upload('new.json', VERSIONS[1])], types: ['Files'] } });
+    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare.'));
+    await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    await waitFor(() => expect(comparedRows()).toContain('+ added.rbf'));
   });
 
   test('FILTER, typed over a comparison, filters every database of it, and Clear empties it', async () => {

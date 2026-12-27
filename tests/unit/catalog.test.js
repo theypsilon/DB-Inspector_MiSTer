@@ -5,7 +5,12 @@ import {
   mergeRuntimeDatabaseCatalogEntries,
   parseMultiDatabasesCatalog,
 } from '../../src/lib/database.js';
-import { findCatalogDatabaseUrl, mergeCatalogEntries, mergeCustomCatalogEntries } from '../../src/lib/catalog.js';
+import {
+  findCatalogDatabaseUrl,
+  listCatalogVersions,
+  mergeCatalogEntries,
+  mergeCustomCatalogEntries,
+} from '../../src/lib/catalog.js';
 
 const EXISTING_DATABASE_URL =
   'https://raw.githubusercontent.com/theypsilon/MultiDatabases_MiSTer/db/existing-db/db.json';
@@ -245,3 +250,33 @@ test('a db_id finds the first catalog database with it, ignoring letter case', (
 function buildInspectUrl(databaseUrl) {
   return `https://theypsilon.github.io/DB-Inspector_MiSTer/?database-url=${encodeURIComponent(databaseUrl)}`;
 }
+
+test('the catalog to choose versions from lists each opened database by its own URL, and all of the catalog’s', () => {
+  const custom = (dbId, dbUrl, extra = {}) => ({
+    key: `custom:${dbId}:${dbUrl}`,
+    dbId,
+    dbIdApproximate: false,
+    dbUrl,
+    matchDbUrls: [dbUrl],
+    title: 'Other Database',
+    sourceTitle: `from ${dbUrl}`,
+    ...extra,
+  });
+  const list = (customEntries) => listCatalogVersions(customEntries, RUNTIME_ENTRIES);
+  assert.deepEqual(list([]), RUNTIME_ENTRIES);
+
+  // Another version of a database of the catalog, whose title it has in the page's catalog. It took the
+  // place of the catalog's one there, and has its URL to match.
+  const [runtimeOther] = RUNTIME_ENTRIES.filter(({ key }) => key === 'other');
+  const old = custom('other_db', 'https://example.com/old.json', { matchDbUrls: ['https://example.com/old.json', runtimeOther.dbUrl] });
+  assert.deepEqual(mergeCatalogEntries([old], RUNTIME_ENTRIES).map(({ dbUrl }) => dbUrl).includes(runtimeOther.dbUrl), false);
+  assert.deepEqual(list([old]), [{ ...old, title: old.sourceTitle, matchDbUrls: [] }, ...RUNTIME_ENTRIES]);
+
+  // One opened from the catalog gives its entry the real db_id, and nothing else.
+  const opened = custom('real_id', runtimeOther.dbUrl.toUpperCase());
+  const approximate = RUNTIME_ENTRIES.map((entry) => (entry === runtimeOther ? { ...entry, dbId: 'guess', dbIdApproximate: true } : entry));
+  assert.deepEqual(
+    listCatalogVersions([opened], approximate),
+    RUNTIME_ENTRIES.map((entry) => (entry === runtimeOther ? { ...entry, dbId: 'real_id', dbIdApproximate: false } : entry)),
+  );
+});

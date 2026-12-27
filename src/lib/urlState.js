@@ -8,7 +8,8 @@ import { Inflate, deflateSync } from 'fflate';
 //   alone, unless the link gives it its own filter (see isCombinedLink). A link written by hand can
 //   name a database of the catalog by its db_id instead (see isLinkedDbId); the page writes URLs.
 // - compare: its databases are compared rather than combined, showing only what differs, or
-//   everything with compare=all.
+//   everything with compare=all. With fewer than two, it is the dialog that chooses the databases to
+//   compare: `compare` alone opens it empty, and with a database, that one is in it.
 // - filter=<terms>: FILTER of a database shown alone, or the shared ([mister]) filter of combined
 //   databases. Without it defaults apply; empty, nothing is filtered. Compared databases have only
 //   this filter, and without it nothing is filtered.
@@ -33,8 +34,8 @@ const OWN_FILTER_KEY = 'filter.';
 /**
  * @typedef {object} Link
  * @property {string[]} databases The URLs of its databases.
- * @property {'differences' | 'all' | null} compare What a comparison of its databases shows, or null when
- *   they are not compared.
+ * @property {'differences' | 'all' | null} compare What a comparison of its databases shows (with fewer than two, the
+ *   dialog that chooses them is open), or null when they are not compared.
  * @property {{ isSet: boolean, value: string }} filter
  * @property {Record<string, string>} overrides Own filters, by db_id.
  * @property {boolean} detailed
@@ -266,6 +267,12 @@ export function writeLinkFilter(value, { isPresent = true } = {}) {
  */
 export function writeLinkSession({ databases, compare = null, filter, overrides }, { pushHistory = false } = {}) {
   writeLink({ databases, compare, filter, overrides }, { pushHistory });
+}
+
+// Says that the dialog that chooses what to compare is open, or no longer, in place.
+/** @param {boolean} open */
+export function writeLinkCompareDialog(open) {
+  writeLink({ compare: open ? 'differences' : null });
 }
 
 export function writeLinkDetailed(detailed) {

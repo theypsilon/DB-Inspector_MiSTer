@@ -224,29 +224,45 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
       // The cards and the versions of a field hide what does not fit in them.
       await expect.poll(() => page.locator('.comparison-card, .diff-versions').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
       await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
+      await expect.poll(() => page.evaluate(findNamesInColumns), `${width}px`).toEqual([]);
     }
   };
-  const fetchDatabase = async (url) => {
-    await page.getByLabel('URL', { exact: true }).fill(url);
-    await page.getByRole('button', { name: 'Fetch database' }).click();
-  };
-
-  await test.step('the panel that waits for the database to compare with, and the catalog while it does', async () => {
-    await page.goto(`/#db=${encodeURIComponent(versionUrl('older'))}`);
-    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
-    await fits();
-    await page.getByRole('button', { name: 'Choose from the catalog' }).click();
-    const catalog = page.getByRole('dialog', { name: 'Browse database catalog' });
-    await catalog.getByRole('checkbox', { name: /Coin-Op Collection/ }).check();
+  const dialogFits = async (dialog) => {
     for (const width of [360, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect.poll(() => catalog.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+      await expect.poll(() => dialog.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
     }
-    await catalog.getByRole('button', { name: 'Close', exact: true }).click();
+  };
+  // Without its header, whose copy button has a tooltip that reaches past it.
+  const compareDialogFits = async (dialog) => {
+    await dialogFits(dialog.locator('.modal-body, .modal-footer'));
+    expect(await page.evaluate(findNamesInColumns)).toEqual([]);
+  };
+
+  await test.step('the dialog that chooses what to compare: with one database, after an address that fails, and with a list and two databases', async () => {
+    const listUrl = `https://raw.githubusercontent.com/${dbId}/lists/a_downloader_with_a_long_file_name.ini`;
+    await page.route(versionUrl('missing'), (route) => route.fulfill({ status: 404, body: 'Not found' }));
+    await page.route(listUrl, (route) =>
+      route.fulfill({ status: 200, contentType: 'text/plain', body: `[${dbId}]\ndb_url = ${versionUrl('newer')}\n\n[jtcores]\ndb_url = ${JTCORES_URL}\n` }),
+    );
+    await page.goto(`/#db=${encodeURIComponent(versionUrl('older'))}`);
+    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare' });
+    const add = async (url) => {
+      await dialog.getByLabel('URL', { exact: true }).fill(url);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    };
+    await add(versionUrl('missing'));
+    await expect(dialog.getByRole('alert')).toContainText(versionUrl('missing'));
+    await compareDialogFits(dialog);
+    await add(listUrl);
+    await dialog.getByRole('group', { name: 'Databases to choose from' }).getByRole('checkbox', { name: new RegExp(dbId) }).check();
+    await expect(dialog.getByRole('status')).toHaveText('Ready to compare.');
+    await compareDialogFits(dialog);
+    await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
   });
 
   await test.step('the comparison: its cards, its counts, its rows and what differs in one, and its issues', async () => {
-    await fetchDatabase(versionUrl('newer'));
     await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
     await fits();
     await page.locator('#section-files .tree-entry h3', { hasText: 'changed' }).first().click();
@@ -259,13 +275,11 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
   });
 
   await test.step('the question before leaving it', async () => {
-    await fetchDatabase(COIN_OP_URL);
+    await page.getByLabel('URL', { exact: true }).fill(COIN_OP_URL);
+    await page.getByRole('button', { name: 'Fetch database' }).click();
     const question = page.getByRole('dialog', { name: 'Close the comparison?' });
     await expect(question).toBeVisible();
-    for (const width of [360, 320]) {
-      await page.setViewportSize({ width, height: 800 });
-      await expect.poll(() => question.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
-    }
+    await dialogFits(question);
   });
 });
 
@@ -313,12 +327,11 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await title.evaluate((element) => element.clientWidth === element.closest('.overview-header').clientWidth)).toBe(true);
   });
 
-  await test.step('on a phone, the catalog says what the selection is compared with inside its dialog', async () => {
+  await test.step('on a phone, the dialog that compares it keeps it within its place', async () => {
     await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
-    await page.getByRole('button', { name: 'Choose from the catalog' }).click();
-    const catalog = page.getByRole('dialog', { name: 'Browse database catalog' });
-    await expect(catalog.getByText('What you select is compared with').getByText(dbId)).toBeVisible();
-    await expect.poll(() => catalog.evaluateAll(findWiderThanTheirBox)).toEqual([]);
+    const dialog = page.getByRole('dialog', { name: 'Compare' });
+    await expect(dialog.getByRole('list', { name: 'Databases to compare' }).getByText(dbId, { exact: true })).toBeVisible();
+    await expect.poll(() => dialog.locator('.modal-body, .modal-footer').evaluateAll(findWiderThanTheirBox)).toEqual([]);
   });
 
   await test.step('combined with another, an issue goes under its long db_id only when its message would be left with less than 14rem beside it', async () => {
@@ -394,13 +407,23 @@ function findWiderThanTheirBox(boxes) {
     return [...box.querySelectorAll('*')]
       .filter((element) => {
         const { left: from, right: to } = element.getBoundingClientRect();
-        // Inline elements have no width of their own to compare.
-        const overflows = element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).textOverflow !== 'ellipsis';
+        // Inline elements have no width of their own to compare, and an input scrolls its text.
+        const overflows =
+          element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1 && element.localName !== 'input' && getComputedStyle(element).textOverflow !== 'ellipsis';
         // A <wbr> has no width, and is placed anywhere.
         return element.checkVisibility() && to > from && (overflows || to > right + 0.5 || from < left - 0.5);
       })
       .map((element) => `<${element.localName} class="${element.getAttribute('class') ?? ''}"> ${element.textContent.slice(0, 60)}`);
   });
+}
+
+// Runs in the page: the names that can break (breakableId) inside a flex box, whose parts Firefox lays
+// out in columns.
+function findNamesInColumns() {
+  return [...document.querySelectorAll('wbr')]
+    .map(({ parentElement }) => parentElement)
+    .filter((name) => getComputedStyle(name).display.includes('flex'))
+    .map((name) => name.textContent);
 }
 
 // Runs in the page, on a title with a link icon: whether its text starts on its first line.

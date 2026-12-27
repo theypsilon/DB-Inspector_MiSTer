@@ -4,6 +4,7 @@ import { createAppModel } from '../../../src/model/appModel.js';
 import {
   selectCatalogOptions,
   selectCatalogStatus,
+  selectCatalogVersions,
   selectChoice,
   selectEffectiveDefaultFilter,
   selectInspection,
@@ -27,6 +28,7 @@ import {
 import { describeAppliedFilter } from '../../../src/lib/combinedFilters.js';
 import { findLoadedKeys, findUpdateAllDefaultKeys, selectOnePerDbId } from '../../../src/lib/selection.js';
 import { CHANGED_MARK } from '../../../src/lib/compare.js';
+import { compareDialogLink, describeComparePlaces, describeCompareStatus, findChosenKeys } from '../../../src/lib/compareDialog.js';
 import {
   chosenMisterFilter,
   describePickerActions,
@@ -40,6 +42,7 @@ import {
 } from '../../../src/lib/pickerSelection.js';
 import { findSearchMatches } from '../../../src/lib/search.js';
 import { describeStagedUploads } from '../../../src/lib/uploads.js';
+import { buildLinkUrl } from '../../../src/lib/urlState.js';
 import { FILTER_INPUT_DEBOUNCE_MS, buildCombinedFilterSummaryCopy, buildFilterSummaryCopy } from '../../../src/lib/utils.js';
 import { installBrowser } from './browser.js';
 
@@ -200,14 +203,7 @@ function startApp(browser, modelOptions) {
     const dispatch = (action) => {
       selection = reducePickerSelection(selection, action, { entries, preferredKeys });
     };
-    const actions = () => {
-      const { databases, compareNext } = model.getState();
-      return describePickerActions(selectedPickerEntries(entries, selection), {
-        loadedDatabases: databases,
-        compareNext,
-        maxCompared: model.maxCompared,
-      });
-    };
+    const actions = () => describePickerActions(selectedPickerEntries(entries, selection), { maxCompared: model.maxCompared });
     // Closes the picker, then does what its button does after the next paint, as its buttons do.
     const closeAndRun = async (run) => {
       model[kind === 'catalog' ? 'closeCatalog' : 'closeChoicePicker']();
@@ -263,7 +259,7 @@ function startApp(browser, modelOptions) {
         return !actions().open.disabled;
       },
       get canCompare() {
-        return actions().compare?.disabled === false;
+        return !actions().compare.disabled;
       },
       get misterOptions() {
         return choice?.misterOptions ?? [];
@@ -321,7 +317,7 @@ function startApp(browser, modelOptions) {
       },
       // Compares the selected databases with each other.
       async compare() {
-        if (actions().compare?.disabled !== false) {
+        if (actions().compare.disabled) {
           throw new Error('Compare cannot be pressed');
         }
         await compareEntries(selectedPickerEntries(entries, selection));
@@ -341,6 +337,88 @@ function startApp(browser, modelOptions) {
       },
     };
   }
+
+  // The Compare dialog, as CompareModal shows it and calls the model. What it reads is always the
+  // dialog as it is now.
+  const compareDialog = {
+    get dialog() {
+      return model.getState().compareDialog;
+    },
+    // Each place as `mark name`: with the URL or file while the db_id is not known, ending in … while
+    // it is read, and only the mark (or `another`) for an empty one.
+    get places() {
+      return describeComparePlaces(compareDialog.dialog.items, model.maxCompared).map(({ item, group, name, from }) =>
+        [group?.mark ?? 'another', item && (name || from), item && !item.database && '…'].filter(Boolean).join(' '),
+      );
+    },
+    // The URL or file of each database in it.
+    get sources() {
+      return compareDialog.dialog.items.map(({ label }) => label);
+    },
+    get status() {
+      return describeCompareStatus(compareDialog.dialog.items, model.maxCompared).text;
+    },
+    get canCompare() {
+      return describeCompareStatus(compareDialog.dialog.items, model.maxCompared).ready;
+    },
+    get url() {
+      return compareDialog.dialog.url;
+    },
+    get error() {
+      return compareDialog.dialog.error;
+    },
+    // The list or files whose databases it offers instead of the catalog's.
+    get source() {
+      return compareDialog.dialog.source?.label ?? null;
+    },
+    get entries() {
+      return compareDialog.dialog.source?.entries ?? selectCatalogVersions(model.getState());
+    },
+    get names() {
+      return compareDialog.entries.map(describePickerEntry);
+    },
+    // The checked ones.
+    get chosen() {
+      const chosenKeys = findChosenKeys(compareDialog.entries, compareDialog.dialog.items);
+      return compareDialog.entries.filter((entry) => chosenKeys.has(entry.key)).map(describePickerEntry);
+    },
+    // The link its button copies, after the #.
+    get link() {
+      return new URL(buildLinkUrl(compareDialogLink(compareDialog.dialog.items))).hash;
+    },
+    async click(text) {
+      const entry = compareDialog.entries.find((candidate) => describePickerEntry(candidate).includes(text));
+      if (!entry) {
+        throw new Error(`The dialog lists no ${text}: ${compareDialog.names.join(', ')}`);
+      }
+      model.toggleCompareEntry(entry);
+      await settle();
+    },
+    async addUrl(url) {
+      model.setCompareUrl(url);
+      model.addCompareUrl();
+      await settle();
+    },
+    async addFiles(...files) {
+      model.addCompareFiles(files);
+      await settle();
+    },
+    async drop(entries) {
+      model.addCompareDrop({ entries, files: [] });
+      await settle();
+    },
+    async remove(position) {
+      model.removeCompareItem(compareDialog.dialog.items[position].id);
+      await settle();
+    },
+    async compare() {
+      if (!compareDialog.canCompare) {
+        throw new Error(`Compare cannot be pressed: ${compareDialog.status}`);
+      }
+      model.compareChosen();
+      await settle();
+    },
+  };
 
   const app = {
     browser,
@@ -450,6 +528,10 @@ function startApp(browser, modelOptions) {
     },
     get picker() {
       return picker;
+    },
+    // null while it is closed.
+    get compareDialog() {
+      return model.getState().compareDialog ? compareDialog : null;
     },
     // The FILTER boxes of combined databases: the shared one, and each database's own.
     get sharedFilter() {

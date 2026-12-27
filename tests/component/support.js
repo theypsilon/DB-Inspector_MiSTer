@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { strToU8 } from 'fflate';
 import { vi } from 'vitest';
 import { applyInspectionFilter, loadDatabaseSourceBytes } from '../../src/lib/database.js';
@@ -57,6 +57,13 @@ export async function fetchFromUrl(user, url) {
   await user.click(box);
   await user.paste(url);
   await user.click(screen.getByRole('button', { name: 'Fetch database' }));
+}
+
+// Adds a database to the Compare dialog by its URL.
+export async function addToDialog(user, dialog, url) {
+  await user.click(within(dialog).getByLabelText('URL'));
+  await user.paste(url);
+  await user.click(within(dialog).getByRole('button', { name: 'Add' }));
 }
 
 // Answers the page's requests from `routes`, by URL; anything else fails to fetch.

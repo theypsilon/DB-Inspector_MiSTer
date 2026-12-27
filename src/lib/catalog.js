@@ -12,6 +12,8 @@ export function getLoadedSourceUrl(loadedSource) {
   return loadedSource.source.sourceUrl || loadedSource.source.sourceLabel;
 }
 
+// The session's entries for the databases of a source. `title` is the catalog's for a database it
+// knows, and `sourceTitle` says where this one comes from.
 export function createCatalogEntriesFromLoadedSource(loadedSource, existingEntries = []) {
   if (loadedSource.kind === 'database') {
     const dbId = loadedSource.inspection.overview.dbId || '(missing)';
@@ -21,6 +23,7 @@ export function createCatalogEntriesFromLoadedSource(loadedSource, existingEntri
       return [];
     }
 
+    const sourceTitle = buildLoadedDatabaseCatalogTitle(loadedSource.inspection);
     return [
       {
         key: buildCustomCatalogEntryKey(dbId, dbUrl),
@@ -28,21 +31,22 @@ export function createCatalogEntriesFromLoadedSource(loadedSource, existingEntri
         dbIdApproximate: false,
         dbUrl,
         matchDbUrls,
-        title:
-          findPreservedCatalogTitle(existingEntries, dbId, matchDbUrls) ||
-          buildLoadedDatabaseCatalogTitle(loadedSource.inspection),
+        title: findPreservedCatalogTitle(existingEntries, dbId, matchDbUrls) || sourceTitle,
+        sourceTitle,
       },
     ];
   }
 
-  return loadedSource.entries.map((entry) => ({
-    key: buildCustomCatalogEntryKey(entry.dbId, entry.dbUrl),
-    dbId: entry.dbId,
-    dbUrl: entry.dbUrl,
-    title:
-      findPreservedCatalogTitle(existingEntries, entry.dbId, entry.dbUrl) ||
-      buildCatalogTitleFromLocation(entry.dbUrl, entry.dbId),
-  }));
+  return loadedSource.entries.map((entry) => {
+    const sourceTitle = buildCatalogTitleFromLocation(entry.dbUrl, entry.dbId);
+    return {
+      key: buildCustomCatalogEntryKey(entry.dbId, entry.dbUrl),
+      dbId: entry.dbId,
+      dbUrl: entry.dbUrl,
+      title: findPreservedCatalogTitle(existingEntries, entry.dbId, entry.dbUrl) || sourceTitle,
+      sourceTitle,
+    };
+  });
 }
 
 export function mergeCustomCatalogEntries(nextEntries, currentEntries) {
@@ -68,6 +72,26 @@ export function mergeCatalogEntries(customEntries, runtimeEntries) {
   }
 
   return [...unmatchedCustomEntries, ...mergedRuntimeEntries];
+}
+
+// The catalog to choose versions of a database from (the Compare dialog): all its databases, each with
+// its real db_id once it was opened, after the opened ones it does not have, named by where they come
+// from. In the merged catalog, one opened from another URL takes the place of the catalog's with its
+// db_id, which is the one to compare it with.
+export function listCatalogVersions(customEntries, runtimeEntries) {
+  const urlOf = ({ dbUrl }) => normalizeComparableUrl(dbUrl) || dbUrl;
+  const runtimeUrls = new Set(runtimeEntries.map(urlOf));
+  const opened = new Map(customEntries.map((entry) => [urlOf(entry), entry]));
+  return [
+    // By its own URL alone: a custom entry also has those of the ones it took the place of.
+    ...customEntries
+      .filter((entry) => !runtimeUrls.has(urlOf(entry)))
+      .map((entry) => ({ ...entry, title: entry.sourceTitle, matchDbUrls: [] })),
+    ...runtimeEntries.map((entry) => {
+      const openedEntry = opened.get(urlOf(entry));
+      return openedEntry ? { ...entry, dbId: openedEntry.dbId, dbIdApproximate: false } : entry;
+    }),
+  ];
 }
 
 export function findPreservedCatalogTitle(existingEntries, dbId, matchDbUrls) {

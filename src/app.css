@@ -961,11 +961,11 @@ label.catalog-option { cursor: pointer; }
 .selection-summary .section-label { margin: 0; }
 .selection-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; max-height: 7.5rem; overflow: auto; }
 .selection-chip { display: inline-flex; align-items: center; gap: 0.35rem; }
-/* A db_id wider than the dialog wraps, in the selection and in the list, rather than widen the dialog (and push Review selected out of view). */
+/* A db_id or a title wider than the dialog wraps, in the selection and in the list, rather than widen the dialog (and push Review selected out of view). */
 .selection-summary, .catalog-list { grid-template-columns: minmax(0, 1fr); }
 .selection-chip { min-width: 0; max-width: 100%; }
 .selection-chip .db-chip, .catalog-id-row code { flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.catalog-option-filter { overflow-wrap: anywhere; }
+.catalog-option-head strong, .catalog-option-filter { overflow-wrap: anywhere; }
 .selection-summary-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; }
 .selection-review { margin-left: auto; }
 .selection-more { padding: 0.18rem 0.6rem; font-size: 0.8rem; }
@@ -1388,6 +1388,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .empty-state { margin: 0; color: var(--muted); }
 .empty-screen { text-align: center; padding: 3rem 1.5rem; }
 .empty-screen h2 + p { margin-top: 0.75rem; }
+.empty-screen p + button { margin-top: 1.25rem; }
 .archive-empty-inline { margin-top: 0.8rem; }
 .archive-empty { margin-left: 3.1rem; padding-left: 1rem; }
 .tree-progress { margin: 0.2rem 0 0; color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; }
@@ -1405,6 +1406,8 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 /* Responsive */
 /* Combined databases */
 .db-chip { display: inline-flex; align-items: center; flex-shrink: 0; margin: 0; padding: 0.18rem 0.55rem; border-radius: var(--radius-chip); background: var(--db); box-shadow: inset 0 0 0 1px var(--db-line); color: var(--on-db); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; font-weight: 700; letter-spacing: 0; white-space: nowrap; }
+/* A name that can break (breakableId) is one text: Firefox would lay its parts out in columns in a flex box. */
+.db-chip:has(> wbr) { display: block; }
 .collision-badge { color: var(--on-path); background: var(--path); }
 .collision-list { position: relative; min-height: 1px; overflow-anchor: none; }
 .combined-database-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 1rem; margin-top: 1.2rem; }
@@ -1508,7 +1511,37 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .comparison-row-group { background: var(--diff-row); }
 .comparison-row-label { display: flex; align-items: baseline; gap: 0.5rem; }
 /* A db_id wider than its column wraps. */
-.comparison-row-label > :last-child, .compare-next-panel code { min-width: 0; overflow-wrap: anywhere; }
+.comparison-row-label > :last-child { min-width: 0; overflow-wrap: anywhere; }
+
+/* The Compare dialog: a place for each database, in the color it gets in the comparison, over the
+   ways to add them. What a place holds wraps, so its URL can be told from another version's. */
+.compare-places { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.compare-place { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; padding: 0.7rem 0.8rem 0.7rem 1rem; border: 1px solid var(--card-line); border-radius: var(--radius-md); background: var(--card); box-shadow: inset 4px 0 0 var(--diff, transparent); overflow: hidden; }
+.compare-place-empty { border-style: dashed; background: none; color: var(--muted); }
+.compare-place-database { display: grid; flex: 1 1 0; justify-items: start; gap: 0.35rem; min-width: 0; }
+.compare-place-database .db-chip { flex-shrink: 1; min-width: 0; max-width: 100%; border-radius: min(var(--radius-chip), 0.9rem); white-space: normal; overflow-wrap: anywhere; }
+.compare-place-from { min-width: 0; color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
+.compare-place .comparison-remove { align-self: start; }
+.compare-ways { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; gap: 0.75rem; }
+.compare-url { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.6rem; }
+.compare-url .field-label { grid-column: 1 / -1; }
+.compare-search { display: grid; gap: 0.6rem; }
+.compare-search-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; }
+.compare-search-head .field-label { min-width: 0; }
+.compare-search-head .catalog-count { margin-left: auto; }
+/* The scrolling body would clip a focus ring drawn outside a box, so it is drawn inside. */
+.compare-url input:focus-visible, .compare-search input:focus-visible { outline-offset: -2px; }
+.compare-files .dropzone-surface { width: 100%; min-height: 3.3rem; padding: 0.6rem 1rem; color: var(--ink); font-weight: 700; }
+.compare-source, .compare-error { overflow-wrap: anywhere; }
+.compare-status { flex: 1 1 12rem; align-self: center; color: var(--muted); }
+@media (max-width: 960px) {
+  /* Room for the catalog: a place shows the start of its URL. */
+  .compare-place-from { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+}
+@media (max-width: 720px) {
+  .compare-ways { grid-template-columns: minmax(0, 1fr); }
+  .compare-status { flex-basis: 100%; }
+}
 
 @media (max-width: 960px) {
   .hero, .loader-grid, .catalog-toolbar, .filter-toolbar, .modal-toolbar, .picker-toolbar, .catalog-selected-grid, .overview-grid, .highlight-row, .metadata-list { grid-template-columns: 1fr; }

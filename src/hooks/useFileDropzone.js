@@ -4,8 +4,9 @@ import { captureDrop } from '../lib/uploads.js';
 
 const DROP_PULSE_DURATION_MS = 560;
 
-// Drag-and-drop state for the upload card: highlighted while files hover over it, and a short
-// pulse after a drop. What was dropped (see captureDrop) is handed to `onDrop`.
+// Drag-and-drop state for the upload card and the Compare dialog: highlighted while files hover over
+// it, and a short pulse after a drop. What was dropped (see captureDrop) is handed to `onDrop`; text
+// dropped in a box inside is the box's.
 function useFileDropzone(onDrop) {
   const dragDepthRef = useRef(0);
   const dropPulseTimeoutRef = useRef(0);
@@ -75,14 +76,14 @@ function useFileDropzone(onDrop) {
   }
 
   function handleDrop(event) {
+    if (!isFileDragEvent(event)) {
+      return;
+    }
+
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragActive(false);
-
-    if (isFileDragEvent(event)) {
-      triggerDropPulse();
-    }
-
+    triggerDropPulse();
     void onDrop(captureDrop(event.dataTransfer));
   }
 

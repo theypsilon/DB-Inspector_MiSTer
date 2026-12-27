@@ -12,6 +12,7 @@ import {
   mergeCustomCatalogEntries,
 } from '../lib/catalog.js';
 import { MAX_COMPARED_DATABASES, buildComparisonLink, canCompareCount, startComparisonFilters } from '../lib/compare.js';
+import { describeCompareStatus, findChosenItem } from '../lib/compareDialog.js';
 import {
   NO_FILTER_DEFAULTS,
   buildListEntryFilterDefaults,
@@ -33,6 +34,7 @@ import {
 import {
   buildUploadChoice,
   collectSelectedDatabases,
+  countOf,
   entriesToCompare,
   findLoadedKeys,
   isLoadedUrl,
@@ -43,6 +45,7 @@ import { chosenMisterFilter, firstMisterKey } from '../lib/pickerSelection.js';
 import {
   describeStagedUploads,
   hashContent,
+  offerUploads,
   readUploadSource,
   sourcesFromChosenFiles,
   sourcesFromDrop,
@@ -54,6 +57,7 @@ import {
   openStartPage,
   readLink,
   rewriteOldLink,
+  writeLinkCompareDialog,
   writeLinkDatabase,
   writeLinkDatabases,
   writeLinkFilter,
@@ -72,8 +76,8 @@ import {
 // How many databases chosen together are fetched at the same time.
 const SELECTION_FETCH_CONCURRENCY = 6;
 
-// Loaded databases that are not compared, nor about to be.
-const NOT_COMPARING = Object.freeze({ compare: null, compareNext: false });
+// Loaded databases that are not compared, nor being chosen to be.
+const NOT_COMPARING = Object.freeze({ compare: null, compareDialog: null });
 
 // The URLs a loaded source was reached through, to detect lists that link back to themselves.
 function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
@@ -118,8 +122,9 @@ function initialState() {
     // What the page shows of the loaded databases when they are compared rather than combined:
     // 'differences' or 'all'. Their FILTER is the shared one of combinedFilters.
     compare: null,
-    // Whether the next databases opened are compared with the loaded ones, without asking.
-    compareNext: false,
+    // The dialog that chooses the databases to compare, while it is open (a CompareDialog, see
+    // compareDialog.js).
+    compareDialog: null,
     // A database list, or uploaded files, whose databases are being chosen.
     iniSource: null,
     uploadChoice: null,
@@ -144,12 +149,12 @@ function initialState() {
 // effect). Reactions run there, as the view's effects did, so their changes render together with
 // the view's own.
 //
-// A user action starts from the last committed render, its `ctx` ({ databases, compare, compareNext,
-// filterInput, combinedFilters, runtimeEntries, databaseUrl }), as the view's handlers read the
-// render that created them; back/forward navigation and shared links start from the first one,
-// INITIAL_CTX (an empty FILTER and catalog). What an action reads after it waited (the databases it
-// combines with, FILTER) comes from `refs`, which follow the renders with the effects and which
-// showing databases updates at once.
+// A user action starts from the last committed render, its `ctx` ({ databases, compare, filterInput,
+// combinedFilters, runtimeEntries, databaseUrl }), as the view's handlers read the render that
+// created them; back/forward navigation and shared links start from the first one, INITIAL_CTX (an
+// empty FILTER and catalog). What an action reads after it waited (the databases it combines with,
+// FILTER) comes from `refs`, which follow the renders with the effects and which showing databases
+// updates at once.
 //
 // Loads have a mode: 'replace' shows what they open instead of the loaded databases, 'add' combines
 // it with them, and 'compare' compares it with them. `maxCompared` is how many databases can be
@@ -161,7 +166,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   let committed = state;
   const INITIAL_CTX = Object.freeze({
     databases: state.databases,
-    ...NOT_COMPARING,
+    compare: state.compare,
     filterInput: state.filterInput,
     combinedFilters: state.combinedFilters,
     runtimeEntries: state.runtimeCatalog.entries,
@@ -187,6 +192,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // The last upload's number, and whether uploads are being read.
   let uploadCount = 0;
   let readingUploads = false;
+  // The last number of a database in the Compare dialog.
+  let compareItemCount = 0;
   let started = false;
   let connected = false;
 
@@ -224,7 +231,6 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     return {
       databases: committed.databases,
       compare: committed.compare,
-      compareNext: committed.compareNext,
       filterInput: committed.filterInput,
       combinedFilters: committed.combinedFilters,
       runtimeEntries: committed.runtimeCatalog.entries,
@@ -395,10 +401,11 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     });
   }
 
-  // Escape closes the pickers and dismisses the question.
+  // Escape closes the pickers and the Compare dialog, and dismisses the question.
   function escape() {
     setState({ catalogModalOpen: false });
     closeChoicePicker();
+    closeCompareDialog();
     dismissPrompt();
   }
 
@@ -451,7 +458,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Loads started by the user: when databases are already loaded, first ask whether to combine or
-  // compare them, unless the user already said that what comes next is to be compared.
+  // compare them.
   function requestLoad(ctx, start, incomingCount = 1) {
     if (!ctx.databases.length) {
       start('replace');
@@ -459,11 +466,6 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
 
     const canCompare = canCompareCount(ctx.databases.length + incomingCount, maxCompared);
-    if (ctx.compareNext && canCompare) {
-      start('compare');
-      return;
-    }
-
     ask({ kind: 'loadMode', incomingCount, canCombine: !selectIsComparing(ctx), canCompare }, (mode) => {
       if (mode) {
         start(mode);
@@ -627,7 +629,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // With databases loaded, a new source is read before anything is asked: a list with several
   // entries opens its picker, and anything else asks whether to combine before `open` runs. The only
   // loaded database, read again from its URL, cannot be combined with itself: it opens to be
-  // combined, which asks whether to reload it. To compare, it is compared with what it was.
+  // combined, which asks whether to reload it. (The Compare dialog compares it with what it was.)
   async function readSourceThenAsk(ctx, message, read, open) {
     setState({ addingMessage: message, errorMessage: '' });
     let loadedSource;
@@ -649,7 +651,6 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     if (
       loadedSource.kind === 'database' &&
       ctx.databases.length === 1 &&
-      !ctx.compareNext &&
       isReloadOf(ctx.databases[0].inspection, loadedSource.inspection)
     ) {
       void open(loadedSource, 'add');
@@ -721,7 +722,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
 
     refs.databases = databases;
     refs.combinedFilters = filters;
-    setState({ databases, compare: show, compareNext: false, combinedFilters: filters, debouncedCombinedFilters: filters });
+    setState({ databases, compare: show, compareDialog: null, combinedFilters: filters, debouncedCombinedFilters: filters });
     writeLinkSession(buildComparisonLink(databases, filters, show), { pushHistory });
   }
 
@@ -927,10 +928,11 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
   }
 
-  // Loads a database chosen in a picker: from its uploaded file, or from its URL.
-  function readSelectedEntry(entry) {
+  // Loads a database chosen in a picker: from its uploaded file, or from its URL (`reload` skips the
+  // browser's cached copy).
+  function readSelectedEntry(entry, { reload = false } = {}) {
     const upload = entry.file ? { file: entry.file, label: entry.origin } : uploadedFiles.get(entry.dbUrl);
-    return upload ? readUploadedFile(upload.file, upload.label) : loadDatabaseSourceUrl(entry.dbUrl);
+    return upload ? readUploadedFile(upload.file, upload.label) : loadDatabaseSourceUrl(entry.dbUrl, { reload });
   }
 
   function startRemoteDatabaseLoad(
@@ -999,7 +1001,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
 
     if (loadedSource.kind === 'database') {
-      setState({ databases: [{ inspection: loadedSource.inspection, filterDefaults }] });
+      setState({ databases: [{ inspection: loadedSource.inspection, filterDefaults }], compareDialog: null });
       clearChoice();
       setState({ choicePickerOpen: false, catalogModalOpen: false });
 
@@ -1310,14 +1312,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Opens databases chosen in a picker. It asks whether to combine only when a loaded database is
-  // not part of the selection, since opening the selection alone would close that database, and when
-  // the user did not say before that what comes next is to be compared.
+  // not part of the selection, since opening the selection alone would close that database.
   function requestSelectionLoad(ctx, entries, start) {
-    if (ctx.compareNext && canCompareCount(ctx.databases.length + entriesToCompare(entries, ctx.databases).length, maxCompared)) {
-      start('compare');
-      return;
-    }
-
     if (selectionIncludesLoadedDatabases(entries, ctx.databases)) {
       start('replace');
       return;
@@ -1401,14 +1397,203 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     openChoiceComparison(ctx, choice.entries, { misterFilter: chosenMisterFilter(choice, firstMisterKey(choice)) });
   }
 
-  // Compare, in the overview of what is loaded: databases that are combined are compared at once; one
-  // waits for the next one opened, which is compared with it without asking.
+  // Compare, in the overview of what is loaded: databases that are combined are compared at once, and
+  // the others to compare one with, or to add to a comparison, are chosen in the Compare dialog.
   function compareLoaded() {
     if (selectIsCombined(committed) && canCompareCount(committed.databases.length, maxCompared)) {
       showComparison(committed.databases, committed.combinedFilters);
-    } else if (canCompareCount(committed.databases.length + 1, maxCompared)) {
-      setState({ compareNext: true });
+    } else {
+      openCompareDialog();
     }
+  }
+
+  // The Compare dialog, with the loaded databases in the first places. While there are fewer than two,
+  // the page's link says it is open, so it can be shared, even with none.
+  function openCompareDialog() {
+    const { databases } = state;
+    if (databases.length >= maxCompared) {
+      return;
+    }
+
+    const items = databases.map((database) => createCompareItem({ label: database.inspection.source.sourceLabel, database }));
+    setState({ compareDialog: { items, url: '', source: null, error: '' } });
+    if (databases.length < 2) {
+      writeLinkCompareDialog(true);
+    }
+  }
+
+  // Closing it leaves the page as it was.
+  function closeCompareDialog() {
+    if (!state.compareDialog) {
+      return;
+    }
+
+    setState({ compareDialog: null });
+    if (state.databases.length < 2) {
+      writeLinkCompareDialog(false);
+    }
+  }
+
+  function updateCompareDialog(update) {
+    setState(({ compareDialog }) => (compareDialog ? { compareDialog: { ...compareDialog, ...update(compareDialog) } } : {}));
+  }
+
+  /** @returns {import('../lib/compareDialog.js').CompareItem} */
+  function createCompareItem({ label, entry = null, database = null, replaced = null }) {
+    compareItemCount += 1;
+    return { id: compareItemCount, label, entry, database, replaced };
+  }
+
+  // Reads a database into the dialog's next place or, when all are taken, into the last one, whose
+  // database is back if this one cannot be read. What arrives once its place is gone (its database
+  // was removed or replaced, or the dialog closed) is forgotten. A list, or files, offer their
+  // databases instead. Tells whether it could be read.
+  async function readIntoCompareDialog({ label, entry = null, misterFilter = null, visitedUrls = new Set(), replaced = null }, read) {
+    const before = state.compareDialog.items;
+    const item = createCompareItem({ label, entry, replaced: before.length < maxCompared ? replaced : before.at(-1) });
+    updateCompareDialog(() => ({ items: [...before.slice(0, maxCompared - 1), item], error: '' }));
+    let loadedSource = null;
+    let error = '';
+    try {
+      loadedSource = await read();
+    } catch ({ message }) {
+      error = message.includes(label) ? message : `${label}: ${message}`;
+    }
+
+    const items = state.compareDialog?.items ?? [];
+    const others = items.filter(({ id }) => id !== item.id);
+    if (others.length === items.length) {
+      return false;
+    }
+
+    if (loadedSource?.kind === 'database') {
+      const { inspection } = loadedSource;
+      // A database of the catalog is there already, unless its db_id was a guess.
+      if (!entry?.dbId || entry.dbIdApproximate || inspection.source.sourceKind === 'upload') {
+        registerSourceInCatalog(makeCtx(), loadedSource);
+      }
+      const database = { inspection, filterDefaults: buildListEntryFilterDefaults(entry ?? {}, misterFilter) };
+      updateCompareDialog((dialog) => ({
+        items: dialog.items.map((other) => (other.id === item.id ? { ...item, database, replaced: null } : other)),
+      }));
+      return true;
+    }
+
+    // The databases not chosen yet take the empty places when there is one for each; else they are
+    // listed, to choose among them.
+    const chosen = others.flatMap(({ database }) => database ?? []);
+    const joining = loadedSource?.entries.length ? entriesToCompare(loadedSource.entries, chosen) : [];
+    if (joining.length && joining.length <= maxCompared - others.length) {
+      updateCompareDialog(() => ({ items: others }));
+      const visited = addVisitedUrls(visitedUrls, entry?.dbUrl, loadedSource);
+      joining.forEach((next, index) => {
+        void chooseToCompare(next, {
+          misterFilter: loadedSource.misterFilter,
+          visitedUrls: visited,
+          replaced: index === joining.length - 1 ? item.replaced : null,
+        });
+      });
+      return true;
+    }
+
+    updateCompareDialog((dialog) => ({
+      items: dialog.items.flatMap((other) => (other.id !== item.id ? other : item.replaced?.database ? item.replaced : [])),
+      ...(joining.length
+        ? { source: { label, entries: loadedSource.entries, misterFilter: loadedSource.misterFilter } }
+        : { error: [dialog.error, error || `No databases found in ${label}.`].filter(Boolean).join(' ') }),
+    }));
+    return Boolean(joining.length);
+  }
+
+  // What a URL or a file holds, for the dialog: a list says which [mister] filter it sets, and joins
+  // the catalog.
+  function describeSourceToCompare(loadedSource) {
+    if (loadedSource.kind === 'database') {
+      return loadedSource;
+    }
+
+    registerSourceInCatalog(makeCtx(), loadedSource);
+    return { ...loadedSource, misterFilter: listMisterFilter(loadedSource) };
+  }
+
+  // Reads the database of an entry (of the catalog, or of a list or files offered) into the dialog. One
+  // that is there already is compared with what its URL holds now, so the browser's cached copy will
+  // not do.
+  function chooseToCompare(entry, { misterFilter = null, visitedUrls = new Set(), replaced = null } = {}) {
+    const url = normalizeComparableUrl(entry.dbUrl);
+    const reload = isLoadedUrl(refs.databases.concat(state.compareDialog.items.flatMap(({ database }) => database ?? [])), entry.dbUrl);
+    // An uploaded database of the catalog has the address of its file.
+    const label = entry.origin ?? uploadedFiles.get(entry.dbUrl)?.label ?? entry.dbUrl;
+    return readIntoCompareDialog({ label, entry, misterFilter, visitedUrls, replaced }, async () => {
+      if (url && visitedUrls.has(url)) {
+        throw new Error(`Detected a loop while following linked databases from ${entry.dbUrl}.`);
+      }
+      return describeSourceToCompare(await readSelectedEntry(entry, { reload }));
+    });
+  }
+
+  // An entry of the dialog's list: chosen, or taken out when it is there.
+  function toggleCompareEntry(entry) {
+    const { items, source } = state.compareDialog;
+    const chosen = findChosenItem(items, entry);
+    if (chosen) {
+      removeCompareItem(chosen.id);
+    } else {
+      void chooseToCompare(entry, { misterFilter: source?.misterFilter ?? null });
+    }
+  }
+
+  // The URL in the dialog's box, which stays there until it could be read.
+  async function addCompareUrl() {
+    const dbUrl = state.compareDialog.url.trim();
+    if (dbUrl && (await chooseToCompare({ dbUrl }))) {
+      updateCompareDialog(({ url }) => (url.trim() === dbUrl ? { url: '' } : {}));
+    }
+  }
+
+  // Files chosen in the dialog, or files and folders dropped on it. One file is opened whatever it
+  // holds, or says why it cannot be; several, and folders, offer the databases found in them.
+  function addCompareUploads(sources) {
+    if (!sources.length) {
+      return;
+    }
+
+    const label = sources.length === 1 ? sources[0].name : countOf(sources.length, 'item');
+    void readIntoCompareDialog({ label }, async () => {
+      const records = [];
+      for (const source of sources) {
+        records.push(...(await readUploadSource(source)).records);
+      }
+      if (sources.length === 1 && sources[0].kind === 'file') {
+        return describeSourceToCompare(await readUploadedFile(records[0].file));
+      }
+
+      const { entries, lists, misterOptions } = offerUploads(records);
+      for (const list of lists) {
+        registerSourceInCatalog(makeCtx(), list);
+      }
+      return { kind: 'uploads', source: { sourceLabel: label }, entries, misterFilter: misterOptions[0]?.filter ?? null };
+    });
+  }
+
+  function removeCompareItem(id) {
+    updateCompareDialog(({ items }) => ({ items: items.filter((item) => item.id !== id), error: '' }));
+  }
+
+  // Compare, in the dialog: the databases in its places, in their order, under the FILTER the user
+  // typed. Back returns to the dialog.
+  function compareChosen() {
+    const items = state.compareDialog?.items ?? [];
+    if (!describeCompareStatus(items, maxCompared).ready) {
+      return;
+    }
+
+    const databases = items.map(({ database }) => database);
+    const loaded = { databases: refs.databases, filterInput: refs.filterInput, combinedFilters: refs.combinedFilters };
+    const joining = databases.filter((database) => !refs.databases.includes(database));
+    clearChoice();
+    setState({ errorMessage: '' });
+    showComparison(databases, startComparisonFilters(loaded, joining), { show: state.compare ?? 'differences' });
   }
 
   // Combines the compared databases, under their FILTER and the own filters they had. Databases with
@@ -1495,20 +1680,26 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     return loadDatabaseSourceUrl(url);
   }
 
-  // Opens the database a link shows alone.
-  function loadLinkedDatabase(url) {
-    if (!isLinkedDbId(url)) {
-      void loadRemoteSource(INITIAL_CTX, url, { syncLink: false });
+  // Opens the database a link shows alone and, once it is loaded, with `compare`, the dialog that
+  // chooses what to compare it with, unless another link was opened meanwhile.
+  async function loadLinkedDatabase(url, compare) {
+    if (isLinkedDbId(url)) {
+      // As a database that cannot be loaded.
+      clearLoadedSource();
+      setState({ errorMessage: missingDbIdMessage(url) });
       return;
     }
 
-    // As a database that cannot be loaded.
-    clearLoadedSource();
-    setState({ errorMessage: missingDbIdMessage(url) });
+    await loadRemoteSource(INITIAL_CTX, url, { syncLink: false });
+    const link = readLink();
+    if (compare && link.compare && linkedDatabaseUrl(link) === url && state.databases.length === 1) {
+      openCompareDialog();
+    }
   }
 
   // Back/forward navigation: opens what the link names, as when the page was first opened.
   function handlePopState() {
+    setState({ compareDialog: null });
     openLink(readLink(), openNavigatedLink);
   }
 
@@ -1527,7 +1718,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     });
 
     if (sharedDatabaseUrl) {
-      loadLinkedDatabase(sharedDatabaseUrl);
+      void loadLinkedDatabase(sharedDatabaseUrl, link.compare);
       return;
     }
 
@@ -1542,6 +1733,10 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
         combinedFilters: NO_COMBINED_FILTERS,
         debouncedCombinedFilters: NO_COMBINED_FILTERS,
       });
+    }
+
+    if (link.compare) {
+      openCompareDialog();
     }
   }
 
@@ -1563,7 +1758,9 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
 
     const sharedDatabaseUrl = linkedDatabaseUrl(link);
     if (sharedDatabaseUrl) {
-      loadLinkedDatabase(sharedDatabaseUrl);
+      void loadLinkedDatabase(sharedDatabaseUrl, link.compare);
+    } else if (link.compare) {
+      openCompareDialog();
     }
   }
 
@@ -1654,7 +1851,16 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     openChoiceSelection: (entries, options) => openChoiceSelection(makeCtx(), entries, options),
     openChoiceComparison: (entries, options) => openChoiceComparison(makeCtx(), entries, options),
     compareLoaded,
-    cancelCompareNext: () => setState({ compareNext: false }),
+    openCompareDialog,
+    closeCompareDialog,
+    toggleCompareEntry,
+    setCompareUrl: (url) => updateCompareDialog(() => ({ url })),
+    addCompareUrl: () => void addCompareUrl(),
+    addCompareFiles: (files) => addCompareUploads(sourcesFromChosenFiles(files)),
+    addCompareDrop: (drop) => addCompareUploads(sourcesFromDrop(drop)),
+    showCompareCatalog: () => updateCompareDialog(() => ({ source: null })),
+    removeCompareItem,
+    compareChosen,
     showComparedDifferences: (only) =>
       setState((current) => (selectIsComparing(current) ? { compare: only ? 'differences' : 'all' } : {})),
     combineCompared,

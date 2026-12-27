@@ -1,4 +1,4 @@
-import { mergeCatalogEntries } from '../lib/catalog.js';
+import { listCatalogVersions, mergeCatalogEntries } from '../lib/catalog.js';
 import { buildIniListFilterDefaults, NO_FILTER_DEFAULTS, resolveEffectiveDefaultFilter } from '../lib/filterDefaults.js';
 import { buildListChoice } from '../lib/selection.js';
 
@@ -66,18 +66,24 @@ export function selectEffectiveDefaultFilter(state) {
   });
 }
 
-let catalogInputs = null;
-let catalogOptions = [];
+// Selects what `merge` makes of the session's entries and the runtime catalog, again only when they
+// change.
+function selectMergedCatalog(merge) {
+  let inputs = null;
+  let options = [];
+  return ({ customCatalogOptions, runtimeCatalog }) => {
+    if (inputs?.custom !== customCatalogOptions || inputs?.runtime !== runtimeCatalog.entries) {
+      inputs = { custom: customCatalogOptions, runtime: runtimeCatalog.entries };
+      options = merge(customCatalogOptions, runtimeCatalog.entries);
+    }
+    return options;
+  };
+}
 
 // The catalog: session entries merged over the runtime catalog.
-export function selectCatalogOptions(state) {
-  const { customCatalogOptions, runtimeCatalog } = state;
-  if (catalogInputs?.custom !== customCatalogOptions || catalogInputs?.runtime !== runtimeCatalog.entries) {
-    catalogInputs = { custom: customCatalogOptions, runtime: runtimeCatalog.entries };
-    catalogOptions = mergeCatalogEntries(customCatalogOptions, runtimeCatalog.entries);
-  }
-  return catalogOptions;
-}
+export const selectCatalogOptions = selectMergedCatalog(mergeCatalogEntries);
+// The catalog as the Compare dialog lists it, with the versions of a database opened from other URLs.
+export const selectCatalogVersions = selectMergedCatalog(listCatalogVersions);
 
 export function selectCatalogStatus(state) {
   return selectCatalogOptions(state).length > 0 ? 'ready' : state.runtimeCatalog.status;

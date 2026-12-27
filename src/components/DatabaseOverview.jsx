@@ -9,19 +9,18 @@ import { NARROW_SCREEN_QUERY, readThroughFields } from '../lib/utils.js';
 
 /**
  * The loaded database: its identity, source, counts and options, with the Detailed toggle, the
- * Install button, Compare, which compares it with the next one opened, and Clear, which goes back to
- * the start page.
+ * Install button, Compare, which chooses what to compare it with, and Clear, which goes back to the
+ * start page.
  * @param {{
  *   inspection: any,
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onInstall: () => void,
  *   onCompare: () => void,
- *   comparePending?: boolean,
  *   onClear: () => void,
- * }} props `comparePending`: whether it already waits for the next one
+ * }} props
  */
-function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onCompare, comparePending = false, onClear }) {
+function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onCompare, onClear }) {
   // On a narrow screen the title has the line to itself, and a long db_id breaks after its _ and /.
   // Beside the cards and the buttons it has no such breaks: they are what makes room.
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
@@ -66,7 +65,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
                 Install
               </button>
             ) : null}
-            <button type="button" className="secondary-button compare-button" onClick={onCompare} disabled={comparePending}>
+            <button type="button" className="secondary-button" onClick={onCompare}>
               Compare
             </button>
             <button type="button" className="secondary-button" onClick={onClear}>

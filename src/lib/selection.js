@@ -121,7 +121,8 @@ function loadedSourceKeys({ source }) {
   ].filter(Boolean);
 }
 
-function entryKeys(entry) {
+// What identifies what an entry opens: the URLs it is known by, or the content of its file.
+export function entryKeys(entry) {
   return [...getCatalogComparableUrls(entry), entry.hash].filter(Boolean);
 }
 

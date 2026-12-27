@@ -20,6 +20,7 @@ import {
   readLink,
   rewriteOldLink,
   writeLinkAnchor,
+  writeLinkCompareDialog,
   writeLinkDatabase,
   writeLinkDatabases,
   writeLinkDetailed,
@@ -205,9 +206,28 @@ test('a comparison is a flag after its databases, or compare=all when it shows e
   // Any other value written by hand still compares.
   assert.equal(parseLink('compare=1').compare, 'differences');
   assert.equal(parseLink('compare=').compare, 'differences');
-  // It takes several databases, as combined ones; a database alone is shown alone.
+  // It takes several databases, as combined ones. With one, or none, it is the dialog that chooses them:
+  // a database alone is shown alone behind it.
   assert.equal(isCombinedLink(parseLink(fragment)), true);
   assert.equal(linkedDatabaseUrl(parseLink('db=https://example.com/a.json&compare')), 'https://example.com/a.json');
+  assert.equal(formatLink(link({ compare: 'differences' })), 'compare');
+  assert.deepEqual(parseLink('compare'), { ...link({ compare: 'differences' }), error: '' });
+});
+
+test('the link says while the dialog that chooses what to compare is open, in place, keeping everything else', () => {
+  withBrowser('https://example.com/app/#db=https://example.com/a.json&filter=arcade&detailed&at=issues', (window) => {
+    writeLinkCompareDialog(true);
+    assert.equal(window.location.hash, '#db=https://example.com/a.json&compare&filter=arcade&detailed&at=issues');
+    writeLinkCompareDialog(false);
+    assert.equal(window.location.hash, '#db=https://example.com/a.json&filter=arcade&detailed&at=issues');
+    assert.equal(window.history.length, 1);
+  });
+  withBrowser('https://example.com/app/', (window) => {
+    writeLinkCompareDialog(true);
+    assert.equal(window.location.href, 'https://example.com/app/#compare');
+    writeLinkCompareDialog(false);
+    assert.equal(window.location.href, 'https://example.com/app/');
+  });
 });
 
 test('a database named by anything but a web address is named by its db_id', () => {

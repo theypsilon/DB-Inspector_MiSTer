@@ -1,4 +1,5 @@
-// `className` adds a class to the panel, for dialogs laid out differently.
+// `className` adds a class to the panel, for dialogs laid out differently, and `overlayProps` go on
+// what covers the page behind it (the handlers of a dialog that takes drops).
 /**
  * @param {{
  *   label: string,
@@ -7,10 +8,11 @@
  *   footer?: import('react').ReactNode,
  *   headerActions?: import('react').ReactNode,
  *   className?: string,
+ *   overlayProps?: import('react').HTMLAttributes<HTMLDivElement>,
  *   children?: import('react').ReactNode,
  * }} props
  */
-export default function ModalFrame({ label, title, onClose, footer, headerActions, className, children }) {
+export default function ModalFrame({ label, title, onClose, footer, headerActions, className, overlayProps, children }) {
   return (
     <div
       className="modal-overlay"
@@ -20,6 +22,7 @@ export default function ModalFrame({ label, title, onClose, footer, headerAction
           onClose();
         }
       }}
+      {...overlayProps}
     >
       <section
         className={className ? `modal-panel ${className}` : 'modal-panel'}

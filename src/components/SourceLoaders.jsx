@@ -1,12 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import StagedUploads from './StagedUploads.jsx';
-
-// Takes the chosen files out of a file input, then empties it so the same files can be chosen again.
-function takeChosenFiles(input) {
-  const files = [...(input.files ?? [])];
-  input.value = '';
-  return files;
-}
+import { UPLOAD_ACCEPT, takeChosenFiles } from '../lib/uploads.js';
 
 // The three ways to open a database: upload, fetch by URL, and the catalog. Each card has the same
 // layout: its heading, a short text, and its action at the bottom, ending in a full-width button.
@@ -97,7 +91,7 @@ function SourceLoaders({
           style={{ display: 'none' }}
           type="file"
           multiple
-          accept=".json,.json.zip,.ini,.ini.zip,.zip,application/json,application/zip,text/plain"
+          accept={UPLOAD_ACCEPT}
           onChange={(event) => onFilesChosen(takeChosenFiles(event.target))}
         />
       </section>

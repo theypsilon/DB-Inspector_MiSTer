@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { EntryIcon } from './explorer/ExplorerIcons.jsx';
+import RemoveIcon from './ui/RemoveIcon.jsx';
 import { splitNameEnd } from '../lib/explorer.js';
 import { describeStagedUploads } from '../lib/uploads.js';
 
@@ -53,9 +54,7 @@ function StagedUploads({ uploads, maxCompared, onAddFiles, onRemove, onClear, on
                 onRemove(row.id);
               }}
             >
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
+              <RemoveIcon />
             </button>
             {/* Along the row's bottom edge; once the item is read, it fades away, and what it holds says
                 the rest. */}

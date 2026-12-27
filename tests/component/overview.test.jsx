@@ -89,16 +89,11 @@ describe('the database overview', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
-  test('Compare compares it with the next database opened, until it is waiting for that one', async () => {
+  test('Compare asks what to compare it with, uploaded or not', async () => {
     const onCompare = vi.fn();
-    const overview = async (props) => (
-      <DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} {...props} />
-    );
-    const { rerender } = render(await overview());
+    render(<DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Compare' }));
     expect(onCompare).toHaveBeenCalledTimes(1);
-    rerender(await overview({ comparePending: true }));
-    expect(screen.getByRole('button', { name: 'Compare' }).disabled).toBe(true);
   });
 
   test('uploaded databases have no Install button', async () => {

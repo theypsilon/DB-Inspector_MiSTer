@@ -79,7 +79,6 @@ function MisterFilterChoice({ options, showSources, value, onChange }) {
  * @typedef {object} SourcePickerModalProps
  * @property {any} choice a list or upload choice (see selection.js)
  * @property {any[]} loadedDatabases
- * @property {boolean} [compareNext] whether what opens is compared with the loaded databases
  * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[], options: { misterFilter: string | null }) => void} onOpenDatabases
@@ -89,7 +88,6 @@ function MisterFilterChoice({ options, showSources, value, onChange }) {
 const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ function SourcePickerModal({
   choice,
   loadedDatabases,
-  compareNext,
   maxCompared,
   onClose,
   onOpenDatabases,
@@ -128,7 +126,6 @@ const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ func
           />
         ) : null
       }
-      compareNext={compareNext}
       maxCompared={maxCompared}
       onClose={onClose}
       onOpen={(entries) => onOpenDatabases(entries, { misterFilter })}
