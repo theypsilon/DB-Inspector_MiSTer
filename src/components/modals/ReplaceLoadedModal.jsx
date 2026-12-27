@@ -5,8 +5,8 @@ function describeSource({ source }) {
   return source.sourceKind === 'url' ? source.sourceLabel : `Uploaded: ${source.sourceLabel}`;
 }
 
-// Asked when databases being combined have the db_id of loaded ones. Only one database per db_id
-// can be loaded, so each new one either replaces the loaded one or stays out; one from the same URL
+// Asked when databases being combined have the db_id of loaded ones. Databases that share a db_id
+// cannot be combined, so each new one either replaces the loaded one or stays out; one from the same URL
 // is the loaded database again, so replacing it reloads it. `conflicts` come from
 // findLoadedDbIdConflicts; `onAnswer` gets the db_ids to replace, or null to cancel.
 const ReplaceLoadedModal = memo(
@@ -67,8 +67,8 @@ const ReplaceLoadedModal = memo(
         }
       >
         <p className="helper-copy">
-          A database with the db_id <code>{dbId}</code> is already loaded. Only one database per db_id
-          can be loaded at a time, so the new one either replaces it or stays out.
+          A database with the db_id <code>{dbId}</code> is already loaded. Databases that share a db_id
+          cannot be combined, so the new one either replaces it or stays out.
         </p>
         <div className="filter-override-grid">
           <div>
@@ -111,8 +111,8 @@ const ReplaceLoadedModal = memo(
       }
     >
       <p className="helper-copy">
-        These databases have the db_id of a loaded database. Only one database per db_id can be loaded
-        at a time: check the ones that should replace the loaded database. The others stay out.
+        These databases have the db_id of a loaded database. Databases that share a db_id cannot be
+        combined: check the ones that should replace the loaded database. The others stay out.
       </p>
       <ul className="replace-list">
         {conflicts.map(({ dbId, loaded, incoming }) => (

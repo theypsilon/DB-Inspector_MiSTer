@@ -90,9 +90,18 @@ function getMeasurementKeyRowId(key) {
 
 // Whether a row leaves its tags off its line: a file on a narrow screen (NARROW_SCREEN_QUERY in
 // utils.js), unless its details show, or all its tags were asked for or hold the find-in-page match.
-// Folders and archives keep theirs.
-export function rowTagsHidden(row, { narrow, detailsVisible, tagsExpanded }) {
-  return Boolean(narrow && row && row.type !== 'archive' && row.node?.kind === 'file' && !detailsVisible && !tagsExpanded);
+// Folders and archives keep theirs, and so does a compared file whose tags differ, except on a phone,
+// where its details say what differs.
+export function rowTagsHidden(row, { narrow, phone = false, detailsVisible, tagsExpanded }) {
+  return Boolean(
+    narrow &&
+      row &&
+      row.type !== 'archive' &&
+      row.node?.kind === 'file' &&
+      !detailsVisible &&
+      !tagsExpanded &&
+      (phone || !row.node.comparison?.tagsDiffer),
+  );
 }
 
 const NO_ROW_IDS = new Set();
@@ -444,7 +453,7 @@ export function estimateRowHeight(row, { collapsed, detailsVisible, screen = 'wi
   }
 
   if (row.type === 'archive') {
-    let estimate = 129;
+    let estimate = 129 + estimateDifferencesHeight(row.archive.comparison, screen);
     if (detailsVisible) {
       estimate += 120;
     }
@@ -464,12 +473,29 @@ export function estimateRowHeight(row, { collapsed, detailsVisible, screen = 'wi
     return 86;
   }
 
-  let estimate = row.node.kind === 'folder' ? 104 : 123;
+  let estimate = (row.node.kind === 'folder' ? 104 : 123) + estimateDifferencesHeight(row.node.comparison, screen);
   if (detailsVisible) {
     estimate += 125;
   }
 
   return estimate;
+}
+
+// What differs in a compared row, which it shows without its details: each field takes a label and a
+// line for each version of its value, and a wide screen shows two fields side by side (one line of
+// fields of two databases measures about 97px).
+function estimateDifferencesHeight(comparison, screen) {
+  if (!comparison?.differences.length) {
+    return 0;
+  }
+
+  const { differences } = comparison;
+  const columns = screen === 'wide' ? 2 : 1;
+  let height = 0;
+  for (let index = 0; index < differences.length; index += columns) {
+    height += 39 + 31 * Math.max(...differences.slice(index, index + columns).map(({ versions }) => versions.length));
+  }
+  return height;
 }
 
 export function lowerBound(values, target) {

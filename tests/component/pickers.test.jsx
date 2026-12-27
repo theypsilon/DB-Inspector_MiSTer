@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { strToU8 } from 'fflate';
 
@@ -30,9 +30,9 @@ const UPDATE_ALL_DEFAULTS = [
 ];
 const EDGE_NAME = 'Main Distribution: MiSTer-devel (Edge Linux) (distribution_mister)';
 
-function renderCatalog({ options = CATALOG, loadedDatabases = [] } = {}) {
-  const props = { onClose: vi.fn(), onOpenDatabases: vi.fn() };
-  render(<CatalogPickerModal options={options} status="ready" error="" loadedDatabases={loadedDatabases} {...props} />);
+function renderCatalog({ options = CATALOG, loadedDatabases = [], compareNext = false, maxCompared = undefined } = {}) {
+  const props = { onClose: vi.fn(), onOpenDatabases: vi.fn(), onCompareDatabases: vi.fn() };
+  render(<CatalogPickerModal options={options} status="ready" error="" loadedDatabases={loadedDatabases} compareNext={compareNext} maxCompared={maxCompared} {...props} />);
   return { ...props, dialog: screen.getByRole('dialog', { name: 'Browse database catalog' }), user: userEvent.setup() };
 }
 
@@ -112,6 +112,63 @@ describe('the catalog picker', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
     await user.click(within(dialog).getByRole('button', { name: 'Select all' }));
     expect(selectedNames(dialog)).toEqual([all[0], EDGE_NAME, ...all.slice(2)]);
+  });
+
+  test('Compare compares two selected databases with each other after closing, and says so while it cannot', async () => {
+    const { dialog, user, onClose, onOpenDatabases, onCompareDatabases } = renderCatalog();
+    const compare = within(dialog).getByRole('button', { name: 'Compare' });
+    await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
+    expect([compare.disabled, compare.title]).toEqual([true, 'Select two databases to compare them.']);
+    await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[2] }));
+    expect([compare.disabled, compare.title]).toEqual([false, '']);
+
+    await user.click(compare);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
+    expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([EDGE.dbUrl, JTCORES.dbUrl]);
+    expect(onOpenDatabases).not.toHaveBeenCalled();
+  });
+
+  test('two databases that share a db_id cannot be selected together, but can be compared', async () => {
+    const { dialog, user, onClose, onCompareDatabases } = renderCatalog();
+    await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[1] }));
+    await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
+    const conflict = screen.getByRole('dialog', { name: 'Replace the selected database?' });
+    expect(text(conflict)).toContain('Databases that share a db_id cannot be combined, so only one of them can be selected. Compare the two to see what differs between them.');
+    await user.click(within(conflict).getByRole('button', { name: 'Compare the two' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
+    // The selected one first.
+    expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([PINNED.dbUrl, EDGE.dbUrl]);
+  });
+
+  test('two versions of a database that wait for one to be compared with are told apart', async () => {
+    const version = (sourceLabel) => ({ inspection: { overview: { dbId: 'jtcores' }, source: { sourceKind: 'url', sourceLabel } } });
+    const { dialog, user } = renderCatalog({ loadedDatabases: [version('https://example.com/1'), version('https://example.com/2')], compareNext: true, maxCompared: 3 });
+    expect(text(dialog)).toContain('What you select is compared with jtcores (first), jtcores (second).');
+    // There is room for a third.
+    await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[1] }));
+    expect(within(dialog).getByRole('button', { name: 'Compare selected database' }).disabled).toBe(false);
+  });
+
+  test('while choosing what to compare the loaded database with, says so, and its only button compares them', async () => {
+    const loaded = { inspection: { overview: { dbId: 'jtcores' }, source: { sourceKind: 'url', sourceLabel: JTCORES.dbUrl } } };
+    const { dialog, user, onOpenDatabases, onCompareDatabases } = renderCatalog({ loadedDatabases: [loaded], compareNext: true });
+    expect(text(dialog)).toContain('What you select is compared with jtcores.');
+    expect(within(dialog).queryByRole('button', { name: 'Compare' })).toBeNull();
+    const open = within(dialog).getByRole('button', { name: 'Compare selected database' });
+    expect(open.disabled).toBe(true);
+
+    await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[1] }));
+    // Another version of the selected one only replaces it: the comparison is with the loaded one.
+    await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
+    const conflict = screen.getByRole('dialog', { name: 'Replace the selected database?' });
+    expect(within(conflict).queryByRole('button', { name: 'Compare the two' })).toBeNull();
+    await user.click(within(conflict).getByRole('button', { name: 'Replace' }));
+    await user.click(open);
+    await waitFor(() => expect(onOpenDatabases).toHaveBeenCalledTimes(1));
+    expect(onOpenDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([EDGE.dbUrl]);
+    expect(onCompareDatabases).not.toHaveBeenCalled();
   });
 
   test('Close closes it without opening what is selected', async () => {
@@ -253,6 +310,33 @@ describe('the picker of uploaded files', () => {
 
     expect(text(dialog.querySelector('.catalog-option'))).toContain('From a.json');
     expect(selectedNames(dialog)).toEqual(['alpha (a.json)', 'beta (b.json)']);
+  });
+
+  test('compares two of them with each other, with the [mister] filter chosen', async () => {
+    const choice = await uploadChoice([
+      file('a.json', database('alpha')),
+      file('list.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n'),
+    ]);
+    const onCompareDatabases = vi.fn();
+    render(<SourcePickerModal choice={choice} loadedDatabases={[]} onClose={() => {}} onOpenDatabases={() => {}} onCompareDatabases={onCompareDatabases} />);
+    const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Compare' }));
+    await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
+    const [entries, options] = onCompareDatabases.mock.calls[0];
+    expect([entries.map(({ dbId }) => dbId), options]).toEqual([['alpha', 'gamma'], { misterFilter: 'arcade' }]);
+  });
+
+  test('says what its databases are compared with, while there is room for them', async () => {
+    const choice = await uploadChoice([file('a.json', database('alpha')), file('b.json', database('beta'))]);
+    const loaded = { inspection: { overview: { dbId: 'gamma' }, source: { sourceKind: 'url', sourceLabel: 'https://example.com/gamma.json' } } };
+    const open = (maxCompared) => {
+      cleanup();
+      render(<SourcePickerModal choice={choice} loadedDatabases={[loaded]} compareNext maxCompared={maxCompared} onClose={() => {}} onOpenDatabases={() => {}} onCompareDatabases={() => {}} />);
+      const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });
+      expect(text(dialog)).toContain('What you select is compared with gamma.');
+      return within(dialog).getByRole('button', { name: 'Compare 2 selected databases' }).disabled;
+    };
+    expect([open(2), open(3)]).toEqual([true, false]);
   });
 
   test('marks the files whose content is loaded, and Close closes it', async () => {

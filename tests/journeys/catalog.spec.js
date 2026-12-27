@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
-// in its dialogs wider than a phone's screen with a long db_id everywhere, the catalog's tooltip and
-// focus ring, and Clear loading the start page afresh, with Back opening the database again. What
-// the catalog lists and selects, its questions, and the combined databases' list are checked in the
-// component and unit tests.
+// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared, nor
+// wider than the screen beside a long title, the catalog's tooltip and focus ring, and Clear loading
+// the start page afresh, with Back opening the database again. What the catalog lists and selects,
+// its questions, and the combined databases' list are checked in the component and unit tests.
 
 const RUNTIME_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/Update_All_MiSTer/master/src/update_all/databases.py';
 const MULTIDATABASES_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/MultiDatabases_MiSTer/main/README.md';
@@ -209,11 +209,93 @@ test('on a phone, nothing on the page, in the catalog, in the filter terms or in
 });
 
 // Starts on a fresh page, so it runs beside the test above.
+test('on a phone, a comparison of two versions of a long db_id, and what leads to it, are no wider than the screen', async ({ page }) => {
+  const dbId = 'Coin-OpCollection/Distribution-MiSTerFPGA';
+  const versionUrl = (version) => `https://raw.githubusercontent.com/${dbId}/${version}/a_database_with_a_long_file_name.json.zip`;
+  for (const version of ['older', 'newer']) {
+    const body = Buffer.from(zipSync({ 'db.json': strToU8(JSON.stringify(buildVersion(dbId, version))) }));
+    await page.route(versionUrl(version), (route) => route.fulfill({ status: 200, contentType: 'application/zip', body }));
+  }
+  const fits = async () => {
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => page.evaluate(findWiderThanScreen), `${width}px`).toEqual([]);
+      // The cards and the versions of a field hide what does not fit in them.
+      await expect.poll(() => page.locator('.comparison-card, .diff-versions').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+      await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
+    }
+  };
+  const fetchDatabase = async (url) => {
+    await page.getByLabel('URL', { exact: true }).fill(url);
+    await page.getByRole('button', { name: 'Fetch database' }).click();
+  };
+
+  await test.step('the panel that waits for the database to compare with, and the catalog while it does', async () => {
+    await page.goto(`/#db=${encodeURIComponent(versionUrl('older'))}`);
+    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
+    await fits();
+    await page.getByRole('button', { name: 'Choose from the catalog' }).click();
+    const catalog = page.getByRole('dialog', { name: 'Browse database catalog' });
+    await catalog.getByRole('checkbox', { name: /Coin-Op Collection/ }).check();
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => catalog.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+    }
+    await catalog.getByRole('button', { name: 'Close', exact: true }).click();
+  });
+
+  await test.step('the comparison: its cards, its counts, its rows and what differs in one, and its issues', async () => {
+    await fetchDatabase(versionUrl('newer'));
+    await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
+    await fits();
+    await page.locator('#section-files .tree-entry h3', { hasText: 'changed' }).first().click();
+    await expect(page.locator('#section-files .diff-version').first()).toBeVisible();
+    await fits();
+    // With every detail.
+    await page.getByRole('button', { name: 'Detailed toggle' }).click();
+    await expect(page.locator('#section-archives .diff-version').first()).toBeAttached();
+    await fits();
+  });
+
+  await test.step('the question before leaving it', async () => {
+    await fetchDatabase(COIN_OP_URL);
+    const question = page.getByRole('dialog', { name: 'Close the comparison?' });
+    await expect(question).toBeVisible();
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => question.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+    }
+  });
+});
+
+// Starts on a fresh page, so it runs beside the others.
+test('a long db_id with nowhere to break leaves its database’s buttons on the screen, and wraps in the dialogs that name it', async ({ page }) => {
+  const dbId = 'theypsilon_unofficial_distribution';
+  const url = 'https://example.com/unofficial.json';
+  await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersion(dbId, 'newer')) }));
+
+  await test.step('on the narrowest screen with the title beside them, the buttons take a second line rather than push the page past the screen', async () => {
+    await page.setViewportSize({ width: 961, height: 800 });
+    await page.goto(`/#db=${url}`);
+    await expect(page.getByRole('heading', { name: dbId, exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
+  });
+
+  await test.step('on a phone, the catalog says what the selection is compared with inside its dialog', async () => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
+    await page.getByRole('button', { name: 'Choose from the catalog' }).click();
+    const catalog = page.getByRole('dialog', { name: 'Browse database catalog' });
+    await expect(catalog.getByText('What you select is compared with').getByText(dbId)).toBeVisible();
+    await expect.poll(() => catalog.evaluateAll(findWiderThanTheirBox)).toEqual([]);
+  });
+});
+
 test('Clear loads the start page afresh, and Back opens the database again', async ({ page }) => {
   await page.goto(`/#db=${JTCORES_URL}`);
   await expect(page.getByRole('heading', { name: 'jtcores', exact: true })).toBeVisible();
 
-  await test.step('on a phone, the header of a database alone fits the screen: the Detailed toggle, Install and Clear database wrap', async () => {
+  await test.step('on a phone, the header of a database alone fits the screen: the Detailed toggle, Install, Compare and Clear database wrap', async () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
     await page.setViewportSize({ width: 1440, height: 960 });
@@ -251,6 +333,68 @@ function findWiderThanScreen() {
     .filter((element) => sticksOut(element) && !sticksOut(element.parentElement))
     .map((element) => `<${element.localName} class="${element.getAttribute('class') ?? ''}"> ${element.textContent.slice(0, 60)}`);
   return [`${overflow}px wider than the screen`, ...culprits];
+}
+
+// Runs in the page, on dialogs, cards or other boxes: what in them reaches past them, or holds text or
+// anything else wider than itself, unless it says so with an ellipsis.
+function findWiderThanTheirBox(boxes) {
+  return boxes.flatMap((box) => {
+    const { left, right } = box.getBoundingClientRect();
+    return [...box.querySelectorAll('*')]
+      .filter((element) => {
+        const { left: from, right: to } = element.getBoundingClientRect();
+        // Inline elements have no width of their own to compare.
+        const overflows = element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).textOverflow !== 'ellipsis';
+        // A <wbr> has no width, and is placed anywhere.
+        return element.checkVisibility() && to > from && (overflows || to > right + 0.5 || from < left - 0.5);
+      })
+      .map((element) => `<${element.localName} class="${element.getAttribute('class') ?? ''}"> ${element.textContent.slice(0, 60)}`);
+  });
+}
+
+// Runs in the page, on the lines of folders with counts: those whose counts leave their name less than
+// 7rem, or reach past their line.
+function findCountsInTheWay(lines) {
+  const least = 7 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return lines
+    .filter((line) => {
+      const name = line.querySelector('h3');
+      const past = line.querySelector('.diff-tally').getBoundingClientRect().right - line.getBoundingClientRect().right;
+      return name.clientWidth < Math.min(least, name.scrollWidth) || past > 0.5;
+    })
+    .map((line) => line.textContent);
+}
+
+// Two versions of a database with a long db_id: files, folders, tags, archives and issues that differ,
+// under long names.
+function buildVersion(dbId, version) {
+  const newer = version === 'newer';
+  const long = 'A Very Long Arcade Name That Goes On (World, Revision 12, Alternate Set)';
+  const shared = '_Arcade/_alternatives of many arcade games';
+  const many = Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`${shared}/${long} ${version} ${index}.mra`, { size: index, hash: `${version}${index}` }]));
+  const archive = (id, revision) => ({
+    description: `${long}, with everything it needs`,
+    format: 'zip',
+    extract: 'all',
+    target_folder: `games/${id}/`,
+    archive_file: { url: `https://github.com/${dbId}/releases/download/${revision}/${id}.zip`, size: 4096, hash: revision.repeat(8) },
+    summary_inline: { files: { [`games/${id}/${long}.bin`]: { arc_id: id, size: 1, hash: revision.repeat(8) } }, folders: {} },
+  });
+  return {
+    db_id: dbId,
+    v: 1,
+    timestamp: newer ? 1720000000 : 1710000000,
+    base_files_url: `https://raw.githubusercontent.com/${dbId}/${(newer ? 'b' : 'a').repeat(40)}/`,
+    default_options: { filter: `[MiSTer] !${version}_games_that_only_run_vertically` },
+    files: {
+      [`${shared}/${long} changed.mra`]: { size: newer ? 2000 : 1000, hash: version.repeat(6), tags: ['arcade', `${version}_games_that_only_run_vertically`] },
+      ...many,
+      [`_Arcade/${version}/${long}.mra`]: { size: 1, hash: version },
+      [`../outside_${version}.txt`]: { size: 1, hash: 'outside' },
+    },
+    folders: { _Arcade: { tags: ['arcade'] }, [shared]: {}, [`_Arcade/${version}`]: {} },
+    archives: { an_archive_with_quite_a_long_id: archive('an_archive_with_quite_a_long_id', newer ? 'v2.0' : 'v1.0'), [`archive_only_in_the_${version}_version`]: archive(version, 'v1.0') },
+  };
 }
 
 // Runs in the page, on a focused input in a dialog: whether its focus ring shows, how it is drawn,

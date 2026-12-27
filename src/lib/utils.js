@@ -145,6 +145,31 @@ export function buildCombinedFilterSummaryCopy({ resultCounts, isFiltering, data
   return `Showing all ${databases.length} databases: ${files} files, ${folders} folders, ${archives} archives.`;
 }
 
+// The same for compared databases, which share one FILTER.
+export function buildComparisonSummaryCopy({ summary, isFiltering, hasFilterError }) {
+  if (hasFilterError) {
+    return 'The current filter is invalid, so the full databases are compared.';
+  }
+
+  const files = summary.files.total;
+  const folders = summary.folders.total;
+  const archives = summary.archives.total;
+  if (isFiltering) {
+    return `Comparing ${files} files, ${folders} folders, and ${archives} archives for this filter.`;
+  }
+
+  return `Comparing the full databases: ${files} files, ${folders} folders, ${archives} archives.`;
+}
+
+// What a database's card says it holds.
+export function formatCounts(counts) {
+  return (
+    `${counts.files.toLocaleString()} files, ` +
+    `${counts.folders.toLocaleString()} folders, ` +
+    `${counts.archives.toLocaleString()} archives`
+  );
+}
+
 // The line a source read through the release mirror adds to its details, or nothing.
 /** @param {{ readThrough?: string | null } | null | undefined} source */
 export function readThroughFields(source) {

@@ -1,4 +1,5 @@
-import { findDbIdConflict, selectOnePerDbId, selectPreset } from './selection.js';
+import { MAX_COMPARED_DATABASES, canCompareCount } from './compare.js';
+import { entriesToCompare, findDbIdConflict, selectOnePerDbId, selectPreset } from './selection.js';
 
 // The selection of a database picker: the selected entries' keys, and a db_id conflict waiting for
 // an answer ({ selected, incoming }: the selected entry and the one that would replace it). A
@@ -23,6 +24,42 @@ export function openButtonLabel(count) {
   }
 
   return count ? `Open ${count} selected databases` : 'Open selected databases';
+}
+
+/**
+ * The picker's buttons for its selected entries: `open` opens them, and `compare` compares them with
+ * each other. While choosing what to compare the loaded databases with (`compareNext`), `open` does
+ * that, and there is no other.
+ * @param {any[]} selectedEntries
+ * @param {{ loadedDatabases?: any[], compareNext?: boolean, maxCompared?: number }} [options]
+ * @returns {{ open: { label: string, disabled: boolean }, compare: { label: string, disabled: boolean, hint: string } | null }}
+ *   `hint` says what Compare needs, while it is disabled
+ */
+export function describePickerActions(
+  selectedEntries,
+  { loadedDatabases = [], compareNext = false, maxCompared = MAX_COMPARED_DATABASES } = {},
+) {
+  const count = selectedEntries.length;
+  if (!compareNext) {
+    const disabled = !canCompareCount(count, maxCompared);
+    return {
+      open: { label: openButtonLabel(count), disabled: !count },
+      compare: {
+        label: 'Compare',
+        disabled,
+        hint: disabled ? `Select ${maxCompared === 2 ? 'two' : `two to ${maxCompared}`} databases to compare them.` : '',
+      },
+    };
+  }
+
+  const joining = entriesToCompare(selectedEntries, loadedDatabases).length;
+  return {
+    open: {
+      label: count > 1 ? `Compare ${count} selected databases` : 'Compare selected database',
+      disabled: !count || !canCompareCount(loadedDatabases.length + joining, maxCompared),
+    },
+    compare: null,
+  };
 }
 
 // The [mister] filter chosen in a list or upload picker (see buildListChoice and buildUploadChoice):

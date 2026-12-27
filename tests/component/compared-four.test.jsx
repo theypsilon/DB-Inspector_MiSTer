@@ -1,0 +1,79 @@
+import { StrictMode } from 'react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import App from '../../src/App.jsx';
+import { fetchFromUrl, serve, text } from './support.js';
+
+// The page compares two databases for now, but nothing in it is made for two: here the limit alone is
+// raised to four, and the whole page follows.
+vi.mock('../../src/lib/compare.js', async (importOriginal) => ({ .../** @type {object} */ (await importOriginal()), MAX_COMPARED_DATABASES: 4 }));
+
+const urlOf = (dbId) => `https://example.com/${dbId}.json`;
+const database = (dbId, files) => ({
+  db_id: dbId,
+  v: 1,
+  timestamp: 1710000000,
+  base_files_url: 'https://example.com/files/',
+  files: Object.fromEntries(Object.entries(files).map(([path, hash]) => [path, { hash, size: 1 }])),
+  folders: {},
+});
+const DATABASES = [
+  database('alpha', { 'all.rbf': 'same', 'changed.rbf': 'one', 'some.rbf': 's' }),
+  database('beta', { 'all.rbf': 'same', 'changed.rbf': 'two', 'some.rbf': 's' }),
+  database('gamma', { 'all.rbf': 'same', 'changed.rbf': 'one' }),
+  database('delta', { 'all.rbf': 'same', 'changed.rbf': 'three', 'own.rbf': 'o' }),
+];
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+// Opens the page on a comparison of the first `count` databases.
+async function openComparison(count) {
+  window.history.replaceState(null, '', `/#${DATABASES.slice(0, count).map(({ db_id: dbId }) => `db=${urlOf(dbId)}`).join('&')}&compare`);
+  serve(Object.fromEntries(DATABASES.map((body) => [urlOf(body.db_id), { body }])));
+  render(<StrictMode><App /></StrictMode>);
+  expect(await screen.findByRole('heading', { name: `${count} compared databases` })).toBeTruthy();
+  return userEvent.setup();
+}
+
+const rows = () => [...document.querySelectorAll('#section-files .tree-entry')].map((row) => `${text(row.querySelector('.diff-mark'))} ${text(row.querySelector('h3'))}`);
+const cards = () => [...document.querySelectorAll('.comparison-card')].map((card) => `${text(card.querySelector('.diff-mark'))} ${text(card.querySelector('h3'))} ${card.style.getPropertyValue('--diff')}`);
+
+test('three databases, and a fourth, are compared as two are, with a letter and a color each', async () => {
+  const user = await openComparison(3);
+  expect(cards()).toEqual(['A alpha var(--side-a)', 'B beta var(--side-b)', 'C gamma var(--side-c)']);
+  await waitFor(() => expect(rows()).toEqual(['≠ changed.rbf', 'AB some.rbf']));
+  // Their marks are wider, and their cards narrower.
+  expect(document.querySelector('.results-stack').classList.contains('comparing-many')).toBe(true);
+  // Only two trade places.
+  expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Add database' }));
+  expect(text(screen.getByRole('region', { name: 'Compare' }))).toContain('is compared with alpha, beta and gamma: drop its file above');
+  await fetchFromUrl(user, urlOf('delta'));
+  expect(await screen.findByRole('heading', { name: '4 compared databases' })).toBeTruthy();
+  expect(cards().at(-1)).toBe('D delta var(--side-d)');
+  await waitFor(() => expect(rows()).toEqual(['≠ changed.rbf', 'D own.rbf', 'AB some.rbf']));
+  const changed = [...document.querySelectorAll('#section-files .tree-entry')][0];
+  expect([...changed.querySelectorAll('.diff-version')].map(text)).toEqual(['ACone', 'Btwo', 'Dthree']);
+  // Four is all there is room for.
+  expect(screen.queryByRole('button', { name: 'Add database' })).toBeNull();
+});
+
+test('the question before leaving four compared databases names them all, and removing one gives the others new letters', async () => {
+  const user = await openComparison(4);
+  await fetchFromUrl(user, urlOf('alpha'));
+  const question = await screen.findByRole('dialog', { name: 'Close the comparison?' });
+  expect(text(question)).toContain('These databases are already loaded: alpha, beta, gamma, delta.');
+  // It offers no comparison with a fifth.
+  expect(text(question)).toContain('Only 4 databases can be compared at a time.');
+  await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+
+  await user.click(screen.getByRole('button', { name: 'Remove beta' }));
+  expect(await screen.findByRole('heading', { name: '3 compared databases' })).toBeTruthy();
+  expect(cards()).toEqual(['A alpha var(--side-a)', 'B gamma var(--side-b)', 'C delta var(--side-c)']);
+});

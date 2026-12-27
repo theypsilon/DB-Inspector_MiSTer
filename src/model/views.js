@@ -1,9 +1,10 @@
 import { applyInspectionFilter, summarizeInspectionStorage } from '../lib/database.js';
 import { buildCollisionTree, combineDatabaseViews, countCombinedFiles } from '../lib/combine.js';
-import { downloaderFilterInputs } from '../lib/combinedFilters.js';
+import { UNSET_FILTER, downloaderFilterInputs } from '../lib/combinedFilters.js';
+import { compareDatabaseViews, onlyDifferences } from '../lib/compare.js';
 import { normalizeFilterPromptValue, resolveDownloaderFilter, resolveDownloaderFilterSource } from '../lib/filterDefaults.js';
 import { buildFlatArchiveIndex, buildFlatNodeIndex } from '../lib/treeIndex.js';
-import { selectInspectionKeyBase, selectIsCombined } from './selectors.js';
+import { selectInspectionKeyBase, selectIsCombined, selectIsComparing } from './selectors.js';
 
 // What the page shows for the app model's state: the filtered views, their row indexes, and the
 // values the panels derive from them. The view memoizes these; tests call them directly.
@@ -34,9 +35,32 @@ export function buildCombinedView(databases, filters) {
   );
 }
 
+// Compared databases: each one filtered with the same FILTER, then merged into one view that says
+// what differs between them.
+export function buildComparison(databases, { shared }) {
+  if (databases.length < 2) {
+    return null;
+  }
+
+  const filter = shared.isSet ? shared.value : '';
+  return compareDatabaseViews(
+    databases.map(({ inspection }) => ({ dbId: inspection.overview.dbId, view: applyInspectionFilter(inspection, filter) })),
+  );
+}
+
+// What the page shows of a comparison: only what differs, or everything.
+/** @param {'differences' | 'all' | null} show */
+export function buildShownComparison(comparison, show) {
+  return comparison && show === 'differences' ? onlyDifferences(comparison) : comparison;
+}
+
 // How many files the loaded databases list before any filter, counted as their views count them:
-// archive entries included, and a path several combined databases install once.
-export function countLoadedFiles(databases) {
+// archive entries included, and once a path several combined databases install, or a file several
+// compared ones have.
+export function countLoadedFiles(databases, { comparing = false } = {}) {
+  if (comparing) {
+    return buildComparison(databases, { shared: UNSET_FILTER })?.summary.files.total ?? 0;
+  }
   if (databases.length > 1) {
     // An inspection before its filter holds every record its filtered views start from.
     return countCombinedFiles(databases.map(({ inspection }) => ({ dbId: inspection.overview.dbId, view: inspection })));
@@ -68,10 +92,11 @@ export function selectTagDictionary(displayedInspection) {
   return displayedInspection?.overview.tagDictionary ?? EMPTY_TAGS;
 }
 
-// The tag dictionaries shown: one per combined database, or a single one with a null dbId.
-export function buildTagGroups(combinedView, tagDictionary) {
-  if (combinedView) {
-    return combinedView.databases.map(({ dbId, view }) => ({ dbId, tags: view.overview.tagDictionary }));
+// The tag dictionaries shown: one per combined or compared database ([{ dbId, view }], or null), or a
+// single one with a null dbId.
+export function buildTagGroups(databases, tagDictionary) {
+  if (databases) {
+    return databases.map(({ dbId, view }) => ({ dbId, tags: view.overview.tagDictionary }));
   }
 
   return [{ dbId: null, tags: tagDictionary }];
@@ -98,6 +123,10 @@ export function hasUntaggedRows(filesystemIndex) {
 // Names what the tree sections show: a new key gives them fresh rows.
 export function selectInspectionKey(state) {
   const base = selectInspectionKeyBase(state);
+  if (selectIsComparing(state)) {
+    return `${base}:${state.compare}:${JSON.stringify(state.debouncedCombinedFilters.shared)}`;
+  }
+
   return selectIsCombined(state)
     ? `${base}:${JSON.stringify(state.debouncedCombinedFilters)}`
     : `${base}:${String(state.debouncedFilterInput).trim().toLowerCase()}`;

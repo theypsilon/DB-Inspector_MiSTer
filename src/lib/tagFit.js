@@ -27,6 +27,11 @@ export function compactTagName(tag) {
   return (tag.names ?? [tag.label])[0];
 }
 
+// The mark a tag starts with when only some of the compared databases give it to the entry: theirs.
+export function tagMark(tag) {
+  return tag.group ? `${tag.group.mark} ` : '';
+}
+
 // The first `count` tags, and how many more there are.
 export function compactTagList(tags, count = tags.length > TAGS_SHOWN + 1 ? TAGS_SHOWN : tags.length) {
   return count < tags.length
@@ -54,7 +59,7 @@ export function fitTagCount(tags, metrics, depth) {
   }
 
   const room = metrics.lineWidth - depth * metrics.indentStep - TAG_FIT_MARGIN_PX;
-  const widths = tags.map((tag) => metrics.chipWidth + textUnits(compactTagName(tag)) * metrics.charWidth);
+  const widths = tags.map((tag) => metrics.chipWidth + textUnits(`${tagMark(tag)}${compactTagName(tag)}`) * metrics.charWidth);
   const allWidth = widths.reduce((total, width, index) => total + (index ? metrics.gap : 0) + width, 0);
   if (allWidth <= room) {
     return tags.length;

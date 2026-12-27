@@ -1,7 +1,16 @@
 import CollapsibleSection from './ui/CollapsibleSection.jsx';
+import DiffMark from './ui/DiffMark.jsx';
 import EmptyState from './ui/EmptyState.jsx';
 
-function IssuesSection({ issues }) {
+/**
+ * The issues of the loaded databases, each with its database when several are combined, or with the
+ * mark of the compared ones that have it when not all of them do.
+ * @param {{ issues: any[], emptyMessage?: string }} props
+ */
+function IssuesSection({
+  issues,
+  emptyMessage = 'No schema or path issues were detected by the browser-side inspector.',
+}) {
   return (
     <CollapsibleSection
       label="Diagnostics"
@@ -13,6 +22,7 @@ function IssuesSection({ issues }) {
         <ul className="issue-list">
           {issues.map((issue) => (
             <li key={issue.id} className={`issue issue-${issue.level}`}>
+              {issue.group ? <DiffMark group={issue.group} /> : null}
               <span className="issue-level">{issue.level}</span>
               {issue.dbId ? <span className="db-chip">{issue.dbId}</span> : null}
               <strong>{issue.context}</strong>
@@ -21,7 +31,7 @@ function IssuesSection({ issues }) {
           ))}
         </ul>
       ) : (
-        <EmptyState message="No schema or path issues were detected by the browser-side inspector." />
+        <EmptyState message={emptyMessage} />
       )}
     </CollapsibleSection>
   );

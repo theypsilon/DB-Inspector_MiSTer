@@ -134,6 +134,14 @@ export function findLoadedKeys(entries, databases) {
   );
 }
 
+// The selected entries that join the loaded databases in a comparison: those that are not loaded, or
+// all of them when they all are, to compare the loaded databases with what their sources hold now.
+export function entriesToCompare(entries, databases) {
+  const loadedKeys = findLoadedKeys(entries, databases);
+  const others = entries.filter((entry) => !loadedKeys.has(entry.key));
+  return others.length ? others : entries;
+}
+
 // Whether `url` is where a loaded database ({ inspection }) came from.
 export function isLoadedUrl(databases, url) {
   const key = normalizeComparableUrl(url);

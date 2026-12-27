@@ -18,6 +18,8 @@ These are the main references that shaped the implementation.
   - Default `FILTER` precedence, following Downloader's `build_db_config`: INI entry filter, then database default (only when `[mister]` sets no filter or the default inherits `[mister]`), then `[mister]`.
 - `src/lib/combine.js` and `src/lib/combinedFilters.js`
   - Combining several databases' filtered views and finding their path collisions; the filters of combined databases.
+- `src/lib/compare.js`
+  - Comparing databases: the merged view, with how each entry differs and in which databases, and the marks and colors that show it.
 - `src/lib/catalog.js`
   - Session catalog entries and their merge over the runtime catalog, and the catalog database a link names by `db_id`.
 - `src/lib/selection.js` and `src/components/modals/DatabasePickerModal.jsx`

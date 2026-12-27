@@ -1,0 +1,384 @@
+import { describe, expect, test, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import CompareNextPanel from '../../src/components/CompareNextPanel.jsx';
+import ComparisonOverview from '../../src/components/ComparisonOverview.jsx';
+import IssuesSection from '../../src/components/IssuesSection.jsx';
+import TreeEntryRow from '../../src/components/tree/TreeEntryRow.jsx';
+import MetadataList from '../../src/components/ui/MetadataList.jsx';
+import { createSideGroups, describeSides } from '../../src/lib/compare.js';
+import { compared, inspect, text } from './support.js';
+
+const COMMITS = ['1'.repeat(40), '2'.repeat(40)];
+
+const database = (dbId, content = {}) => ({
+  db_id: dbId,
+  v: 1,
+  timestamp: 1710000000,
+  base_files_url: `https://raw.githubusercontent.com/owner/repo/${COMMITS[0]}/`,
+  files: {},
+  folders: {},
+  ...content,
+});
+
+const archive = (id, hash, files) => ({
+  description: id,
+  format: 'zip',
+  extract: 'all',
+  target_folder: `games/${id}/`,
+  archive_file: { url: `https://example.com/${id}.zip`, size: 10, hash },
+  summary_inline: {
+    files: Object.fromEntries(Object.entries(files).map(([name, fileHash]) => [`games/${id}/${name}`, { arc_id: id, size: 1, hash: fileHash }])),
+    folders: { 'games/': { arc_id: id }, [`games/${id}/`]: { arc_id: id } },
+  },
+});
+
+const OLD = database('Coin-OpCollection/Distribution-MiSTerFPGA', {
+  files: {
+    '_Arcade/changed.rbf': { hash: 'aaaa', size: 1000, tags: ['arcade', 'beta'] },
+    '_Arcade/same.rbf': { hash: 'same', size: 5, tags: ['arcade'] },
+    '_Old/deep/gone.rbf': { hash: 'gone', size: 5 },
+  },
+  folders: { _Arcade: {}, _Old: {}, '_Old/deep': {} },
+  archives: { cheats: archive('cheats', 'zip-1', { 'a.bin': 'a' }), gone: archive('gone', 'g', { 'g.bin': 'g' }) },
+});
+const NEW = database('Coin-OpCollection/Distribution-MiSTerFPGA', {
+  base_files_url: `https://raw.githubusercontent.com/owner/repo/${COMMITS[1]}/`,
+  files: {
+    '_Arcade/changed.rbf': { hash: 'bbbb', size: 2000, tags: ['arcade', 'stable'] },
+    '_Arcade/same.rbf': { hash: 'same', size: 5, tags: ['arcade'] },
+    '_Arcade/added.rbf': { hash: 'added', size: 5 },
+  },
+  folders: { _Arcade: {} },
+  archives: { cheats: archive('cheats', 'zip-2', { 'a.bin': 'a2', 'b.bin': 'b' }) },
+});
+
+function renderRow(row, props = {}) {
+  const { container, unmount } = render(
+    <TreeEntryRow
+      row={row}
+      collapsed={false}
+      detailsVisible={false}
+      highlighted={false}
+      onToggleCollapsed={() => {}}
+      onToggleDetails={() => {}}
+      onSetRowState={() => {}}
+      onAnchorRow={() => {}}
+      {...props}
+    />,
+  );
+  return { element: /** @type {HTMLElement} */ (container.firstElementChild), unmount };
+}
+
+// Each field of a row: its label, then its value, or the versions of it, each with its mark.
+const fieldsOf = (element) =>
+  [...element.querySelectorAll('.metadata-item')].map((item) => {
+    const versions = [...item.querySelectorAll('.diff-version')];
+    const value = item.querySelector('dd');
+    return [text(item.querySelector('dt')), ...(versions.length ? versions.map((version) => `${text(version.querySelector('.diff-mark'))} ${text(version.querySelector('.diff-version-value'))}`) : [text(value)])];
+  });
+const marksOf = (element) => within(element).queryAllByRole('img').map((mark) => [text(mark), mark.getAttribute('aria-label')]);
+// The colors something is given: which database's.
+const sideOf = (element) => element.style.getPropertyValue('--diff');
+
+describe('the rows of compared databases', () => {
+  test('an entry only one of them has is all in its color, and so is everything inside it', async () => {
+    const { file } = await compared([OLD, NEW]);
+    for (const name of ['_Old', 'deep', 'gone.rbf']) {
+      const { element, unmount } = renderRow(file(name));
+      expect(element.classList.contains('tree-entry-diff'), name).toBe(true);
+      expect(sideOf(element)).toBe('var(--side-a)');
+      expect(marksOf(element)[0]).toEqual(['−', 'Only in Coin-OpCollection/Distribution-MiSTerFPGA (first)']);
+      unmount();
+    }
+
+    const { element } = renderRow(file('added.rbf'));
+    expect([element.classList.contains('tree-entry-diff'), sideOf(element)]).toEqual([true, 'var(--side-b)']);
+    expect(marksOf(element)).toEqual([['+', 'Only in Coin-OpCollection/Distribution-MiSTerFPGA (second)']]);
+    // What it is needs no comparing: its details wait, as always.
+    expect(fieldsOf(element)).toEqual([]);
+  });
+
+  test('an entry they all have but not alike shows what differs inside its description, without its details', async () => {
+    const { file } = await compared([OLD, NEW]);
+    const { element } = renderRow(file('changed.rbf'));
+
+    expect(element.classList.contains('tree-entry-diff')).toBe(false);
+    expect(marksOf(element)[0]).toEqual(['≠', 'Different']);
+    expect(fieldsOf(element)).toEqual([
+      ['MD5 HASH', '− aaaa', '+ bbbb'],
+      ['Size', '− 1000 B (1,000 bytes)', '+ 2.0 KB (2,000 bytes)'],
+    ]);
+    expect([...element.querySelectorAll('.diff-version')].map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)', 'var(--side-a)', 'var(--side-b)']);
+    // The tags that differ come first, each with the mark and color of the database that has it, and
+    // its tooltip says so.
+    const chips = [...element.querySelectorAll('.tag-chip')];
+    expect(chips.map((chip) => chip.firstChild.textContent)).toEqual(['− beta', '+ stable', 'arcade']);
+    expect(chips.map((chip) => chip.classList.contains('tag-chip-diff'))).toEqual([true, true, false]);
+    expect(chips.map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)', '']);
+    expect(chips.map((chip) => chip.querySelector('.chip-tooltip')?.textContent)).toEqual([
+      'Only in Coin-OpCollection/Distribution-MiSTerFPGA (first)',
+      'Only in Coin-OpCollection/Distribution-MiSTerFPGA (second)',
+      undefined,
+    ]);
+  });
+
+  test('its details show everything, with each version of what differs; a URL that only changes its commit differs without colors', async () => {
+    const { file } = await compared([OLD, NEW]);
+    const { element } = renderRow(file('changed.rbf'), { detailsVisible: true });
+    const fields = Object.fromEntries(fieldsOf(element).map(([label, ...values]) => [label, values]));
+    expect(fields['MD5 HASH']).toEqual(['− aaaa', '+ bbbb']);
+    expect(fields.Overwrite).toEqual(['Yes']);
+
+    const url = (commit) => `https://raw.githubusercontent.com/owner/repo/${commit}/_Arcade/changed.rbf`;
+    expect(fields['Download URL']).toEqual([`− ${url(COMMITS[0])}`, `+ ${url(COMMITS[1])}`]);
+    const minor = element.querySelector('.diff-versions-minor');
+    expect(within(minor).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(COMMITS.map(url));
+    expect([...minor.querySelectorAll('.diff-version')].map(sideOf)).toEqual(['', '']);
+    // Only the commit stands out.
+    expect([...minor.querySelectorAll('.diff-changed-part')].map(text)).toEqual(COMMITS);
+
+    // A file that is the same shows such a URL too, only in its details.
+    const same = renderRow(file('same.rbf'), { detailsVisible: true }).element;
+    expect(same.querySelectorAll('.diff-versions-minor')).toHaveLength(1);
+  });
+
+  test('an entry that is the same has no mark, only the room for one, and nothing marks the rows of databases that are not compared', async () => {
+    const { file } = await compared([OLD, NEW]);
+    const same = renderRow(file('same.rbf')).element;
+    expect(marksOf(same)).toEqual([]);
+    expect(same.querySelectorAll('.diff-mark')).toHaveLength(1);
+    expect(same.querySelector('.diff-mark').getAttribute('aria-hidden')).toBe('true');
+    expect(fieldsOf(same)).toEqual([]);
+
+    const row = file('same.rbf');
+    const alone = renderRow({ ...row, node: { ...row.node, comparison: undefined } }).element;
+    expect(alone.querySelector('.diff-mark, .diff-tally, .tag-chip-diff')).toBeNull();
+
+    // Nor does a folder with nothing to count.
+    const twice = await compared([OLD, OLD]);
+    expect(renderRow(twice.file('_Arcade')).element.querySelector('.diff-tally')).toBeNull();
+  });
+
+  test('an archive marks the issues that only some of them have', async () => {
+    const { summary_inline: summary, ...cheats } = archive('cheats', 'zip-1', { 'a.bin': 'a' });
+    const withIssue = { ...cheats, summary_inline: { ...summary, folders: { ...summary.folders, 'games/cheats/': { arc_id: 'other' } } } };
+    const { archive: archiveRow } = await compared([OLD, { ...OLD, archives: { ...OLD.archives, cheats: withIssue } }]);
+    const { element } = renderRow(archiveRow('cheats'));
+    const issues = [...element.querySelectorAll('.inline-issues .issue')].filter((issue) => issue.querySelector('.diff-mark'));
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.map((issue) => sideOf(issue.querySelector('.diff-mark')))).toEqual(issues.map(() => 'var(--side-b)'));
+  });
+
+  test('folders and archives count what differs inside them', async () => {
+    const { file, archive: archiveRow } = await compared([OLD, NEW]);
+    const folder = renderRow(file('_Arcade')).element;
+    const tally = within(folder).getByRole('img', { name: /^Inside:/ });
+    expect(text(tally)).toBe('+1≠1');
+    expect(tally.getAttribute('aria-label')).toBe('Inside: 1 only in Coin-OpCollection/Distribution-MiSTerFPGA (second), 1 different');
+    expect(folder.classList.contains('tree-entry-diff')).toBe(false);
+
+    const changed = renderRow(archiveRow('cheats')).element;
+    expect(marksOf(changed).map(([mark]) => mark)).toEqual(['≠', '+1≠1', '−', '+']);
+    expect(fieldsOf(changed)).toEqual([['MD5 HASH', '− zip-1', '+ zip-2']]);
+    expect(renderRow(archiveRow('gone')).element.classList.contains('tree-entry-diff')).toBe(true);
+  });
+
+  test('on a phone a row that differs is its name and its mark, and its details say what differs', async () => {
+    const { file } = await compared([OLD, NEW]);
+    const closed = renderRow(file('changed.rbf'), { phone: true, tagsHidden: true });
+    expect(text(closed.element.querySelector('h3'))).toBe('changed.rbf');
+    expect(marksOf(closed.element)).toEqual([['≠', 'Different']]);
+    expect(fieldsOf(closed.element)).toEqual([]);
+    closed.unmount();
+
+    const { element } = renderRow(file('changed.rbf'), { phone: true, detailsVisible: true });
+    expect(fieldsOf(element)[0]).toEqual(['MD5 HASH', '− aaaa', '+ bbbb']);
+  });
+
+  test('three or four databases have a letter and a color each, and several together a stripe of each color', async () => {
+    const files = (hash) => ({ files: { 'x.rbf': { hash, size: 1 }, 'cores/y.rbf': { hash: 'y', size: 1 }, ...(hash === '2' ? {} : { 'cores/z.rbf': { hash: 'z', size: 1 } }) } });
+    const { file } = await compared([database('a', files('1')), database('b', files('2')), database('c', files('1')), database('d')]);
+    const { element } = renderRow(file('x.rbf'));
+    expect(marksOf(element)[0]).toEqual(['ABC', 'Only in a, b and c']);
+    // A stripe of each one's color, in their order.
+    expect(sideOf(element)).toMatch(/^linear-gradient\(90deg, /);
+    expect(sideOf(element).match(/--side-\w/g)).toEqual(['--side-a', '--side-b', '--side-c']);
+    // One of them does not have it, and the others not alike.
+    expect(fieldsOf(element)).toEqual([['MD5 HASH', 'AC 1', 'B 2']]);
+    // A letter and a count do not run together.
+    expect([...renderRow(file('cores')).element.querySelectorAll('.diff-count')].map(text)).toEqual(['AC 1', 'ABC 1']);
+  });
+});
+
+test('the part of a value that changed stands out in a URL, a path and any other long value', () => {
+  const groupOf = createSideGroups(describeSides(['old', 'new']));
+  const differing = (label, kind, values) => ({ label, minor: false, versions: values.map((value, index) => ({ group: groupOf(1 << index), field: { label, value, kind } })) });
+  const { container } = render(
+    <MetadataList fields={[differing('URL', 'url', ['https://e.com/v1/a.zip', 'https://e.com/v2/a.zip']), differing('Name', 'code', ['Mario.nes', 'mario.nes']), differing('Size', undefined, ['1 B', '2 B'])]} />,
+  );
+  expect([...container.querySelectorAll('a .diff-changed-part')].map(text)).toEqual(['v1', 'v2']);
+  expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['https://e.com/v1/a.zip', 'https://e.com/v2/a.zip']);
+  expect([...container.querySelectorAll('code .diff-changed-part')].map(text)).toEqual(['Mario', 'mario']);
+  // Of a short one, all of it changed.
+  expect(fieldsOf(container).at(-1)).toEqual(['Size', '− 1 B', '+ 2 B']);
+  expect(container.querySelectorAll('.diff-changed-part')).toHaveLength(4);
+});
+
+test('fields that do not differ show as they always did', () => {
+  const { container } = render(<MetadataList fields={[{ label: 'Size', value: '1 B' }, { label: 'URL', value: 'https://example.com/a', kind: 'url' }]} />);
+  expect(container.querySelector('.diff-versions')).toBeNull();
+  expect(fieldsOf(container)).toEqual([['Size', '1 B'], ['URL', 'https://example.com/a']]);
+  expect(screen.getByRole('link', { name: 'https://example.com/a' }).getAttribute('href')).toBe('https://example.com/a');
+});
+
+test('issues that only some of the compared databases have are marked as theirs', async () => {
+  const outside = { '../outside.txt': { hash: 'a', size: 1 } };
+  const { comparison } = await compared([database('old', { files: outside }), database('new', { files: { ...outside, '/absolute.txt': { hash: 'b', size: 1 } } })]);
+  render(<IssuesSection issues={comparison.issues} />);
+  const issue = (context) => screen.getAllByRole('listitem').find((item) => text(item.querySelector('strong')) === context);
+  expect(marksOf(issue('/absolute.txt'))).toEqual([['+', 'Only in new']]);
+  // Nothing around it holds its color.
+  expect(sideOf(issue('/absolute.txt').querySelector('.diff-mark'))).toBe('var(--side-b)');
+  expect(issue('../outside.txt').querySelector('.diff-mark')).toBeNull();
+});
+
+test('without issues to list, the section can say why', () => {
+  const { unmount } = render(<IssuesSection issues={[]} />);
+  expect(screen.getByText('No schema or path issues were detected by the browser-side inspector.')).toBeTruthy();
+  unmount();
+  render(<IssuesSection issues={[]} emptyMessage="The compared databases have the same issues and warnings." />);
+  expect(screen.getByText('The compared databases have the same issues and warnings.')).toBeTruthy();
+});
+
+describe('the overview of a comparison', () => {
+  async function renderOverview(databases, props = {}) {
+    const { databases: loaded, comparison } = await compared(databases);
+    const handlers = { onDetailedChange: vi.fn(), onOnlyDifferencesChange: vi.fn(), onRemove: vi.fn(), onClear: vi.fn() };
+    render(<ComparisonOverview databases={loaded} comparison={comparison} detailed={false} onlyDifferences {...handlers} {...props} />);
+    return { ...handlers, user: userEvent.setup() };
+  }
+  const cards = () => screen.getAllByRole('article');
+  const tableRows = () => screen.getAllByRole('row').slice(1).map((row) => [text(row.querySelector('th')), ...within(row).getAllByRole('cell').map(text)]);
+
+  test('shows a card per database in its color, with what is not the same in the other marked', async () => {
+    const fromUrl = async (json, url) => {
+      const inspection = await inspect(json);
+      return { ...inspection, source: { ...inspection.source, sourceKind: 'url', sourceLabel: url, requestedUrl: url } };
+    };
+    await renderOverview([
+      await fromUrl(OLD, 'https://raw.githubusercontent.com/owner/repo/main/db.json'),
+      await fromUrl({ ...NEW, timestamp: 1720000000 }, 'https://example.com/db.json'),
+    ]);
+
+    expect(screen.getByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    expect(cards().map((card) => text(card.querySelector('h3')))).toEqual([
+      'Coin-OpCollection/Distribution-MiSTerFPGA (first)',
+      'Coin-OpCollection/Distribution-MiSTerFPGA (second)',
+    ]);
+    expect(cards().map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)']);
+    // A long db_id can break after _ and /.
+    expect(cards()[0].querySelector('h3 wbr')).toBeTruthy();
+    expect(within(cards()[0]).getByRole('link', { name: 'owner/repo' }).getAttribute('href')).toBe('https://github.com/owner/repo');
+    const marked = cards().map((card) => fieldsOf(card).filter(([, value]) => /^[−+] /.test(value)).map(([label]) => label));
+    expect(marked).toEqual([['Timestamp', 'Counts', 'Size'], ['Timestamp', 'Counts', 'Size']]);
+    expect(fieldsOf(cards()[0])[0]).toEqual(['Version', 'v1']);
+  });
+
+  test('counts what only each of them has, what they both have but not alike, and what is the same', async () => {
+    await renderOverview([OLD, NEW]);
+    expect(screen.getAllByRole('columnheader').map(text)).toEqual(['Files', 'Folders', 'Archives']);
+    expect(tableRows()).toEqual([
+      ['−Only in Coin-OpCollection/Distribution-MiSTerFPGA (first)', '2', '4', '1'],
+      ['+Only in Coin-OpCollection/Distribution-MiSTerFPGA (second)', '2', '0', '0'],
+      ['≠In both, but different', '2', '0', '1'],
+      ['The same in both', '1', '3', '0'],
+    ]);
+    // Each database's line is in its color.
+    expect(screen.getAllByRole('row').slice(1).map((row) => [row.className, sideOf(row)])).toEqual([
+      ['comparison-row-group', 'var(--side-a)'],
+      ['comparison-row-group', 'var(--side-b)'],
+      ['', ''],
+      ['', ''],
+    ]);
+  });
+
+  test('its cards show every option with Detailed, and without it only those that differ', async () => {
+    const options = () => fieldsOf(cards()[0]).map(([label]) => label).slice(5);
+    await renderOverview([OLD, { ...NEW, default_options: { filter: '!cheats' } }]);
+    expect(options()).toEqual(['Default filter']);
+    cleanup();
+    await renderOverview([OLD, NEW], { detailed: true });
+    expect(options()).toEqual(['base_files_url', 'Default filter', 'Imported db_files', 'Linux', 'Tag dictionary']);
+  });
+
+  test('counts each group of three or four databases that has something of its own', async () => {
+    const files = (...names) => ({ files: Object.fromEntries(names.map((name) => [name, { hash: name, size: 1 }])) });
+    const folders = { folders: { shared: {} } };
+    await renderOverview([database('a', { ...files('all'), ...folders }), database('b', { ...files('all', 'bc'), ...folders }), database('c', files('all', 'bc', 'only c'))]);
+    expect(screen.getByRole('heading', { name: '3 compared databases' })).toBeTruthy();
+    // Each database has its line, even with nothing of its own; then the groups of two, in their order.
+    expect(tableRows().map(([label, fileCount, folderCount]) => [label, fileCount, folderCount])).toEqual([
+      ['AOnly in a', '0', '0'],
+      ['BOnly in b', '0', '0'],
+      ['COnly in c', '1', '0'],
+      ['ABOnly in a and b', '0', '1'],
+      ['BCOnly in b and c', '1', '0'],
+      ['≠In all, but different', '0', '0'],
+      ['The same in all', '1', '0'],
+    ]);
+  });
+
+  test('its buttons do what they say, and only those it is given show', async () => {
+    const optional = { onAdd: vi.fn(), onSwap: vi.fn(), onCombine: vi.fn() };
+    const { user, onDetailedChange, onOnlyDifferencesChange, onRemove, onClear } = await renderOverview([OLD, NEW], optional);
+    const press = (name) => user.click(screen.getByRole('button', { name }));
+
+    await press('Add database');
+    await press('Swap');
+    await press('Combine');
+    expect([optional.onAdd, optional.onSwap, optional.onCombine].map((handler) => handler.mock.calls.length)).toEqual([1, 1, 1]);
+    await press('Remove Coin-OpCollection/Distribution-MiSTerFPGA (second)');
+    expect(onRemove.mock.calls).toEqual([[1]]);
+    await press('Clear databases');
+    expect(onClear).toHaveBeenCalledTimes(1);
+    await press('Detailed toggle');
+    expect(onDetailedChange.mock.calls).toEqual([[true]]);
+    expect(screen.getByRole('button', { name: 'Only differences toggle' }).getAttribute('aria-pressed')).toBe('true');
+    await press('Only differences toggle');
+    expect(onOnlyDifferencesChange.mock.calls).toEqual([[false]]);
+  });
+
+  test('has no Add, Swap or Combine when they do not apply', async () => {
+    await renderOverview([OLD, NEW], { onlyDifferences: false });
+    for (const name of ['Add database', 'Swap', 'Combine']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'Only differences toggle' }).getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('waiting for the database to compare with', () => {
+  test('names the loaded database, takes the focus, and chooses from the catalog or cancels', async () => {
+    const handlers = { onBrowseCatalog: vi.fn(), onCancel: vi.fn() };
+    render(<CompareNextPanel loadedDbIds={['alpha']} catalogReady {...handlers} />);
+    const panel = screen.getByRole('region', { name: 'Compare' });
+    expect(within(panel).getByRole('heading', { name: 'Choose what to compare it with' })).toBeTruthy();
+    expect(text(panel)).toContain('The next database you open is compared with alpha: drop its file above, enter its URL, or choose it from the catalog.');
+    const choose = within(panel).getByRole('button', { name: 'Choose from the catalog' });
+    expect(document.activeElement).toBe(choose);
+
+    const user = userEvent.setup();
+    await user.click(choose);
+    await user.click(within(panel).getByRole('button', { name: 'Cancel' }));
+    expect([handlers.onBrowseCatalog.mock.calls.length, handlers.onCancel.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  test('without a catalog to choose from, the focus goes to Cancel; several databases are all named', () => {
+    render(<CompareNextPanel loadedDbIds={['a (first)', 'a (second)', 'b']} catalogReady={false} onBrowseCatalog={() => {}} onCancel={() => {}} />);
+    expect(text(screen.getByRole('region', { name: 'Compare' }))).toContain('is compared with a (first), a (second) and b: drop');
+    expect(screen.getByRole('button', { name: 'Choose from the catalog' }).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+  });
+});

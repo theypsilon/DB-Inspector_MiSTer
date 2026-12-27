@@ -2,10 +2,14 @@ import { memo } from 'react';
 import PrimaryFieldRow from '../ui/PrimaryFieldRow.jsx';
 import MetadataList from '../ui/MetadataList.jsx';
 import EmptyState from '../ui/EmptyState.jsx';
+import DiffMark from '../ui/DiffMark.jsx';
+import DiffTally from '../ui/DiffTally.jsx';
 import { getRowFileLinks, triggerFileDownload } from '../../lib/downloads.js';
 import { buildTreeDepthStyle, buildTreeGuideStyle } from '../../lib/treeLayout.js';
 import { getRowBadge } from '../../lib/treeIndex.js';
 import { updateTooltipPlacement } from '../../lib/utils.js';
+
+const NO_FIELDS = [];
 
 // One tree row (archive, folder or file). TreeSection renders it through VirtualTreeEntryRow,
 // which supplies `containerRef` and `virtualStyle` to position and measure it.
@@ -59,11 +63,18 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
   const { badge, badgeClassName } = getRowBadge(row);
   // Set when several databases are combined: the database the row comes from.
   const dbId = isArchive ? row.archive.dbId : row.node.dbId;
+  // Set when databases are compared (see EntryComparison in compare.js). An entry that some of them do
+  // not have is all in the color of those that do, and so is everything inside it; one they all have
+  // but not alike shows what differs in it.
+  const comparison = isArchive ? row.archive.comparison : row.node.comparison;
+  const missingSomewhere = comparison?.status === 'partial';
   const identifier = isArchive ? row.archive.id : row.node.path;
   const identifierLabel = isArchive ? 'Archive' : 'Path';
   const showIdentifier = isArchive || identifier !== title;
   const primaryFields = isArchive ? row.archive.primaryFields : row.node.primaryFields;
   const details = isArchive ? row.archive.details : row.node.details;
+  // On a phone what differs waits for the row's details, as they do.
+  const shownFields = detailsVisible ? details : (!phone && comparison?.differences) || NO_FIELDS;
   const issues = isArchive ? row.archive.issues : [];
   const isFile = !isArchive && row.node.kind === 'file';
   const { downloadUrl, openUrl, viewUrl } = getRowFileLinks(row);
@@ -78,6 +89,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
     isArchive ? 'archive-card' : '',
     highlighted ? 'tree-entry-highlighted' : '',
     phone && detailsVisible ? 'tree-entry-full-name' : '',
+    missingSomewhere ? 'tree-entry-diff' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -136,7 +148,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
       id={`row-${row.id}`}
       ref={containerRef}
       className={containerClassName}
-      style={{ ...buildTreeDepthStyle(row.depth), ...virtualStyle }}
+      style={{ ...buildTreeDepthStyle(row.depth), ...virtualStyle, ...(missingSomewhere ? comparison.group.colors : null) }}
     >
       {row.depth || hasVisibleChildren ? (
         <div className="tree-guides" aria-hidden="true">
@@ -169,6 +181,9 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
         <div className={isArchive ? 'tree-card archive-surface' : 'tree-card'} onClick={phone ? handleCardClick : undefined}>
           <div className="tree-heading">
             <div className="tree-title-row">
+              {comparison ? (
+                <DiffMark group={missingSomewhere ? comparison.group : null} changed={comparison.status === 'changed'} />
+              ) : null}
               {phone ? null : <span className={badgeClassName}>{badge}</span>}
               {dbId && !phone ? <span className="db-chip" title={dbId}>{dbId}</span> : null}
               <button
@@ -198,6 +213,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
                   updateTooltipPlacement(heading, rect);
                 }
               }}>{title}</h3>
+              {comparison?.inside ? <DiffTally tally={comparison.inside} /> : null}
               {showIdentifier && !nameOnly ? (
                 <span className="tree-identifier-inline">
                   {phone ? null : <span className="tree-identifier-label">{identifierLabel}</span>}
@@ -263,11 +279,12 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
           {!bodyCollapsed && !tagsHidden ? (
             <PrimaryFieldRow fields={primaryFields} tagView={tagView} tagsShown={tagsShown} onToggleTags={() => onToggleTags?.(row.id)} />
           ) : null}
-          {!bodyCollapsed && detailsVisible ? <MetadataList fields={details} /> : null}
+          {bodyCollapsed ? null : <MetadataList fields={shownFields} />}
           {issues.length ? (
             <ul className="inline-issues">
               {issues.map((issue) => (
                 <li key={issue.id} className={`issue issue-${issue.level}`}>
+                  {issue.group ? <DiffMark group={issue.group} /> : null}
                   <span className="issue-level">{issue.level}</span>
                   <span>{issue.message}</span>
                 </li>

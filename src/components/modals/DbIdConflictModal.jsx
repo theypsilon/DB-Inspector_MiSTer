@@ -12,10 +12,11 @@ function EntrySummary({ label, entry }) {
 }
 
 // Asked when choosing a database whose db_id another selected database already has: databases
-// that share a db_id cannot be combined, so the new one can only replace the selected one.
+// that share a db_id cannot be combined, so the new one can only replace the selected one, or be
+// compared with it, as two versions of a database are.
 const DbIdConflictModal = memo(
-  /** @param {{ selected: any, incoming: any, onReplace: () => void, onCancel: () => void }} props */
-  function DbIdConflictModal({ selected, incoming, onReplace, onCancel }) {
+  /** @param {{ selected: any, incoming: any, onReplace: () => void, onCompare?: () => void, onCancel: () => void }} props */
+  function DbIdConflictModal({ selected, incoming, onReplace, onCompare, onCancel }) {
   return (
     <ModalFrame
       label="Selection"
@@ -26,6 +27,11 @@ const DbIdConflictModal = memo(
           <button type="button" className="secondary-button" onClick={onCancel}>
             Cancel
           </button>
+          {onCompare ? (
+            <button type="button" className="secondary-button" onClick={onCompare}>
+              Compare the two
+            </button>
+          ) : null}
           <button type="button" onClick={onReplace}>
             Replace
           </button>
@@ -35,6 +41,7 @@ const DbIdConflictModal = memo(
       <p className="helper-copy">
         Another selected database has the db_id <code>{incoming.dbId}</code>. Databases that share a db_id
         cannot be combined, so only one of them can be selected.
+        {onCompare ? ' Compare the two to see what differs between them.' : null}
       </p>
       <div className="filter-override-grid">
         <EntrySummary label="Selected" entry={selected} />

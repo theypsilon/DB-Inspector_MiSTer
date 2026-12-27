@@ -1,21 +1,7 @@
+import ToggleButton from './ToggleButton.jsx';
+
 function DetailedToggle({ detailed, onDetailedChange }) {
-  return (
-    <button
-      type="button"
-      className="toggle-group toggle-group-button"
-      aria-label="Detailed toggle"
-      aria-pressed={detailed}
-      onClick={() => onDetailedChange(!detailed)}
-    >
-      <span className="toggle-label">Detailed</span>
-      <span className={!detailed ? 'toggle-chip active' : 'toggle-chip'}>
-        Off
-      </span>
-      <span className={detailed ? 'toggle-chip active' : 'toggle-chip'}>
-        On
-      </span>
-    </button>
-  );
+  return <ToggleButton label="Detailed" on={detailed} onChange={onDetailedChange} />;
 }
 
 export default DetailedToggle;

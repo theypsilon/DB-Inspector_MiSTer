@@ -153,6 +153,11 @@ export function startSession(items, sharedFilter) {
   return { databases, filters: { shared: sharedFilter, overrides }, rejected };
 }
 
+// Whether databases ({ inspection }) can be combined: no two of them have the same db_id.
+export function haveDistinctDbIds(databases) {
+  return new Set(databases.map(({ inspection }) => inspection.overview.dbId)).size === databases.length;
+}
+
 // The loaded databases that some of `items` share a db_id with: for each such db_id, the loaded
 // database and the first item that would replace it, and whether that item is the loaded database
 // again (from the same URL), which replacing would reload.

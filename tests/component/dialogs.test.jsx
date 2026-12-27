@@ -51,6 +51,49 @@ describe('the question before combining', () => {
   });
 });
 
+describe('the same question when the databases can be compared, or already are', () => {
+  const answers = () => ({ onLoadAlone: vi.fn(), onCombine: vi.fn(), onCompare: vi.fn(), onCancel: vi.fn() });
+  const buttons = (dialog) => within(dialog).getAllByRole('button').map(text);
+
+  test('offers Compare beside Combine, which stays the main answer', async () => {
+    const given = answers();
+    render(<LoadModeModal loadedDbIds={['alpha']} canCompare {...given} />);
+    const dialog = screen.getByRole('dialog', { name: 'Combine with the loaded databases?' });
+    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Compare', 'Combine']);
+    expect(text(dialog)).toContain('Or compare them, to see what differs between them.');
+    expect(['Compare', 'Combine'].map((name) => within(dialog).getByRole('button', { name }).className)).toEqual(['secondary-button', '']);
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Compare' }));
+    expect([given.onCompare.mock.calls.length, given.onCombine.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  test('without room to compare, it is as it always was', () => {
+    render(<LoadModeModal loadedDbIds={['alpha', 'beta']} {...answers()} />);
+    const dialog = screen.getByRole('dialog', { name: 'Combine with the loaded databases?' });
+    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Combine']);
+    expect(text(dialog)).not.toContain('compare');
+  });
+
+  test('compared databases are not combined with more: one more is compared with them, while there is room', () => {
+    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} canCompare maxCompared={4} {...answers()} />);
+    const dialog = screen.getByRole('dialog', { name: 'Compare with the loaded databases?' });
+    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Compare']);
+    expect(text(dialog)).toContain('These databases are already loaded: alpha (first), alpha (second).');
+    expect(text(dialog)).toContain('Load the new database alone to replace them, or compare it with them too.');
+    // The main answer, without Combine.
+    expect(['Load alone', 'Compare'].map((name) => within(dialog).getByRole('button', { name }).className)).toEqual(['secondary-button', '']);
+  });
+
+  test('a full comparison can only be replaced', async () => {
+    const given = answers();
+    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} {...given} />);
+    const dialog = screen.getByRole('dialog', { name: 'Close the comparison?' });
+    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone']);
+    expect(text(dialog)).toContain('Only 2 databases can be compared at a time. Load the new database alone to replace them.');
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Load alone' }));
+    expect(given.onLoadAlone).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the question before clearing the loaded databases', () => {
   test('says what closes, for one database or several, and each button answers', async () => {
     const answers = { onClear: vi.fn(), onCancel: vi.fn() };

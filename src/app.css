@@ -93,6 +93,18 @@
   --ok: #d9efdd;
   --on-ok: #1a6331;
   --ok-tint: #e6f4e8;
+  --side-a-row: #fde4e6;
+  --side-a: #f6bcc4;
+  --on-side-a: #8a1325;
+  --side-b-row: #e0f3e4;
+  --side-b: #b4e0bf;
+  --on-side-b: #12502a;
+  --side-c-row: #fbf0cc;
+  --side-c: #f0d98c;
+  --on-side-c: #584100;
+  --side-d-row: #e2eafb;
+  --side-d: #bcd0f6;
+  --on-side-d: #183e92;
   --approx: #fbefc8;
   --approx-line: #e6cf87;
   --on-approx: #6e5000;
@@ -221,6 +233,18 @@
   --ok: #1b3a3b;
   --on-ok: #82f0c9;
   --ok-tint: #1b3a3b;
+  --side-a-row: #43203c;
+  --side-a: #742c4a;
+  --on-side-a: #ffb6c4;
+  --side-b-row: #17383a;
+  --side-b: #1f5f50;
+  --on-side-b: #8ff5cc;
+  --side-c-row: #3b3230;
+  --side-c: #66502a;
+  --on-side-c: #ffdc96;
+  --side-d-row: #1e2f63;
+  --side-d: #345299;
+  --on-side-d: #c6d8ff;
   --approx: #463a26;
   --approx-line: #6b5730;
   --on-approx: #ffd27a;
@@ -349,6 +373,18 @@
   --ok: rgba(61, 135, 81, 0.14);
   --on-ok: #1e5a3a;
   --ok-tint: rgba(61, 135, 81, 0.06);
+  --side-a-row: rgba(178, 58, 72, 0.13);
+  --side-a: rgba(178, 58, 72, 0.26);
+  --on-side-a: #7d1f2b;
+  --side-b-row: rgba(61, 135, 81, 0.15);
+  --side-b: rgba(61, 135, 81, 0.3);
+  --on-side-b: #17472d;
+  --side-c-row: rgba(190, 140, 0, 0.16);
+  --side-c: rgba(190, 140, 0, 0.32);
+  --on-side-c: #594000;
+  --side-d-row: rgba(15, 111, 145, 0.14);
+  --side-d: rgba(15, 111, 145, 0.28);
+  --on-side-d: #0b4559;
   --approx: rgba(221, 109, 61, 0.1);
   --approx-line: rgba(138, 92, 22, 0.22);
   --on-approx: #72490f;
@@ -477,6 +513,18 @@
   --ok: #d4ddb2;
   --on-ok: #334117;
   --ok-tint: #e3e9cf;
+  --side-a-row: #f1dbdb;
+  --side-a: #e3b9bf;
+  --on-side-a: #781426;
+  --side-b-row: #dee7c8;
+  --side-b: #c3d29b;
+  --on-side-b: #2c3a10;
+  --side-c-row: #ece3c5;
+  --side-c: #ddcd97;
+  --on-side-c: #4a3900;
+  --side-d-row: #dfe2f3;
+  --side-d: #c3c9ea;
+  --on-side-d: #283184;
   --approx: #ece3c5;
   --approx-line: #c9b98a;
   --on-approx: #4a3900;
@@ -605,6 +653,18 @@
   --ok: #1e2e1c;
   --on-ok: #a4e697;
   --ok-tint: #1e2e1c;
+  --side-a-row: #38201a;
+  --side-a: #63322a;
+  --on-side-a: #ffb6a6;
+  --side-b-row: #1f301d;
+  --side-b: #30502c;
+  --on-side-b: #b6f2aa;
+  --side-c-row: #372a12;
+  --side-c: #5c4820;
+  --on-side-c: #ffd98f;
+  --side-d-row: #212d39;
+  --side-d: #334c69;
+  --on-side-d: #bfdcfd;
   --approx: #3e3015;
   --approx-line: #6b5532;
   --on-approx: #ffcf70;
@@ -792,8 +852,8 @@ button, summary, a, label, [role='button'] { touch-action: manipulation; }
 .staged-upload-ok .staged-upload-status { color: var(--on-ok); }
 .staged-upload-warn .staged-upload-status { color: var(--on-warn); }
 .staged-upload-error .staged-upload-status { color: var(--on-err); }
-.staged-upload-remove { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: var(--radius-sm); color: var(--on-quiet); background: var(--quiet); }
-.staged-upload-remove:hover { background: var(--quiet-hover); }
+.staged-upload-remove, .comparison-remove { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: var(--radius-sm); color: var(--on-quiet); background: var(--quiet); }
+.staged-upload-remove:hover, .comparison-remove:hover { background: var(--quiet-hover); }
 .staged-upload-bar { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; background: var(--quiet); }
 .staged-upload-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--progress)); background: var(--primary); transition: transform 180ms ease-out, background-color 180ms ease; animation: staged-upload-fill 450ms ease-out; }
 .staged-upload-bar[data-indeterminate] .staged-upload-fill { right: auto; width: 35%; transform: none; animation: staged-upload-sweep 1.1s ease-in-out infinite alternate; }
@@ -805,7 +865,7 @@ button, summary, a, label, [role='button'] { touch-action: manipulation; }
 .staged-upload-done .staged-upload-bar { animation: staged-upload-bar-out 300ms ease 600ms both; }
 .staged-upload-actions { display: flex; gap: 0.5rem; }
 .staged-upload-actions > button { flex: 1 1 0; }
-.staged-upload-open:disabled { opacity: 0.55; cursor: default; }
+.staged-upload-open:disabled, .compare-button:disabled { opacity: 0.55; cursor: default; }
 @keyframes staged-upload-fill { from { transform: scaleX(0); } }
 @keyframes staged-upload-sweep { from { left: 0; } to { left: 65%; } }
 @keyframes staged-upload-bar-out { from { opacity: 1; } to { opacity: 0; } }
@@ -1118,8 +1178,8 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .github-repo-link { display: inline-flex; align-items: center; gap: 0.35em; font-size: 0.85rem; color: var(--muted); text-decoration: none; margin-top: 0.15rem; }
 .github-repo-link:hover { color: var(--ink); }
 .overview-side { display: grid; gap: 0.85rem; }
-.overview-controls { display: flex; justify-content: end; gap: 0.75rem 1rem; align-items: center; }
-.section-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.75rem 1rem; align-items: center; }
+/* Buttons with no room beside the title go on a second line, rather than push the page past the screen. */
+.overview-controls, .section-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.75rem 1rem; align-items: center; }
 
 /* Toggle */
 .toggle-group { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem; border-radius: var(--radius-button); overflow: hidden; background: var(--quiet); }
@@ -1386,12 +1446,61 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .effective-filter-source { color: var(--muted); font-size: 0.85rem; }
 .effective-filter-count { color: var(--muted); font-size: 0.85rem; font-weight: 700; }
 
+/* Compared databases: what only some of them have is in their color, red, green, yellow or blue by
+   their place (--side-a to --side-d), or a stripe of each. A row, a value or a mark holds its colors
+   as variables (SideGroup in compare.js): --diff-row behind a row or a value, --diff behind a mark or
+   the part of a value that changed, and --on-diff for their text. The marks say the same without
+   color. */
+.tree-entry-diff::before { background: var(--diff-row); }
+.diff-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: var(--diff-mark-width, 1.35rem); padding: 0.12rem 0.25rem; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; font-weight: 700; line-height: 1.3; user-select: none; }
+.diff-mark-group { color: var(--on-diff); background: var(--diff); }
+.diff-mark-changed { color: var(--on-quiet); background: var(--quiet); }
+/* More than two databases have letters for marks, up to three together. Their cards are narrow, and an
+   entry that several of them have can differ too: its values stand out from the colors of its row. */
+.comparing-many { --diff-mark-width: 2.1rem; }
+.comparing-many .comparison-card .metadata-list { grid-template-columns: minmax(0, 1fr); }
+.tree-entry-diff .diff-versions { box-shadow: 0 0 0 1px var(--card-line); }
+/* What differs inside a folder, at the end of its line. */
+.diff-tally { flex: none; order: 1; display: inline-flex; gap: 0.55rem; margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; font-weight: 700; white-space: nowrap; user-select: none; }
+.diff-count { color: var(--on-diff); }
+.diff-count-changed { color: var(--muted); }
+.tag-chip-diff { color: var(--on-diff); background: var(--diff); }
+/* A value for each database, a line each, as a diff shows a changed line. */
+.diff-versions { display: grid; overflow: hidden; margin: 0; padding: 0; border-radius: 6px; list-style: none; }
+.diff-version { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0.5rem 0.22rem 0.3rem; background: var(--diff-row); }
+.diff-version .diff-mark { background: none; }
+.diff-version-value { flex: 1 1 0; min-width: 0; }
+.diff-changed-part { border-radius: 3px; background: var(--diff); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.diff-versions-minor .diff-version { background: var(--quiet); }
+.diff-versions-minor .diff-mark { color: var(--muted); }
+.diff-versions-minor .diff-changed-part { background: var(--quiet-hover); }
+.issue > .diff-mark { min-width: 1.35rem; }
+
+.comparison-overview .overview-side { flex: 1 1 0; min-width: 0; }
+.comparison-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+.comparison-card { min-width: 0; padding-top: 1.15rem; box-shadow: inset 0 4px 0 var(--diff); overflow: hidden; }
+/* Its mark and Remove stay beside its name, which wraps between them. */
+.comparison-card-heading { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.7rem; }
+.comparison-card-name { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; min-width: 0; }
+.comparison-card-name .db-chip { flex-shrink: 1; min-width: 0; border-radius: min(var(--radius-chip), 0.9rem); white-space: normal; overflow-wrap: anywhere; }
+.comparison-card-name .github-repo-link { margin-top: 0; }
+.comparison-card-heading .comparison-remove { align-self: start; }
+.comparison-summary { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; }
+.comparison-table { flex: 0 1 46rem; border-spacing: 0; font-size: 0.92rem; }
+.comparison-table th, .comparison-table td { padding: 0.38rem 0.7rem; text-align: right; font-variant-numeric: tabular-nums; }
+.comparison-table thead th { font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.comparison-table tbody th { width: 100%; padding-left: 0.3rem; font-weight: 500; text-align: left; }
+.comparison-table tbody td { font-weight: 700; }
+.comparison-table .comparison-none { font-weight: 400; color: var(--muted); }
+.comparison-row-group { background: var(--diff-row); }
+.comparison-row-label { display: flex; align-items: baseline; gap: 0.5rem; }
+/* A db_id wider than its column wraps. */
+.comparison-row-label > :last-child, .compare-next-panel code { min-width: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 960px) {
   .hero, .loader-grid, .catalog-toolbar, .filter-toolbar, .modal-toolbar, .picker-toolbar, .catalog-selected-grid, .overview-grid, .highlight-row, .metadata-list { grid-template-columns: 1fr; }
   .overview-header, .section-heading, .tree-heading, .combined-overview-panel > .section-summary { align-items: stretch; flex-direction: column; }
   .overview-controls, .section-controls, .dictionary-summary, .section-summary, .section-summary-side, .collapsible-actions { justify-content: start; }
-  /* Stacked under the title, the Detailed toggle, Install and Clear wrap rather than leave the screen. */
-  .overview-controls { flex-wrap: wrap; }
   .tree-heading-actions { align-items: start; }
   .node-action-row { justify-content: start; }
   .tree-identifier-inline { width: 100%; }
@@ -1407,11 +1516,21 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
   .issue > span:last-child { flex-basis: 100%; }
   .issue > strong { min-width: 0; overflow-wrap: anywhere; }
   .issue .db-chip { flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  /* What differs inside a folder goes before its path, and under its name when the name is left less than 7rem. */
+  .diff-tally { order: 0; }
+  .tree-title-row:has(> .diff-tally) { flex-wrap: wrap; row-gap: 0.1rem; }
+  .tree-title-row:has(> .diff-tally) > h3 { flex: 1 1 0; min-width: min(7rem, 100% - 3rem); }
+  /* An entry that is the same everywhere leaves no room for a mark. */
+  .tree-title-row > .diff-mark:empty { display: none; }
+  .comparison-table th, .comparison-table td { padding-inline: 0.35rem; }
+  .comparison-table thead th { letter-spacing: 0; }
   /* A collision's databases go under its label, and its corners stay round on several lines (one line is still fully rounded). */
   .primary-pill { flex-wrap: wrap; border-radius: min(var(--radius-chip), 1.25rem); }
   .app-shell { width: min(100% - 1rem, 1380px); padding-top: 2.75rem; }
   .panel { padding: 1rem; border-radius: min(var(--radius-lg), 22px); border-bottom-right-radius: min(var(--panel-corner), 22px); }
   .modal-panel { padding: 1rem; border-radius: min(var(--radius-lg), 22px); }
+  /* A db_id in a dialog's sentence wraps when it is wider than the dialog. */
+  .modal-panel .helper-copy code { overflow-wrap: anywhere; }
   .tree-entry, .tag-fit-probe { --tree-indent-step: 1rem; --tree-row-gap: 0.6rem; padding-left: calc(var(--tree-depth, 0) * var(--tree-indent-step)); }
   .tree-guide-elbow { width: var(--tree-indent-step); }
   /* A database's own filter: its db_id, its box, then Terms and Remove, each a line of its own. */

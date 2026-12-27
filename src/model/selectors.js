@@ -9,15 +9,20 @@ export function selectInspection(state) {
   return state.databases.length === 1 ? state.databases[0].inspection : null;
 }
 
+// Several loaded databases are combined, unless they are compared.
 export function selectIsCombined(state) {
-  return state.databases.length > 1;
+  return state.databases.length > 1 && state.compare === null;
+}
+
+export function selectIsComparing(state) {
+  return state.databases.length > 1 && state.compare !== null;
 }
 
 // Names what is loaded: a new value means a new source, which resets FILTER.
 export function selectInspectionKeyBase(state) {
   const inspection = selectInspection(state);
-  if (selectIsCombined(state)) {
-    return `combined:${state.databases
+  if (state.databases.length > 1) {
+    return `${selectIsComparing(state) ? 'compared' : 'combined'}:${state.databases
       .map(({ inspection: { source, overview } }) => `${source.sourceLabel}:${overview.dbId}:${overview.timestamp}`)
       .join('|')}`;
   }

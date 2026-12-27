@@ -31,7 +31,7 @@ import { installBrowser } from './support/browser.js';
 const UNSET = { isSet: false, value: '' };
 
 function link(fields = {}) {
-  return { databases: [], filter: UNSET, overrides: {}, detailed: false, at: '', ...fields };
+  return { databases: [], compare: null, filter: UNSET, overrides: {}, detailed: false, at: '', ...fields };
 }
 
 // Keys packed as the app packs them: deflated, in base64url.
@@ -187,6 +187,27 @@ test('one database is shown alone unless the link gives it its own filter; sever
 
   assert.equal(isCombinedLink(parseLink('filter=arcade&filter.alpha=x')), false);
   assert.equal(linkedDatabaseUrl(parseLink('filter=arcade')), '');
+});
+
+test('a comparison is a flag after its databases, or compare=all when it shows everything', () => {
+  const compared = link({
+    databases: ['https://example.com/old.json', 'https://example.com/new.json'],
+    compare: 'differences',
+    filter: { isSet: true, value: 'arcade' },
+    detailed: true,
+  });
+  const fragment = 'db=https://example.com/old.json&db=https://example.com/new.json&compare&filter=arcade&detailed';
+
+  assert.equal(formatLink(compared), fragment);
+  assert.deepEqual(parseLink(fragment), { ...compared, error: '' });
+  assert.equal(formatLink({ ...compared, compare: 'all' }), fragment.replace('&compare&', '&compare=all&'));
+  assert.equal(parseLink('compare=all').compare, 'all');
+  // Any other value written by hand still compares.
+  assert.equal(parseLink('compare=1').compare, 'differences');
+  assert.equal(parseLink('compare=').compare, 'differences');
+  // It takes several databases, as combined ones; a database alone is shown alone.
+  assert.equal(isCombinedLink(parseLink(fragment)), true);
+  assert.equal(linkedDatabaseUrl(parseLink('db=https://example.com/a.json&compare')), 'https://example.com/a.json');
 });
 
 test('a database named by anything but a web address is named by its db_id', () => {
@@ -362,6 +383,35 @@ test('writing the link changes only what it says, in a new history entry only wh
     writeLinkDatabase('');
     assert.equal(window.location.href, 'https://example.com/app/?ref=chat');
     assert.equal(window.history.length, 4);
+  });
+});
+
+test('a comparison leaves the link when its databases are combined, or one of them is shown alone', () => {
+  const databases = ['https://example.com/a.json', 'https://example.com/b.json'];
+  const session = { databases, filter: { isSet: true, value: 'arcade' }, overrides: {} };
+  const both = '#db=https://example.com/a.json&db=https://example.com/b.json';
+  withBrowser('https://example.com/app/', (window) => {
+    writeLinkSession({ ...session, compare: 'differences' }, { pushHistory: true });
+    assert.equal(window.location.hash, `${both}&compare&filter=arcade`);
+    // What the page writes besides keeps it.
+    writeLinkFilter('console');
+    writeLinkDetailed(true);
+    assert.equal(window.location.hash, `${both}&compare&filter=console&detailed`);
+    writeLinkSession({ ...session, compare: 'all' });
+    assert.equal(window.location.hash, `${both}&compare=all&filter=arcade&detailed`);
+    assert.equal(window.history.length, 2);
+
+    writeLinkSession(session, { pushHistory: true });
+    assert.equal(window.location.hash, `${both}&filter=arcade&detailed`);
+    writeLinkSession({ ...session, compare: 'all' });
+    writeLinkDatabase(databases[0]);
+    assert.equal(window.location.hash, '#db=https://example.com/a.json&filter=arcade&detailed');
+  });
+
+  // The db_ids of a link written by hand become URLs, still compared.
+  withBrowser('https://example.com/app/#db=jtcores&db=coinop&compare', (window) => {
+    writeLinkDatabases(databases);
+    assert.equal(window.location.hash, `${both}&compare`);
   });
 });
 

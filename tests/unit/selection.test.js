@@ -6,6 +6,7 @@ import {
   buildListChoice,
   buildUploadChoice,
   collectSelectedDatabases,
+  entriesToCompare,
   findDbIdConflict,
   findLoadedKeys,
   findUpdateAllDefaultKeys,
@@ -169,4 +170,15 @@ test('uploaded files are marked as loaded by their content', () => {
   ];
 
   assert.deepEqual([...findLoadedKeys(entries, [upload])], ['file:abc', 'catalog']);
+});
+
+test('the selected databases that are not loaded join a comparison, or the loaded ones again when there are no others', () => {
+  const loadedFrom = (entry) => ({ inspection: { overview: { dbId: entry.dbId }, source: { sourceKind: 'url', sourceLabel: entry.dbUrl } } });
+  const [devel, pinned] = CATALOG;
+  const keys = (entries, loaded) => entriesToCompare(entries, loaded.map(loadedFrom)).map(({ key }) => key);
+
+  assert.deepEqual(keys([devel, pinned], []), ['devel', 'pinned']);
+  assert.deepEqual(keys([devel, pinned], [pinned]), ['devel']);
+  assert.deepEqual(keys([pinned], [pinned]), ['pinned']);
+  assert.deepEqual(keys([], [pinned]), []);
 });

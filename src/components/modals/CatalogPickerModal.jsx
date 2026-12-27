@@ -16,16 +16,22 @@ const NO_KEYS = [];
  * @property {string} status
  * @property {string} error
  * @property {any[]} loadedDatabases
+ * @property {boolean} [compareNext] whether what opens is compared with the loaded databases
+ * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[]) => void} onOpenDatabases
+ * @property {(entries: any[]) => void} onCompareDatabases compares them with each other
  */
 const CatalogPickerModal = memo(/** @param {CatalogPickerModalProps} props */ function CatalogPickerModal({
   options,
   status,
   error,
   loadedDatabases,
+  compareNext,
+  maxCompared,
   onClose,
   onOpenDatabases,
+  onCompareDatabases,
 }) {
   const updateAllDefaultKeys = useMemo(() => findUpdateAllDefaultKeys(options), [options]);
   const presets = useMemo(
@@ -47,8 +53,11 @@ const CatalogPickerModal = memo(/** @param {CatalogPickerModalProps} props */ fu
       loadedDatabases={loadedDatabases}
       listLabel="Catalog results"
       emptyMessage="No catalog entries match the current search."
+      compareNext={compareNext}
+      maxCompared={maxCompared}
       onClose={onClose}
       onOpen={onOpenDatabases}
+      onCompare={onCompareDatabases}
     />
   );
 });

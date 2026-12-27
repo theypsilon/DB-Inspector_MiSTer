@@ -55,6 +55,11 @@ const GITHUB_RELEASE_DOWNLOAD_PATH = /^\/[^/]+\/[^/]+\/releases\/(?:latest\/down
 // through it only when reading it directly fails, as it does in browsers today.
 const GITHUB_RELEASE_PROXY_URL = 'https://gh-proxy.com/';
 export const GITHUB_RELEASE_PROXY_NAME = 'gh-proxy.com';
+// Details that comparisons treat apart (see compare.js): an entry's hash, and where the URL of a file
+// without one of its own comes from.
+export const HASH_LABEL = 'MD5 HASH';
+export const URL_SOURCE_LABEL = 'URL source';
+export const DERIVED_URL_SOURCE = 'Derived from `base_files_url`';
 
 export async function loadDatabaseSourceFile(file) {
   return loadDatabaseSourceBytes(new Uint8Array(await file.arrayBuffer()), file.name);
@@ -1144,6 +1149,7 @@ async function inspectDatabase(rawDatabase, source) {
       baseFilesUrl: dbBaseFilesUrl,
       defaultFilter: getString(rawDatabase.default_options?.filter),
       importedDatabases: Array.isArray(rawDatabase.db_files) ? rawDatabase.db_files : [],
+      linux: isPlainObject(rawDatabase.linux) ? rawDatabase.linux : null,
       tagDictionary: allTagNames,
       counts: {
         files: Object.keys(files).length,
@@ -1601,7 +1607,7 @@ function buildHashAndSizeDetails({ hash, size }) {
   const details = [];
 
   if (hash) {
-    details.push({ label: 'MD5 HASH', value: hash, kind: 'code' });
+    details.push({ label: HASH_LABEL, value: hash, kind: 'code' });
   }
 
   if (Number.isFinite(size)) {
@@ -2062,9 +2068,9 @@ function buildDownloadDetails({ explicitUrl, resolvedUrl, missingLabel }) {
   ];
 
   if (explicitUrl) {
-    fields.push({ label: 'URL source', value: 'Explicit `url` field' });
+    fields.push({ label: URL_SOURCE_LABEL, value: 'Explicit `url` field' });
   } else if (resolvedUrl) {
-    fields.push({ label: 'URL source', value: 'Derived from `base_files_url`' });
+    fields.push({ label: URL_SOURCE_LABEL, value: DERIVED_URL_SOURCE });
   }
 
   return fields;

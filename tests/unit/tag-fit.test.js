@@ -13,6 +13,7 @@ import {
   getRowTags,
   sameTagFitMetrics,
   tagFitMetrics,
+  tagMark,
 } from '../../src/lib/tagFit.js';
 
 const tags = (count) => Array.from({ length: count }, (_, index) => ({ id: `tag:${index}` }));
@@ -156,4 +157,15 @@ test('a row’s tags are those of its file, folder or archive entry; an archive�
   assert.deepEqual(labels(archives.rowsById.get('archive:arc')), []);
   const entry = [...archives.rowsById.values()].find((row) => row.type !== 'archive' && row.node.name === 'x.bin');
   assert.deepEqual(labels(entry), ['arcade']);
+});
+
+test('a compared entry’s tag that only some databases give it takes the room of their mark too', () => {
+  const [plain] = named('abcd');
+  const [first, second, several] = ['−', '+', 'ABC'].map((mark) => ({ ...plain, group: { mark } }));
+  assert.deepEqual([plain, first, second, several].map(tagMark), ['', '− ', '+ ', 'ABC ']);
+
+  // Two tags take 42 + 5 + 42 = 89px; each character of a mark, and the space after it, 8px more, and
+  // − twice that, as any character outside ASCII.
+  const leastRoom = (tag) => Array.from({ length: 200 }, (_, room) => room).find((room) => fitTagCount([tag, plain], lineOf(room), 0) === 2);
+  assert.deepEqual([plain, first, second, several].map(leastRoom), [89, 89 + 24, 89 + 16, 89 + 32]);
 });

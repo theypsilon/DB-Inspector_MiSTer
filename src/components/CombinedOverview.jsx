@@ -3,20 +3,13 @@ import DetailedToggle from './ui/DetailedToggle.jsx';
 import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import MetadataList from './ui/MetadataList.jsx';
-import { COMBINED_DATABASES_IN_FULL_MAX, readThroughFields } from '../lib/utils.js';
+import { breakableId } from './ui/breakableId.jsx';
+import { COMBINED_DATABASES_IN_FULL_MAX, formatCounts, readThroughFields } from '../lib/utils.js';
 
 // Up to COMBINED_DATABASES_IN_FULL_MAX combined databases show as cards. More show as a compact
 // list in columns, a row each that opens on its own, in a section that collapses. A row shows only
 // what tells it apart (its db_id, in full in its tooltip when cut short, and its counts), so the
 // whole row opens it; its links and buttons are inside.
-
-function formatCounts(counts) {
-  return (
-    `${counts.files.toLocaleString()} files, ` +
-    `${counts.folders.toLocaleString()} folders, ` +
-    `${counts.archives.toLocaleString()} archives`
-  );
-}
 
 // What a database's card shows, and what its row in the compact list opens to.
 function databaseFields(inspection, detailed) {
@@ -35,11 +28,6 @@ function databaseFields(inspection, detailed) {
   ];
 }
 
-// A db_id that can break after its _ and / separators, as a long one must on a narrow screen.
-function breakableId(id) {
-  return id.split(/(?<=[_/])/).flatMap((part, index) => (index ? [<wbr key={index} />, part] : [part]));
-}
-
 // Databases loaded from a URL can be installed; uploads cannot.
 function InstallButton({ inspection, onInstall }) {
   if (inspection.source.sourceKind !== 'url' || !inspection.source.requestedUrl) {
@@ -55,21 +43,28 @@ function InstallButton({ inspection, onInstall }) {
 
 /**
  * Several combined databases: a card for each, or a compact list when there are many, with the
- * Detailed toggle for all of them, and Clear, which goes back to the start page.
+ * Detailed toggle for all of them, Compare, when they are few enough to compare, and Clear, which goes
+ * back to the start page.
  * @param {{
  *   databases: { inspection: any }[],
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onInstall: (dbId: string) => void,
+ *   onCompare?: () => void,
  *   onClear: () => void,
  * }} props
  */
-function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, onClear }) {
+function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, onCompare, onClear }) {
   const title = `${databases.length} combined databases`;
   // In the compact list they sit in the section's summary, so they stay at hand while collapsed.
   const controls = (
     <div className="overview-controls">
       <DetailedToggle detailed={detailed} onDetailedChange={onDetailedChange} />
+      {onCompare ? (
+        <button type="button" className="secondary-button" onClick={onCompare}>
+          Compare
+        </button>
+      ) : null}
       <button type="button" className="secondary-button" onClick={onClear}>
         Clear databases
       </button>

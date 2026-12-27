@@ -72,6 +72,18 @@ describe('the database overview', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
+  test('Compare compares it with the next database opened, until it is waiting for that one', async () => {
+    const onCompare = vi.fn();
+    const overview = async (props) => (
+      <DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} {...props} />
+    );
+    const { rerender } = render(await overview());
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare' }));
+    expect(onCompare).toHaveBeenCalledTimes(1);
+    rerender(await overview({ comparePending: true }));
+    expect(screen.getByRole('button', { name: 'Compare' }).disabled).toBe(true);
+  });
+
   test('uploaded databases have no Install button', async () => {
     render(<DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
@@ -132,6 +144,16 @@ describe('combined databases', () => {
     expect(document.querySelector('#section-database').tagName).toBe('DETAILS');
     expect(document.querySelectorAll('article.combined-database-card')).toHaveLength(0);
     expect([...document.querySelectorAll('.combined-database-row h3')].map(text)).toEqual(['alpha', 'beta', 'gamma', 'delta']);
+  });
+
+  test('Compare compares them, when they are few enough', async () => {
+    const onCompare = vi.fn();
+    const databases = await several(2);
+    const { rerender } = render(<CombinedOverview databases={databases} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare' }));
+    expect(onCompare).toHaveBeenCalledTimes(1);
+    rerender(<CombinedOverview databases={databases} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onClear={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Compare' })).toBeNull();
   });
 
   test('Clear databases asks to clear them, from the cards and from the compact list\'s summary', async () => {

@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test';
 // The virtualized trees of a large database in a real browser: only rows near the viewport render,
 // rows keep touching as details and tags open and close, with each line between two rows drawn
 // once, a row shows as many tags as fit its line at any width, the last rows can be reached, and URL anchors, find-in-page and ghost parent rows bring far
-// rows into view. The explorer renders only the entries near view of a large folder too, and folds
-// its path on a phone.
+// rows into view. The rows of compared databases, some with what differs in them, are painted in the
+// databases' colors, and keep to all of that too. The explorer renders only the entries near view of
+// a large folder too, and folds its path on a phone.
 
 const FILE_COUNT = 600;
 const ARCHIVE_COUNT = 220;
@@ -60,7 +61,9 @@ test('large trees render near the viewport, keep their spacing, and reach far ro
 
     await files.evaluate((element) => element.querySelector('summary').click());
     await expect(page.getByRole('heading', { name: 'rom_000.bin' })).toBeVisible();
-    await scrollUntilSteady(page.locator('.archive-list'), 'end');
+    // The page takes about six seconds to settle here, and over ten on a busy machine (Known Gaps in
+    // docs/testing.md).
+    await scrollUntilSteady(page.locator('.archive-list'), 'end', { timeout: 30_000 });
     await expect(page.getByRole('heading', { name: `rom_${String(ARCHIVE_COUNT - 1).padStart(3, '0')}.bin` })).toBeInViewport();
     await files.evaluate((element) => element.querySelector('summary').click());
   });
@@ -185,6 +188,62 @@ test('large-tree rows fit their tags to their line at any width, follow the page
   await test.step('the last rows can be reached', async () => {
     await scrollUntilSteady(page.locator('.tree-root'), 'end');
     await expect(page.getByRole('heading', { name: 'file_00599.rbf' })).toBeInViewport();
+  });
+});
+
+test('the rows of compared databases are painted in their colors, keep touching whatever they show, and reach the end', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#database-file-input').setInputFiles(
+    buildLargeVersions().map((json, index) => ({ name: `version_${index}.json`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) })),
+  );
+  await page.getByRole('button', { name: 'Compare the two databases' }).click();
+  await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
+  // The rows that are the same too, between those that are not.
+  await page.getByRole('button', { name: 'Only differences toggle' }).click();
+  const [changed, same, removed, added] = ['file_00001.rbf', 'file_00002.rbf', 'file_00003.rbf', 'file_00004_new.rbf'].map((name) => rowNamed(page, name));
+  await scrollUntilSteady(page.locator('.tree-root'), 100);
+
+  await test.step('what only one database has is painted in its color, and what changed is not, but each version of it is', async () => {
+    const [first, second, firstMark, secondMark, card] = await page.evaluate(colorsOf, ['--side-a-row', '--side-b-row', '--side-a', '--side-b', '--card-solid']);
+    expect(new Set([first, second, card]).size).toBe(3);
+    const painted = (row) => row.evaluate((element) => getComputedStyle(element, '::before').backgroundColor);
+    expect(await Promise.all([removed, added].map(painted))).toEqual([first, second]);
+    // A row that is the same, and one that changed, are painted as any other row.
+    expect(await painted(changed)).toBe(await painted(same));
+    expect([first, second]).not.toContain(await painted(changed));
+
+    const backgrounds = (locator) => locator.evaluateAll((elements) => elements.map((element) => getComputedStyle(element).backgroundColor));
+    // Its hash and its size, each with both versions.
+    expect(await backgrounds(changed.locator('.diff-version'))).toEqual([first, second, first, second]);
+    expect(await backgrounds(rowNamed(page, 'file_00000.rbf').locator('.tag-chip-diff'))).toEqual([firstMark, secondMark]);
+    expect(await backgrounds(page.locator('.comparison-row-group'))).toEqual([first, second]);
+  });
+
+  await test.step('rows of every kind keep touching at any width, draw each line between them once, and their tags keep to one line, marks included', async () => {
+    const tagged = rowNamed(page, 'folder_00');
+    for (const width of [1440, 900, 360]) {
+      await page.setViewportSize({ width, height: 960 });
+      await scrollUntilSteady(page.locator('.tree-root'), 100);
+      await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+      expect(await linesDrawnTwiceOrNot(page)).toEqual([]);
+      await expect.poll(() => tagged.locator('.tag-chip-list').evaluate((list) => new Set([...list.children].map((tag) => Math.round(tag.getBoundingClientRect().top))).size)).toBe(1);
+    }
+  });
+
+  await test.step('on a phone what differs shows with a row’s details, which open and close as in any list', async () => {
+    await expect(changed.locator('.diff-version')).toHaveCount(0);
+    for (const hashes of [2, 0]) {
+      await changed.locator('h3').click();
+      await expect(changed.locator('.metadata-item', { hasText: 'MD5 HASH' }).locator('.diff-version')).toHaveCount(hashes);
+      await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1440, height: 960 });
+  });
+
+  await test.step('the last rows can be reached', async () => {
+    await scrollUntilSteady(page.locator('.tree-root'), 'end');
+    await expect(page.getByRole('heading', { name: 'last_new.rbf' })).toBeInViewport();
+    await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
   });
 });
 
@@ -406,6 +465,31 @@ function buildLargeDatabase() {
   };
 }
 
+// Two versions of the large database. In the second, of every five files the second has another hash
+// and size, the fourth is gone, and the fifth has a new one after it; the first folder and file have
+// one tag for another, the last folder is gone, and there is a new one.
+function buildLargeVersions() {
+  const older = buildLargeDatabase();
+  const newer = buildLargeDatabase();
+  Object.keys(older.files).forEach((path, index) => {
+    if (index % 5 === 1) {
+      newer.files[path] = { size: 5000 + index, hash: `changed${index}` };
+    } else if (index % 5 === 3 || path.startsWith('games/folder_14/')) {
+      delete newer.files[path];
+    } else if (index % 5 === 4) {
+      newer.files[path.replace('.rbf', '_new.rbf')] = { size: 1, hash: `new${index}` };
+    }
+  });
+  delete newer.folders['games/folder_14'];
+  newer.folders['games/folder_15'] = {};
+  newer.files['games/folder_15/last_new.rbf'] = { size: 1, hash: 'last' };
+  newer.tag_dictionary.tag_new = 200;
+  for (const entry of [newer.files['games/folder_00/file_00000.rbf'], newer.folders['games/folder_00']]) {
+    entry.tags = [...entry.tags.slice(0, -1), 200];
+  }
+  return [older, newer];
+}
+
 // Chooses the file, then opens it from the Upload card's list, where chosen files wait.
 async function upload(page, name, json) {
   await page.locator('#database-file-input').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
@@ -422,7 +506,7 @@ async function scrollListBy(page, selector, offset) {
 // 'end', until its bottom stays at the bottom of the window. Rows measured during a scroll apply
 // their heights once it stops, which can move the element, so after each scroll this waits until it
 // holds still for ten frames, and scrolls again until it holds where it should.
-async function scrollUntilSteady(locator, place) {
+async function scrollUntilSteady(locator, place, { timeout } = {}) {
   await expect
     .poll(() =>
       locator.evaluate(async (element, target) => {
@@ -440,6 +524,7 @@ async function scrollUntilSteady(locator, place) {
         }
         return Math.abs(Math.round(last));
       }, place),
+      { timeout },
     )
     .toBe(0);
 }
@@ -461,6 +546,28 @@ function meetsNextRow(row) {
     const slack = place - element.getBoundingClientRect().height;
     return parseFloat(getComputedStyle(element, '::before').height) === place && slack >= 0 && slack < 1;
   });
+}
+
+// The rendered rows whose content does not fill the place the list gives them, so they would leave a
+// gap before the next row or go under it (rows are placed at whole pixels, so up to a pixel is left).
+function rowsOffTheirPlace(page) {
+  return page.locator('.tree-root').evaluate((root) =>
+    [...root.querySelectorAll(':scope > .tree-entry')].flatMap((row) => {
+      const left = parseFloat(row.style.getPropertyValue('--tree-row-height')) - row.getBoundingClientRect().height;
+      return left >= 0 && left < 1 ? [] : [`${row.querySelector('h3').textContent}: ${left}px left`];
+    }),
+  );
+}
+
+// Runs in the page: what the colors held by CSS variables are painted as.
+function colorsOf(variables) {
+  const probe = document.body.appendChild(document.createElement('i'));
+  const colors = variables.map((variable) => {
+    probe.style.backgroundColor = `var(${variable})`;
+    return getComputedStyle(probe).backgroundColor;
+  });
+  probe.remove();
+  return colors;
 }
 
 // Where a row's tags do not fit as they should, as the list is or, narrowing the list, at each of

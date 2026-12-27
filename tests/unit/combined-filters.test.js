@@ -8,6 +8,7 @@ import {
   buildCombinedLink,
   downloaderFilterInputs,
   findLoadedDbIdConflicts,
+  haveDistinctDbIds,
   listAppliedFilters,
   startCombinedFilters,
   startSession,
@@ -223,4 +224,10 @@ test('no sequence of openings, combinations and replacements loads two databases
     const dbIds = session.databases.map(({ inspection: { overview } }) => overview.dbId);
     assert.equal(new Set(dbIds).size, dbIds.length, `step ${step}: ${dbIds.join(', ')}`);
   }
+});
+
+test('databases can be combined when no two of them have the same db_id', () => {
+  const databases = (...dbIds) => dbIds.map((dbId) => ({ inspection: inspection(dbId) }));
+  assert.equal(haveDistinctDbIds(databases('a', 'b', 'c')), true);
+  assert.equal(haveDistinctDbIds(databases('a', 'b', 'a')), false);
 });

@@ -1,6 +1,11 @@
 import TagChip from './TagChip.jsx';
 
-function FieldValue({ field }) {
+/**
+ * A field's value: tags and lists as chips, URLs as links, paths and hashes as code. `text` shows in
+ * place of the value's own text, for a value with a part that stands out.
+ * @param {{ field: any, text?: import('react').ReactNode }} props
+ */
+function FieldValue({ field, text }) {
   const value = field.value;
 
   if (field.kind === 'tags' && Array.isArray(value)) {
@@ -28,16 +33,16 @@ function FieldValue({ field }) {
   if (field.kind === 'url' && typeof value === 'string' && value.startsWith('http')) {
     return (
       <a href={value} target="_blank" rel="noreferrer">
-        {value}
+        {text ?? value}
       </a>
     );
   }
 
   if (field.kind === 'code') {
-    return <code>{value}</code>;
+    return <code>{text ?? value}</code>;
   }
 
-  return <span>{value}</span>;
+  return <span>{text ?? value}</span>;
 }
 
 export default FieldValue;

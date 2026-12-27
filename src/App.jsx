@@ -11,7 +11,16 @@ import {
 } from './lib/urlState.js';
 import { buildExplorerTree } from './lib/explorer.js';
 import { INSTALL_ALL_ANCHOR, sessionInstallFilters, splitInstallableDatabases } from './lib/downloaderIni.js';
-import { DEFAULT_CLUSTER_SIZE_BYTES, buildCombinedFilterSummaryCopy, collectTextMatchRanges, runAfterNextPaint } from './lib/utils.js';
+import { canCompareCount, nameDatabases } from './lib/compare.js';
+import { haveDistinctDbIds } from './lib/combinedFilters.js';
+import {
+  DEFAULT_CLUSTER_SIZE_BYTES,
+  buildCombinedFilterSummaryCopy,
+  buildComparisonSummaryCopy,
+  buildFilterSummaryCopy,
+  collectTextMatchRanges,
+  runAfterNextPaint,
+} from './lib/utils.js';
 import { createAppModel } from './model/appModel.js';
 import {
   selectCatalogOptions,
@@ -21,13 +30,16 @@ import {
   selectInspection,
   selectInspectionKeyBase,
   selectIsCombined,
+  selectIsComparing,
 } from './model/selectors.js';
 import {
   buildArchivesIndex,
   buildCollisionsIndex,
   buildCombinedView,
+  buildComparison,
   buildDisplayedInspection,
   buildFilesystemIndex,
+  buildShownComparison,
   buildStorageSummary,
   buildTagGroups,
   canResetFilter,
@@ -59,6 +71,8 @@ import FilterPanel from './components/FilterPanel.jsx';
 import IssuesSection from './components/IssuesSection.jsx';
 import CombinedOverview from './components/CombinedOverview.jsx';
 import CombinedFilterPanel from './components/CombinedFilterPanel.jsx';
+import ComparisonOverview from './components/ComparisonOverview.jsx';
+import CompareNextPanel from './components/CompareNextPanel.jsx';
 import CollisionsSection from './components/tree/CollisionsSection.jsx';
 import LoadModeModal from './components/modals/LoadModeModal.jsx';
 import ClearDatabasesModal from './components/modals/ClearDatabasesModal.jsx';
@@ -98,6 +112,8 @@ export default function App() {
     debouncedFilterInput,
     combinedFilters,
     debouncedCombinedFilters,
+    compare,
+    compareNext,
     choicePickerOpen,
     catalogModalOpen,
     runtimeCatalog,
@@ -106,6 +122,7 @@ export default function App() {
   } = state;
   const inspection = selectInspection(state);
   const isCombined = selectIsCombined(state);
+  const isComparing = selectIsComparing(state);
   const choice = selectChoice(state);
   const inspectionKeyBase = selectInspectionKeyBase(state);
   const inspectionKey = selectInspectionKey(state);
@@ -130,7 +147,7 @@ export default function App() {
   const imageViewerOpenerRef = useRef(null);
   const explorerKeyRef = useRef(0);
   // The FILTER box whose terms are shown (`target`): 'main' (FILTER, or the shared filter of
-  // combined databases), or the db_id of a combined database's own filter; with the search they
+  // combined or compared databases), or the db_id of a combined database's own filter; with the search they
   // open with, and a key that opens them afresh when a link names them again. null while closed.
   const [termsDialog, setTermsDialog] = useState(null);
   const termsKeyRef = useRef(0);
@@ -157,11 +174,18 @@ export default function App() {
     [inspection, debouncedFilterInput],
   );
   const combinedView = useMemo(
-    () => buildCombinedView(databases, debouncedCombinedFilters),
-    [databases, debouncedCombinedFilters],
+    () => (isCombined ? buildCombinedView(databases, debouncedCombinedFilters) : null),
+    [isCombined, databases, debouncedCombinedFilters],
   );
-  const activeView = combinedView ?? displayedInspection;
-  const explorerOpen = explorer !== null && Boolean(activeView);
+  // Compared databases: what differs between them, and what of it the page shows.
+  const comparison = useMemo(
+    () => (isComparing ? buildComparison(databases, debouncedCombinedFilters) : null),
+    [isComparing, databases, debouncedCombinedFilters],
+  );
+  const shownComparison = useMemo(() => buildShownComparison(comparison, compare), [comparison, compare]);
+  const activeView = shownComparison ?? combinedView ?? displayedInspection;
+  // The explorer shows the card that databases would leave, which compared ones do not share.
+  const explorerOpen = explorer !== null && Boolean(activeView) && !isComparing;
   const explorerTree = useMemo(() => (explorerOpen ? buildExplorerTree(activeView) : null), [explorerOpen, activeView]);
   const termsOpen = termsTarget !== null && Boolean(activeView);
   // The terms of the databases the FILTER box applies to, before their filters.
@@ -169,29 +193,38 @@ export default function App() {
     if (!termsOpen) {
       return null;
     }
+    if (comparison) {
+      return buildFilterTerms(comparison.sides.map(({ index, name }) => ({ dbId: name, inspection: databases[index].inspection })));
+    }
     const loaded = isCombined
       ? databases.map(({ inspection: database }) => ({ dbId: database.overview.dbId, inspection: database }))
       : [{ dbId: inspection.overview.dbId, inspection }];
     return buildFilterTerms(isCombined && termsTarget !== 'main' ? loaded.filter(({ dbId }) => dbId === termsTarget) : loaded);
-  }, [termsOpen, termsTarget, isCombined, databases, inspection]);
+  }, [termsOpen, termsTarget, comparison, isCombined, databases, inspection]);
   // How many files the loaded databases list, for the terms' dialog to count matches against:
-  // counted once the dialog is on screen (see the effect below), for the databases it was counted for.
-  const [loadedFiles, setLoadedFiles] = useState({ databases: null, count: 0 });
-  const loadedFileCount = loadedFiles.databases === databases ? loadedFiles.count : null;
+  // counted once the dialog is on screen (see the effect below), for the databases it was counted for,
+  // whose files count differently when they are combined and when they are compared.
+  const [loadedFiles, setLoadedFiles] = useState({ databases: null, comparing: false, count: 0 });
+  const loadedFilesCounted = loadedFiles.databases === databases && loadedFiles.comparing === isComparing;
+  const loadedFileCount = loadedFilesCounted ? loadedFiles.count : null;
   // The explorer, the terms and a tree row's image cover the page.
   const imageViewerOpen = imageViewer !== null && Boolean(activeView);
   const pageCovered = explorerOpen || termsOpen || imageViewerOpen;
-  const isFiltering = combinedView ? combinedView.isFiltering : Boolean(displayedInspection?.activeFilter.isFiltering);
+  const isFiltering = (comparison ?? combinedView)?.isFiltering ?? Boolean(displayedInspection?.activeFilter.isFiltering);
   const filesystemIndex = useMemo(() => buildFilesystemIndex(activeView), [activeView]);
   const archivesIndex = useMemo(() => buildArchivesIndex(activeView), [activeView]);
   const collisionsIndex = useMemo(() => buildCollisionsIndex(combinedView), [combinedView]);
+  // Compared databases each have a size of their own, on their cards.
   const storageSummary = useMemo(
     () => buildStorageSummary({ combinedView, displayedInspection, clusterSizeBytes }),
     [clusterSizeBytes, combinedView, displayedInspection],
   );
   const filterPending = filterInput !== debouncedFilterInput;
   const tagDictionary = selectTagDictionary(displayedInspection);
-  const tagGroups = useMemo(() => buildTagGroups(combinedView, tagDictionary), [combinedView, tagDictionary]);
+  const tagGroups = useMemo(
+    () => buildTagGroups(comparison?.sides ?? combinedView?.databases ?? null, tagDictionary),
+    [comparison, combinedView, tagDictionary],
+  );
   const hasEssentialHint = hasEssentialTag(tagGroups);
   const hasUntaggedItems = useMemo(() => hasUntaggedRows(filesystemIndex), [filesystemIndex]);
   const globalSearch = useGlobalSearch({
@@ -260,7 +293,7 @@ export default function App() {
   // Goes where the link's anchor points: a row, a section, the install dialog, the explorer, or
   // the filter terms.
   const openLinkAnchor = useEffectEvent(() => {
-    if (!inspection && !isCombined) {
+    if (!databases.length) {
       return;
     }
 
@@ -269,7 +302,7 @@ export default function App() {
       setInstallModalOpen(true);
       return;
     }
-    if (at === INSTALL_ALL_ANCHOR) {
+    if (at === INSTALL_ALL_ANCHOR && !isComparing) {
       setInstallAllOpen(true);
       return;
     }
@@ -363,19 +396,21 @@ export default function App() {
   // The terms' dialog shows first, counting, and its count of the loaded files follows a frame
   // later: counting every file of many databases would hold the dialog back.
   useEffect(() => {
-    if (!termsOpen || loadedFiles.databases === databases) {
+    if (!termsOpen || loadedFilesCounted) {
       return undefined;
     }
 
     let timer = 0;
     const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => setLoadedFiles({ databases, count: countLoadedFiles(databases) }));
+      timer = window.setTimeout(() =>
+        setLoadedFiles({ databases, comparing: isComparing, count: countLoadedFiles(databases, { comparing: isComparing }) }),
+      );
     });
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [termsOpen, databases, loadedFiles.databases]);
+  }, [termsOpen, databases, isComparing, loadedFilesCounted]);
 
   function loadUrl(event) {
     event.preventDefault();
@@ -397,6 +432,10 @@ export default function App() {
   const openInstallAll = useEffectEvent(() => {
     if (!databases.length) {
       console.warn('install_all(): no databases are loaded. Open some first.');
+      return;
+    }
+    if (isComparing) {
+      console.warn('install_all(): the loaded databases are compared, not combined. Combine them first.');
       return;
     }
 
@@ -468,6 +507,13 @@ export default function App() {
     if (!globalSearch.open) globalSearch.openSearch();
   }
 
+  // Only differences are shown, and the files and folders hold none.
+  const sameFiles =
+    compare === 'differences' &&
+    comparison !== null &&
+    comparison.summary.files.total + comparison.summary.folders.total > 0 &&
+    shownComparison.filesystemTree.children.length === 0;
+
   // Once a database is loaded or being loaded (from a link, or chosen from a list or uploads), the
   // hero is just its title, so the database starts higher on the page.
   const heroCompact = databases.length > 0 || Boolean(loadingMessage) || Boolean(choice) || readLink().databases.length > 0;
@@ -484,6 +530,8 @@ export default function App() {
         uploads={uploads}
         onRemoveUpload={model.removeUpload}
         onClearUploads={model.clearUploads}
+        maxCompared={model.maxCompared}
+        onCompareUploads={model.compareUploads}
         onOpenUploads={model.openUploads}
         databaseUrl={databaseUrl}
         onDatabaseUrlChange={model.setDatabaseUrl}
@@ -495,7 +543,7 @@ export default function App() {
         onBrowseCatalog={model.openCatalog}
       />
 
-      <div className="results-stack">
+      <div className={comparison && comparison.sides.length > 2 ? 'results-stack comparing-many' : 'results-stack'}>
         {errorMessage ? <ErrorPanel message={errorMessage} /> : null}
 
         {addingMessage ? (
@@ -507,6 +555,50 @@ export default function App() {
         {/* Uploads wait in the Upload card instead (see SourceLoaders). */}
         {choice && choice.kind !== 'upload' ? <ChoicePanel choice={choice} onBrowseEntries={model.openChoicePicker} /> : null}
 
+        {compareNext ? (
+          <CompareNextPanel
+            loadedDbIds={nameDatabases(databases.map(({ inspection: database }) => database.overview.dbId))}
+            catalogReady={catalogReady}
+            onBrowseCatalog={model.openCatalog}
+            onCancel={model.cancelCompareNext}
+          />
+        ) : null}
+
+        {comparison ? (
+          <>
+            <ComparisonOverview
+              databases={databases}
+              comparison={comparison}
+              detailed={databaseDetailed}
+              onDetailedChange={handleDatabaseDetailedChange}
+              onlyDifferences={compare === 'differences'}
+              onOnlyDifferencesChange={model.showComparedDifferences}
+              onAdd={canCompareCount(databases.length + 1, model.maxCompared) ? model.compareLoaded : undefined}
+              onSwap={databases.length === 2 ? model.swapCompared : undefined}
+              onCombine={haveDistinctDbIds(databases) ? model.combineCompared : undefined}
+              onRemove={model.removeCompared}
+              onClear={model.clearDatabases}
+            />
+
+            <FilterPanel
+              filterInput={combinedFilters.shared.value}
+              onFilterInputChange={model.setSharedFilter}
+              canReset={combinedFilters.shared.isSet}
+              onReset={model.resetSharedFilter}
+              onBrowseTerms={() => openTerms('main')}
+              hasEssentialHint={hasEssentialHint}
+              hasUntaggedItems={hasUntaggedItems}
+              onSearchEssential={searchForEssential}
+              note="Applies to every compared database, in place of its default filter."
+              filterPending={combinedFilters !== debouncedCombinedFilters}
+              summary={buildComparisonSummaryCopy(comparison)}
+              storageSummary={null}
+              clusterSizeBytes={clusterSizeBytes}
+              onClusterSizeChange={setClusterSizeBytes}
+            />
+          </>
+        ) : null}
+
         {combinedView ? (
           <>
             <CombinedOverview
@@ -514,6 +606,7 @@ export default function App() {
               detailed={databaseDetailed}
               onDetailedChange={handleDatabaseDetailedChange}
               onInstall={setInstallDbId}
+              onCompare={canCompareCount(databases.length, model.maxCompared) ? model.compareLoaded : undefined}
               onClear={model.clearDatabases}
             />
 
@@ -546,6 +639,8 @@ export default function App() {
               detailed={databaseDetailed}
               onDetailedChange={handleDatabaseDetailedChange}
               onInstall={openInstallModal}
+              onCompare={model.compareLoaded}
+              comparePending={compareNext}
               onClear={model.clearDatabases}
             />
 
@@ -560,7 +655,7 @@ export default function App() {
               onSearchEssential={searchForEssential}
               defaultFilter={displayedInspection.overview.defaultFilter}
               filterPending={filterPending}
-              activeFilter={displayedInspection.activeFilter}
+              summary={buildFilterSummaryCopy(displayedInspection.activeFilter)}
               storageSummary={storageSummary}
               clusterSizeBytes={clusterSizeBytes}
               onClusterSizeChange={setClusterSizeBytes}
@@ -574,9 +669,11 @@ export default function App() {
               key={`filesystem:${inspectionKey}`}
               index={filesystemIndex}
               emptyMessage={
-                isFiltering
-                  ? 'No files or folders match the current filter.'
-                  : 'No top-level files or folders were found.'
+                sameFiles
+                  ? 'The compared databases have the same files and folders.'
+                  : isFiltering
+                    ? 'No files or folders match the current filter.'
+                    : 'No top-level files or folders were found.'
               }
               detailed={databaseDetailed}
               anchorRowId={nodeAnchor?.section === 'filesystem' ? nodeAnchor.rowId : null}
@@ -586,7 +683,7 @@ export default function App() {
               searchQuery={globalSearch.activeQuery}
               onDownloadError={handleDownloadError}
               onViewImage={viewImage}
-              onOpenExplorer={openExplorer}
+              onOpenExplorer={isComparing ? undefined : openExplorer}
             />
 
             {activeView.archiveViews.length ? (
@@ -606,7 +703,7 @@ export default function App() {
                 searchQuery={globalSearch.activeQuery}
                 onDownloadError={handleDownloadError}
                 onViewImage={viewImage}
-                onOpenExplorer={openExplorer}
+                onOpenExplorer={isComparing ? undefined : openExplorer}
               />
             ) : null}
 
@@ -626,7 +723,10 @@ export default function App() {
               />
             ) : null}
 
-            <IssuesSection issues={activeView.issues} />
+            <IssuesSection
+              issues={activeView.issues}
+              emptyMessage={comparison?.issues.length ? 'The compared databases have the same issues and warnings.' : undefined}
+            />
           </>
         ) : loadingMessage ? (
           <section className="panel empty-screen loading-screen">
@@ -653,8 +753,11 @@ export default function App() {
           status={catalogDisplayStatus}
           error={runtimeCatalog.error}
           loadedDatabases={databases}
+          compareNext={compareNext}
+          maxCompared={model.maxCompared}
           onClose={model.closeCatalog}
           onOpenDatabases={model.openCatalogSelection}
+          onCompareDatabases={model.openCatalogComparison}
         />
       ) : null}
 
@@ -662,18 +765,25 @@ export default function App() {
         <SourcePickerModal
           choice={choice}
           loadedDatabases={databases}
+          compareNext={compareNext}
+          maxCompared={model.maxCompared}
           onClose={model.closeChoicePicker}
           onOpenDatabases={model.openChoiceSelection}
+          onCompareDatabases={model.openChoiceComparison}
         />
       ) : null}
 
       {prompt?.kind === 'loadMode' ? (
         <LoadModeModal
           key={prompt.id}
-          loadedDbIds={databases.map(({ inspection: database }) => database.overview.dbId)}
+          loadedDbIds={nameDatabases(databases.map(({ inspection: database }) => database.overview.dbId))}
           incomingCount={prompt.incomingCount}
+          canCombine={prompt.canCombine}
+          canCompare={prompt.canCompare}
+          maxCompared={model.maxCompared}
           onLoadAlone={() => model.answerPrompt('replace')}
           onCombine={() => model.answerPrompt('add')}
+          onCompare={() => model.answerPrompt('compare')}
           onCancel={() => model.answerPrompt(null)}
         />
       ) : null}
@@ -715,7 +825,7 @@ export default function App() {
         />
       ) : null}
 
-      {installAllOpen && databases.length ? (
+      {installAllOpen && databases.length && !isComparing ? (
         <InstallAllModal
           {...splitInstallableDatabases(databases)}
           filters={sessionInstallFilters({ databases, combinedFilters: debouncedCombinedFilters, filterInput: debouncedFilterInput })}
@@ -744,26 +854,42 @@ export default function App() {
         <FilterTermsModal
           key={termsDialog.key}
           intro={
-            !isCombined
+            inspection
               ? `Keep or exclude ${inspection.overview.dbId}'s terms in FILTER.`
-              : termsTarget === 'main'
-                ? 'Keep or exclude the terms of all databases in the filter they share ([mister]).'
-                : `Keep or exclude ${termsTarget}'s terms in its own filter.`
+              : comparison
+                ? 'Keep or exclude the terms of the compared databases in the FILTER they share.'
+                : termsTarget === 'main'
+                  ? 'Keep or exclude the terms of all databases in the filter they share ([mister]).'
+                  : `Keep or exclude ${termsTarget}'s terms in its own filter.`
           }
           terms={filterTerms.terms}
           withoutTerms={filterTerms.withoutTerms}
-          combined={isCombined}
-          filter={!isCombined ? filterInput : termsTarget === 'main' ? combinedFilters.shared.value : combinedFilters.overrides[termsTarget] ?? ''}
+          combined={!inspection}
+          filter={
+            inspection
+              ? filterInput
+              : comparison || termsTarget === 'main'
+                ? combinedFilters.shared.value
+                : combinedFilters.overrides[termsTarget] ?? ''
+          }
           sharedFilter={isCombined && termsTarget !== 'main' ? combinedFilters.shared.value : undefined}
           matches={{
-            kept: isCombined ? combinedView.resultCounts.files : displayedInspection.activeFilter.resultCounts.files,
+            kept: comparison
+              ? comparison.summary.files.total
+              : isCombined
+                ? combinedView.resultCounts.files
+                : displayedInspection.activeFilter.resultCounts.files,
             total: loadedFileCount ?? 0,
-            pending: loadedFileCount === null || (isCombined ? combinedFilters !== debouncedCombinedFilters : filterInput !== debouncedFilterInput),
-            invalid: !isCombined && displayedInspection.activeFilter.hasError,
+            pending: loadedFileCount === null || (inspection ? filterInput !== debouncedFilterInput : combinedFilters !== debouncedCombinedFilters),
+            invalid: comparison ? comparison.hasFilterError : !isCombined && displayedInspection.activeFilter.hasError,
           }}
           search={termsDialog.search}
           onFilterChange={
-            !isCombined ? model.setFilterInput : termsTarget === 'main' ? model.setSharedFilter : (value) => model.setOwnFilter(termsTarget, value)
+            inspection
+              ? model.setFilterInput
+              : comparison || termsTarget === 'main'
+                ? model.setSharedFilter
+                : (value) => model.setOwnFilter(termsTarget, value)
           }
           onSearchChange={(search) => writeLinkAnchor(buildTermsAnchor(termsTarget === 'main' ? null : termsTarget, search))}
           onClose={closeTerms}

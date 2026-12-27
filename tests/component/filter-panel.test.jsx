@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 import FilterPanel from '../../src/components/FilterPanel.jsx';
 import { applyInspectionFilter } from '../../src/lib/database.js';
-import { CLUSTER_SIZE_TIP, DEFAULT_CLUSTER_SIZE_BYTES } from '../../src/lib/utils.js';
+import { CLUSTER_SIZE_TIP, DEFAULT_CLUSTER_SIZE_BYTES, buildFilterSummaryCopy } from '../../src/lib/utils.js';
 import { buildStorageSummary } from '../../src/model/views.js';
 import { inspect, text } from './support.js';
 
@@ -45,7 +45,7 @@ async function renderPanel({ filter = '', clusterSizeBytes = DEFAULT_CLUSTER_SIZ
       hasUntaggedItems
       defaultFilter=""
       filterPending={false}
-      activeFilter={displayed.activeFilter}
+      summary={buildFilterSummaryCopy(displayed.activeFilter)}
       storageSummary={buildStorageSummary({ combinedView: null, displayedInspection: displayed, clusterSizeBytes })}
       clusterSizeBytes={clusterSizeBytes}
       {...handlers}
@@ -64,6 +64,13 @@ describe('the FILTER panel', () => {
     expect(onFilterInputChange).toHaveBeenCalledWith('x');
     expect(onFilterInputChange).not.toHaveBeenCalledWith('\n');
     expect(document.activeElement).not.toBe(box);
+  });
+
+  test('says what it applies to, when given a note, and has no size estimate when there is none to give', async () => {
+    const { panel } = await renderPanel({ note: 'Applies to every compared database.', storageSummary: null });
+    expect(text(panel)).toContain('Applies to every compared database.');
+    expect(text(panel)).toContain('Showing the full database');
+    expect(within(panel).queryByRole('combobox')).toBeNull();
   });
 
   test('offers the terms to choose from, beside the box', async () => {

@@ -6,10 +6,11 @@ import EmptyState from '../ui/EmptyState.jsx';
 import useDebouncedValue from '../../hooks/useDebouncedValue.js';
 import { formatFilterPromptValue } from '../../lib/filterDefaults.js';
 import { findLoadedKeys } from '../../lib/selection.js';
+import { MAX_COMPARED_DATABASES, nameDatabases } from '../../lib/compare.js';
 import {
+  describePickerActions,
   describePickerEntry,
   listedPickerEntries,
-  openButtonLabel,
   pickerToggleAllLabel,
   reducePickerSelection,
   selectedPickerEntries,
@@ -40,8 +41,10 @@ function countDatabases(count) {
   return count === 1 ? '1 database' : `${count} databases`;
 }
 
-// Chooses databases to open, from the catalog or a database list. Each selected database has its
-// own db_id: choosing one whose db_id is taken asks whether it should replace the selected one.
+// Chooses databases to open, from the catalog or a database list, or to compare with each other. Each
+// selected database has its own db_id: choosing one whose db_id is taken asks whether it should replace
+// the selected one, or be compared with it. While the loaded databases wait for one to be compared with
+// (`compareNext`), opening compares.
 // `presets` are extra buttons that replace the selection with their `keys`, and `preferredKeys`
 // decide which database of a db_id "Select all" picks; while searching, it selects the databases
 // shown ("Select shown"), adding them to the selection. The list fills the dialog and is what
@@ -62,8 +65,11 @@ function countDatabases(count) {
  * @property {string} listLabel
  * @property {string} emptyMessage
  * @property {import('react').ReactNode} [intro]
+ * @property {boolean} [compareNext]
+ * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[]) => void} onOpen
+ * @property {(entries: any[]) => void} onCompare
  */
 const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ function DatabasePickerModal({
   label,
@@ -79,8 +85,11 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   listLabel,
   emptyMessage,
   intro,
+  compareNext = false,
+  maxCompared = MAX_COMPARED_DATABASES,
   onClose,
   onOpen,
+  onCompare,
 }) {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim().toLowerCase(), FILTER_INPUT_DEBOUNCE_MS);
@@ -134,6 +143,10 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   );
   const loadedKeys = useMemo(() => findLoadedKeys(entries, loadedDatabases), [entries, loadedDatabases]);
   const hasApproximateDbIds = useMemo(() => entries.some((entry) => entry.dbIdApproximate), [entries]);
+  const actions = useMemo(
+    () => describePickerActions(selectedEntries, { loadedDatabases, compareNext, maxCompared }),
+    [selectedEntries, loadedDatabases, compareNext, maxCompared],
+  );
 
   // Lists only the selected databases (or all of them again), from the top of the list.
   function review(keys) {
@@ -141,16 +154,13 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
     listRef.current?.scrollTo({ top: 0 });
   }
 
-  function openSelection() {
-    if (!selectedEntries.length) {
-      return;
-    }
-
+  // Closes the picker, then opens or compares what was chosen.
+  function leaveWith(entriesToOpen, open) {
     flushSync(() => {
       onClose();
     });
     runAfterNextPaint(() => {
-      onOpen(selectedEntries);
+      open(entriesToOpen);
     });
   }
 
@@ -166,12 +176,35 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
             <button type="button" className="secondary-button" onClick={onClose}>
               Close
             </button>
-            <button type="button" onClick={openSelection} disabled={!selectedEntries.length}>
-              {openButtonLabel(selectedEntries.length)}
+            {actions.compare ? (
+              <button
+                type="button"
+                className="secondary-button compare-button"
+                title={actions.compare.hint || undefined}
+                disabled={actions.compare.disabled}
+                onClick={() => leaveWith(selectedEntries, onCompare)}
+              >
+                {actions.compare.label}
+              </button>
+            ) : null}
+            <button type="button" onClick={() => leaveWith(selectedEntries, onOpen)} disabled={actions.open.disabled}>
+              {actions.open.label}
             </button>
           </>
         }
       >
+        {compareNext ? (
+          <p className="helper-copy">
+            What you select is compared with{' '}
+            {nameDatabases(loadedDatabases.map(({ inspection }) => inspection.overview.dbId)).map((name, index) => (
+              <span key={index}>
+                {index ? ', ' : null}
+                <code>{name}</code>
+              </span>
+            ))}
+            .
+          </p>
+        ) : null}
         {intro}
         <div className="modal-toolbar picker-toolbar">
           <div className="catalog-search">
@@ -310,6 +343,7 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
           selected={conflict.selected}
           incoming={conflict.incoming}
           onReplace={() => dispatch({ type: 'replaceConflict' })}
+          onCompare={compareNext ? undefined : () => leaveWith([conflict.selected, conflict.incoming], onCompare)}
           onCancel={() => dispatch({ type: 'cancelConflict' })}
         />
       ) : null}

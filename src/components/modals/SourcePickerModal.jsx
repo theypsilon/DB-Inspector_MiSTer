@@ -79,10 +79,22 @@ function MisterFilterChoice({ options, showSources, value, onChange }) {
  * @typedef {object} SourcePickerModalProps
  * @property {any} choice a list or upload choice (see selection.js)
  * @property {any[]} loadedDatabases
+ * @property {boolean} [compareNext] whether what opens is compared with the loaded databases
+ * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[], options: { misterFilter: string | null }) => void} onOpenDatabases
+ * @property {(entries: any[], options: { misterFilter: string | null }) => void} onCompareDatabases
+ *   compares them with each other
  */
-const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ function SourcePickerModal({ choice, loadedDatabases, onClose, onOpenDatabases }) {
+const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ function SourcePickerModal({
+  choice,
+  loadedDatabases,
+  compareNext,
+  maxCompared,
+  onClose,
+  onOpenDatabases,
+  onCompareDatabases,
+}) {
   const [misterKey, setMisterKey] = useState(() => firstMisterKey(choice));
   const [misterChoice, setMisterChoice] = useState(choice);
   const initialSelectedKeys = useMemo(() => selectOnePerDbId(choice.entries), [choice]);
@@ -116,8 +128,11 @@ const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ func
           />
         ) : null
       }
+      compareNext={compareNext}
+      maxCompared={maxCompared}
       onClose={onClose}
       onOpen={(entries) => onOpenDatabases(entries, { misterFilter })}
+      onCompare={(entries) => onCompareDatabases(entries, { misterFilter })}
     />
   );
 });

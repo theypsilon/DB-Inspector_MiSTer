@@ -1,6 +1,8 @@
+import { screen } from '@testing-library/react';
 import { strToU8 } from 'fflate';
+import { vi } from 'vitest';
 import { applyInspectionFilter, loadDatabaseSourceBytes } from '../../src/lib/database.js';
-import { buildArchivesIndex, buildFilesystemIndex } from '../../src/model/views.js';
+import { buildArchivesIndex, buildComparison, buildFilesystemIndex, buildShownComparison } from '../../src/model/views.js';
 
 // An element's text, with its whitespace collapsed as the page shows it.
 export function text(element) {
@@ -25,7 +27,49 @@ export async function archiveRows(database, filter = '') {
   return { index, row: (title) => [...index.rowsById.values()].find((row) => row.type === 'archive' && row.archive.title === title) };
 }
 
+// Databases compared as the page compares them, with the rows its sections index. Each is an object to
+// parse, or an inspection.
+export async function compared(databases, { filter = '', show = 'all' } = {}) {
+  const loaded = await Promise.all(databases.map(async (database) => ({ inspection: database.overview ? database : await inspect(database) })));
+  const comparison = buildComparison(loaded, { shared: { isSet: Boolean(filter), value: filter } });
+  const shown = buildShownComparison(comparison, show);
+  // Without archives there is no index of them.
+  const [files, archives] = [buildFilesystemIndex(shown), buildArchivesIndex(shown)].map((index) => [...(index?.rowsById.values() ?? [])]);
+  return {
+    databases: loaded,
+    comparison,
+    shown,
+    file: (name) => files.find((row) => row.node.name === name),
+    archive: (title) => archives.find((row) => row.type === 'archive' && row.archive.title === title),
+  };
+}
+
 // A picker entry, as the catalog, database lists and uploads list them.
 export function entry(dbId, extra = {}) {
   return { key: extra.key ?? `url:${dbId}`, dbId, dbUrl: `https://example.com/${dbId}.json`, ...extra };
+}
+
+// Fetches a database from the page's Fetch card. The URL is pasted, not typed: each key would render
+// the whole page again.
+export async function fetchFromUrl(user, url) {
+  const box = screen.getByLabelText('URL');
+  await user.clear(box);
+  await user.click(box);
+  await user.paste(url);
+  await user.click(screen.getByRole('button', { name: 'Fetch database' }));
+}
+
+// Answers the page's requests from `routes`, by URL; anything else fails to fetch.
+export function serve(routes) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input) => {
+      const route = routes[String(input)];
+      if (!route) {
+        throw new TypeError('Failed to fetch');
+      }
+      const body = typeof route.body === 'string' ? route.body : JSON.stringify(route.body);
+      return new Response(body, { status: route.status ?? 200, headers: { 'content-type': route.contentType ?? 'application/json' } });
+    }),
+  );
 }

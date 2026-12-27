@@ -2,10 +2,10 @@ import CollapsibleSection from './ui/CollapsibleSection.jsx';
 import FilterInput from './FilterInput.jsx';
 import FilterHelp from './FilterHelp.jsx';
 import FilterResults from './FilterResults.jsx';
-import { buildFilterSummaryCopy } from '../lib/utils.js';
 
-// The FILTER box of a single database, with its terms to choose from, its help text, and the
-// resulting counts and size estimate.
+// The FILTER box of a single database, or the one compared databases share, with its terms to choose
+// from, its help text, and the resulting counts and size estimate. `note` says more about what it
+// applies to.
 function FilterPanel({
   filterInput,
   onFilterInputChange,
@@ -15,9 +15,10 @@ function FilterPanel({
   hasEssentialHint,
   hasUntaggedItems,
   onSearchEssential,
-  defaultFilter,
+  defaultFilter = '',
+  note = '',
   filterPending,
-  activeFilter,
+  summary,
   storageSummary,
   clusterSizeBytes,
   onClusterSizeChange,
@@ -49,6 +50,7 @@ function FilterPanel({
           ) : null}
         </div>
       </div>
+      {note ? <p className="helper-copy">{note}</p> : null}
       <FilterHelp
         hasEssentialHint={hasEssentialHint}
         hasUntaggedItems={hasUntaggedItems}
@@ -61,7 +63,7 @@ function FilterPanel({
       ) : null}
       <FilterResults
         filterPending={filterPending}
-        summary={buildFilterSummaryCopy(activeFilter)}
+        summary={summary}
         storageSummary={storageSummary}
         clusterSizeBytes={clusterSizeBytes}
         onClusterSizeChange={onClusterSizeChange}

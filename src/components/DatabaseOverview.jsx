@@ -5,9 +5,21 @@ import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import { readThroughFields } from '../lib/utils.js';
 
-// The loaded database: its identity, source, counts and options, with the Detailed toggle, the
-// Install button, and Clear, which goes back to the start page.
-function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onClear }) {
+/**
+ * The loaded database: its identity, source, counts and options, with the Detailed toggle, the
+ * Install button, Compare, which compares it with the next one opened, and Clear, which goes back to
+ * the start page.
+ * @param {{
+ *   inspection: any,
+ *   detailed: boolean,
+ *   onDetailedChange: (detailed: boolean) => void,
+ *   onInstall: () => void,
+ *   onCompare: () => void,
+ *   comparePending?: boolean,
+ *   onClear: () => void,
+ * }} props `comparePending`: whether it already waits for the next one
+ */
+function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onCompare, comparePending = false, onClear }) {
   return (
     <section id="section-database" className="panel overview-panel">
       <div className="overview-header">
@@ -47,6 +59,9 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
                 Install
               </button>
             ) : null}
+            <button type="button" className="secondary-button compare-button" onClick={onCompare} disabled={comparePending}>
+              Compare
+            </button>
             <button type="button" className="secondary-button" onClick={onClear}>
               Clear database
             </button>

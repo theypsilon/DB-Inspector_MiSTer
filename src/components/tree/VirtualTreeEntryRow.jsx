@@ -40,7 +40,7 @@ const VirtualTreeEntryRow = memo(
 }) {
   const { row, collapsed, detailsVisible, tagsExpanded, tagsRevealed } = rowProps;
   const allTags = Boolean(tagsExpanded || tagsRevealed);
-  const tagsHidden = rowTagsHidden(row, { narrow: screen !== 'wide', detailsVisible, tagsExpanded: allTags });
+  const tagsHidden = rowTagsHidden(row, { narrow: screen !== 'wide', phone: screen === 'phone', detailsVisible, tagsExpanded: allTags });
   const tags = getRowTags(row);
   const tagsShown = useMemo(() => fitTagCount(tags, tagFit, row.depth), [tags, tagFit, row.depth]);
   const rowRef = useRef(null);

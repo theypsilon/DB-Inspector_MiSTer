@@ -1,0 +1,760 @@
+import {
+  DERIVED_URL_SOURCE,
+  HASH_LABEL,
+  URL_SOURCE_LABEL,
+  formatBytes,
+  normalizeTagName,
+  summarizeInspectionStorage,
+} from './database.js';
+import { normalizeFilterPromptValue, resolveEffectiveDefaultFilter } from './filterDefaults.js';
+import { UNSET_FILTER, addIncomingDatabaseFilters } from './combinedFilters.js';
+import { formatCounts, readThroughFields } from './utils.js';
+
+// Compares databases: their filtered trees are merged into one, where each file, folder and archive
+// says which databases have it and what differs between them. Two databases show as a diff does, the
+// first one's side in red with − and the second one's in green with +. Nothing here is limited to
+// two: a database is a side by its place, and any set of sides is a group (see SideGroup), so three
+// or four databases compare the same way, with letters for marks.
+
+// How many databases the page compares at once. The comparison, its rows, its link and the themes'
+// colors (--side-a to --side-d in app.css) work for up to four: raising this offers it.
+export const MAX_COMPARED_DATABASES = 2;
+
+/** What a comparison shows: only what differs, or everything. @typedef {'differences' | 'all'} CompareMode */
+
+const PLACES = ['first', 'second', 'third', 'fourth'];
+const LETTERS = ['A', 'B', 'C', 'D'];
+const MARKS_OF_TWO = ['−', '+'];
+// The mark of what every database has, but not alike.
+export const CHANGED_MARK = '≠';
+
+export function canCompareCount(count, max = MAX_COMPARED_DATABASES) {
+  return count >= 2 && count <= max;
+}
+
+/**
+ * One of the compared databases.
+ * @typedef {object} ComparedSide
+ * @property {number} index Its place, from 0.
+ * @property {string} dbId
+ * @property {string} name What it is called: its db_id, with its place when another has the same one.
+ * @property {string} mark
+ */
+
+/**
+ * @param {string[]} dbIds
+ * @returns {ComparedSide[]}
+ */
+export function describeSides(dbIds) {
+  return nameDatabases(dbIds).map((name, index) => ({
+    index,
+    dbId: dbIds[index],
+    name,
+    mark: (dbIds.length === 2 ? MARKS_OF_TWO : LETTERS)[index],
+  }));
+}
+
+/**
+ * What each of some databases is called: its db_id, with its place when others share it, as versions
+ * of the same database do.
+ * @param {string[]} dbIds
+ */
+export function nameDatabases(dbIds) {
+  return dbIds.map((dbId, index) =>
+    dbIds.filter((other) => other === dbId).length > 1 ? `${dbId} (${PLACES[index]})` : dbId,
+  );
+}
+
+/**
+ * Some of the compared databases: those that have an entry, or the same value for it.
+ * @typedef {object} SideGroup
+ * @property {string} key Their places: '0', '1', '02'.
+ * @property {ComparedSide[]} sides
+ * @property {boolean} all Whether they are every compared database.
+ * @property {string} mark
+ * @property {string} label Their names.
+ * @property {import('react').CSSProperties} colors The colors of what only they have, as CSS variables:
+ *   --diff-row for a row, --diff for a value or a mark, and --on-diff for its text.
+ */
+
+function joinNames(names) {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+// A group's colors: its side's, or, for several, a stripe of each.
+function sideColors(sides) {
+  const letters = sides.map(({ index }) => LETTERS[index].toLowerCase());
+  const stripes = (suffix) =>
+    letters.length === 1
+      ? `var(--side-${letters[0]}${suffix})`
+      : `linear-gradient(90deg, ${letters
+          .map((letter, index) => `var(--side-${letter}${suffix}) ${(100 * index) / letters.length}% ${(100 * (index + 1)) / letters.length}%`)
+          .join(', ')})`;
+  return /** @type {import('react').CSSProperties} */ (
+    Object.freeze({
+      '--diff-row': stripes('-row'),
+      '--diff': stripes(''),
+      '--on-diff': letters.length === 1 ? `var(--on-side-${letters[0]})` : 'var(--ink)',
+    })
+  );
+}
+
+/**
+ * The groups of `sides`, each made once, by their places as bits: 1 for the first, 2 for the second,
+ * 3 for both.
+ * @param {ComparedSide[]} sides
+ * @returns {(mask: number) => SideGroup}
+ */
+export function createSideGroups(sides) {
+  const groups = new Map();
+  return (mask) => {
+    let group = groups.get(mask);
+    if (!group) {
+      const members = sides.filter(({ index }) => mask & (1 << index));
+      group = {
+        key: members.map(({ index }) => index).join(''),
+        sides: members,
+        all: members.length === sides.length,
+        mark: members.map(({ mark }) => mark).join(''),
+        label: joinNames(members.map(({ name }) => name)),
+        colors: sideColors(members),
+      };
+      groups.set(mask, group);
+    }
+    return group;
+  };
+}
+
+/**
+ * How some entries compare.
+ * @typedef {object} DifferenceTally
+ * @property {number} total
+ * @property {number} same In every database, alike.
+ * @property {number} changed In every database, but not alike.
+ * @property {{ group: SideGroup, count: number }[]} partial Missing from some databases, by those that have them.
+ */
+
+/**
+ * A field of an entry's description whose value is not the same in every database that has the
+ * entry, with each value and the databases that have it. A `minor` one does not make the entry
+ * differ (see isMinorDifference).
+ * @typedef {{ label: string, minor: boolean, versions: { group: SideGroup, field: any }[] }} DifferingField
+ */
+
+/**
+ * What a merged file, folder or archive says of the comparison, in its `comparison`.
+ * @typedef {object} EntryComparison
+ * @property {'same' | 'changed' | 'partial'} status `partial` is missing from some databases.
+ * @property {SideGroup} group The databases that have it.
+ * @property {DifferingField[]} differences What differs in its description, but for its tags.
+ * @property {boolean} tagsDiffer Whether some of its tags are not in every database that has it: those
+ *   tags hold their `group`.
+ * @property {DifferenceTally | null} inside How what is inside a folder or an archive compares.
+ */
+
+const NO_DIFFERENCES = Object.freeze([]);
+const UNCHANGED_DESCRIPTION = Object.freeze({ differences: NO_DIFFERENCES, tagsDiffer: false });
+
+/**
+ * Merges the filtered views of the compared databases, in order ([{ dbId, view }], see
+ * applyInspectionFilter), into one view, in the shape the page's sections read.
+ *
+ * Entries are matched by path and kind, ignoring letter case, as the SD card does: a file and a
+ * folder at one path are two entries. Archives are matched by id.
+ * @param {{ dbId: string, view: any }[]} entries
+ */
+export function compareDatabaseViews(entries) {
+  const views = entries.map(({ view }) => view);
+  const sides = describeSides(entries.map(({ dbId }) => dbId));
+  const groupOf = createSideGroups(sides);
+  const everySide = (1 << sides.length) - 1;
+  const mergeTags = createTagMerger(views, sides, groupOf);
+
+  // Counts of entries by what they are: at 0 those that changed, and at each group of sides (as in
+  // createSideGroups) those only it has, so the ones every side has alike are at `everySide`.
+  const newCounts = () => new Array(everySide + 1).fill(0);
+  const totals = { files: newCounts(), folders: newCounts(), archives: newCounts() };
+  const partialGroups = Array.from({ length: everySide - 1 }, (_, index) => index + 1).sort(
+    (left, right) => groupOf(left).sides.length - groupOf(right).sides.length || left - right,
+  );
+  const tallyOf = (counts) => ({
+    total: counts.reduce((sum, count) => sum + count, 0),
+    same: counts[everySide],
+    changed: counts[0],
+    partial: partialGroups.filter((mask) => counts[mask]).map((mask) => ({ group: groupOf(mask), count: counts[mask] })),
+  });
+
+  // What the sides that have an entry say of it: `described` by side, null where it is missing.
+  function mergeDescription(described) {
+    const held = [];
+    described.forEach((entry, index) => {
+      if (entry) {
+        held.push({ bit: 1 << index, index, entry });
+      }
+    });
+    const mask = held.reduce((bits, { bit }) => bits | bit, 0);
+    const [{ entry: first }] = held;
+    const description =
+      held.length === 1
+        ? { primaryFields: first.primaryFields, details: first.details, ...UNCHANGED_DESCRIPTION }
+        : mergeFields(held, mask);
+    const status = mask !== everySide ? 'partial' : description.differences.length || description.tagsDiffer ? 'changed' : 'same';
+    return { first, mask, description, status };
+  }
+
+  function mergeFields(held, mask) {
+    const { fields: tagFields, differ: tagsDiffer } = mergeTags(held, mask);
+    const otherFields = held[0].entry.primaryFields.filter(({ kind }) => kind !== 'tags');
+    const details = mergeDetails(held, groupOf);
+    return {
+      primaryFields: [...tagFields, ...otherFields],
+      details,
+      differences: details.filter((field) => field.versions && !field.minor),
+      tagsDiffer,
+    };
+  }
+
+  // Merges one level of the trees: `levels` holds each side's entries, undefined where it has no
+  // such folder. Returns the merged entries, in a tree's order, and the counts of all of them and of
+  // what is inside.
+  function mergeLevel(levels) {
+    const heldTwice = findNamesHeldTwice(levels);
+    const merged = new Map();
+    levels.forEach((nodes, index) => {
+      for (const node of nodes ?? []) {
+        const name = nameKey(node);
+        const key = heldTwice.has(name) ? `${name}\n${node.name}` : name;
+        let versions = merged.get(key);
+        if (!versions) {
+          versions = new Array(sides.length).fill(null);
+          merged.set(key, versions);
+        }
+        versions[index] = node;
+      }
+    });
+
+    const counts = newCounts();
+    const children = [];
+    for (const versions of merged.values()) {
+      const { node, status, mask, inside } = mergeNode(versions);
+      children.push(node);
+      counts[status === 'changed' ? 0 : mask] += 1;
+      inside?.forEach((count, bucket) => {
+        counts[bucket] += count;
+      });
+    }
+    if (levels.filter((nodes) => nodes?.length).length > 1) {
+      children.sort(compareNodes);
+    }
+    return { children, counts };
+  }
+
+  function mergeNode(versions) {
+    const { first, mask, description, status } = mergeDescription(versions);
+    const { differences, tagsDiffer, ...fields } = description;
+    const isFolder = first.kind === 'folder';
+    const level = isFolder ? mergeLevel(versions.map((node) => node?.children)) : null;
+    totals[isFolder ? 'folders' : 'files'][status === 'changed' ? 0 : mask] += 1;
+    return {
+      node: {
+        id: first.id,
+        kind: first.kind,
+        name: first.name,
+        path: first.path,
+        badge: first.badge,
+        downloadUrl: sharedDownloadUrl(versions.filter(Boolean), differences),
+        ...fields,
+        ...(level ? { children: level.children } : {}),
+        comparison: { status, group: groupOf(mask), differences, tagsDiffer, inside: level ? tallyOf(level.counts) : null },
+      },
+      status,
+      mask,
+      inside: level?.counts ?? null,
+    };
+  }
+
+  function mergeArchive(versions) {
+    const { first, mask, description, status } = mergeDescription(versions);
+    const { differences, tagsDiffer, ...fields } = description;
+    const { children, counts } = mergeLevel(versions.map((archive) => archive?.tree.children));
+    totals.archives[status === 'changed' ? 0 : mask] += 1;
+    return {
+      id: first.id,
+      nodeId: first.nodeId,
+      title: first.title,
+      ...fields,
+      issues: mergeIssues(versions.map((archive) => archive?.issues), groupOf, mask),
+      tree: { id: first.tree.id, children },
+      comparison: { status, group: groupOf(mask), differences, tagsDiffer, inside: tallyOf(counts) },
+    };
+  }
+
+  const filesystem = mergeLevel(views.map((view) => view.filesystemTree.children));
+  const archivesById = new Map();
+  views.forEach((view, index) => {
+    for (const archive of view.archiveViews) {
+      const versions = archivesById.get(archive.id) ?? new Array(sides.length).fill(null);
+      versions[index] = archive;
+      archivesById.set(archive.id, versions);
+    }
+  });
+  const archiveViews = [...archivesById.values()]
+    .map(mergeArchive)
+    .sort((left, right) => left.title.localeCompare(right.title));
+
+  return {
+    sides: sides.map((side, index) => ({ ...side, group: groupOf(1 << index), view: views[index] })),
+    filesystemTree: { id: 'database:root', children: filesystem.children },
+    archiveViews,
+    issues: mergeIssues(views.map((view) => view.issues), groupOf, everySide),
+    summary: { files: tallyOf(totals.files), folders: tallyOf(totals.folders), archives: tallyOf(totals.archives) },
+    isFiltering: views.some((view) => view.activeFilter?.isFiltering),
+    hasFilterError: views.some((view) => view.activeFilter?.hasError),
+  };
+}
+
+function nameKey(node) {
+  return `${node.kind === 'folder' ? 'folder' : 'file'}:${node.name.toLowerCase()}`;
+}
+
+// The names one side has more than once at a level, in different letter case. Those are matched as
+// they are written.
+function findNamesHeldTwice(levels) {
+  const heldTwice = new Set();
+  for (const nodes of levels) {
+    if (!nodes || nodes.length < 2) {
+      continue;
+    }
+
+    const seen = new Set();
+    for (const node of nodes) {
+      const name = nameKey(node);
+      if (seen.has(name)) {
+        heldTwice.add(name);
+      }
+      seen.add(name);
+    }
+  }
+  return heldTwice;
+}
+
+// The order of a tree's entries (see buildTreeFromRecords): folders first, then by name.
+function compareNodes(left, right) {
+  if (left.kind !== right.kind) {
+    return left.kind === 'folder' ? -1 : 1;
+  }
+  return left.name.localeCompare(right.name);
+}
+
+const CONTENT_LABELS = new Set([HASH_LABEL, 'Size', 'Download URL']);
+
+// A merged file downloads from its URL while it is the same file everywhere. Once its content
+// changed, each version has its own URL, among its details.
+function sharedDownloadUrl(nodes, differences) {
+  const [{ downloadUrl }] = nodes;
+  const sameFile = !differences.some(({ label }) => CONTENT_LABELS.has(label));
+  return sameFile || nodes.every((node) => node.downloadUrl === downloadUrl) ? downloadUrl : null;
+}
+
+// Whether a database does not list a folder, but holds something inside it.
+function isImpliedFolder({ kind, id }) {
+  return kind === 'folder' && /^(?:database|archive:.*?):missingfolder:/.test(id);
+}
+
+// Fields that only say more about another one, which holds the difference that counts.
+const MINOR_LABELS = new Set([URL_SOURCE_LABEL, 'Summary counts']);
+// The URLs of a file and of an archive: with a hash beside them, it tells whether the content changed.
+const CONTENT_URL_LABELS = new Set(['Download URL', 'Archive URL']);
+const COMMIT_IN_URL = /\/[0-9a-f]{40}(?=\/|$)/gi;
+
+// The details of the sides that have an entry, as one list. Where they agree, a field is as the first
+// side has it; where they do not, it holds each value (see DifferingField). Before them come its
+// name, when the sides write it in different letter case, and whether they list the folder, when
+// only some do: of a folder it only implies, a database says nothing else.
+function mergeDetails(held, groupOf) {
+  const [{ entry: first }] = held;
+  const listed = held.filter(({ entry }) => !isImpliedFolder(entry));
+  const added = [];
+  if (held.some(({ entry }) => entry.name !== first.name)) {
+    added.push(held.map(({ bit, entry }) => ({ bit, field: { label: 'Name', value: entry.name, kind: 'code' } })));
+  }
+  if (listed.length && listed.length < held.length) {
+    added.push(
+      held.map(({ bit, entry }) => ({
+        bit,
+        field: { label: 'Role', value: isImpliedFolder(entry) ? 'Implicit parent folder' : 'Listed folder' },
+      })),
+    );
+  }
+  return [
+    ...added.map((fields) => mergeField(fields[0].field.label, fields, { everywhere: true, hashed: false, derivedUrls: false, groupOf })),
+    ...(listed.length ? mergeDetailLists(listed, groupOf) : first.details),
+  ];
+}
+
+function mergeDetailLists(held, groupOf) {
+  const hashed = held.every(({ entry }) => entry.details.some(({ label }) => label === HASH_LABEL));
+  const derivedUrls = held.every(({ entry }) =>
+    entry.details.some(({ label, value }) => label === URL_SOURCE_LABEL && value === DERIVED_URL_SOURCE),
+  );
+
+  const merged = [];
+  const labels = new Set();
+  for (const { entry } of held) {
+    entry.details.forEach(({ label }, position) => {
+      if (labels.has(label)) {
+        return;
+      }
+
+      labels.add(label);
+      const fields = [];
+      for (const { bit, entry: { details } } of held) {
+        // Every entry of a kind lists its fields in the same order, but for those it does not have.
+        const field = details[position]?.label === label ? details[position] : details.find((candidate) => candidate.label === label);
+        if (field) {
+          fields.push({ bit, field });
+        }
+      }
+      merged.push(mergeField(label, fields, { everywhere: fields.length === held.length, hashed, derivedUrls, groupOf }));
+    });
+  }
+  return merged;
+}
+
+function mergeField(label, fields, { everywhere, hashed, derivedUrls, groupOf }) {
+  const [{ field: first }] = fields;
+  if (everywhere && fields.every(({ field }) => sameValue(field.value, first.value))) {
+    return first;
+  }
+
+  const groups = new Map();
+  for (const { bit, field } of fields) {
+    const value = Array.isArray(field.value) ? field.value.join('\n') : String(field.value);
+    const group = groups.get(value);
+    if (group) {
+      group.mask |= bit;
+    } else {
+      groups.set(value, { mask: bit, field });
+    }
+  }
+
+  return {
+    label,
+    minor: isMinorDifference(label, fields, { everywhere, hashed, derivedUrls }),
+    versions: [...groups.values()].map(({ mask, field }) => ({ group: groupOf(mask), field })),
+  };
+}
+
+function sameValue(left, right) {
+  return (
+    left === right ||
+    (Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => item === right[index]))
+  );
+}
+
+// Whether values that are not written alike say the same of an entry. Databases are published by
+// tools that put a commit in every URL, in base_files_url or in each file's own, so each version of
+// a database changes all of them: a URL that only changes its commit, or that comes from
+// base_files_url (which the databases' cards compare), is not a difference of the file. Its hash
+// tells whether its content changed.
+function isMinorDifference(label, fields, { everywhere, hashed, derivedUrls }) {
+  if (MINOR_LABELS.has(label) || (label === 'Download URL' && derivedUrls)) {
+    return true;
+  }
+  if (!everywhere) {
+    return false;
+  }
+
+  const compared = fields.map(({ field }) => {
+    if (Array.isArray(field.value)) {
+      return [...field.value].sort().join('\n');
+    }
+    if (field.kind === 'url') {
+      return CONTENT_URL_LABELS.has(label) && !hashed ? field.value : withoutCommits(field.value);
+    }
+    return label === HASH_LABEL ? field.value.toLowerCase() : field.value;
+  });
+  return compared.every((value) => value === compared[0]);
+}
+
+function withoutCommits(url) {
+  return String(url).replace(COMMIT_IN_URL, '/');
+}
+
+// Values that are long and change little: their versions show which part changed.
+const LONG_KINDS = new Set(['url', 'code']);
+const WORDS = /[\p{L}\p{N}]+|[^\p{L}\p{N}]/gu;
+
+/**
+ * The versions of a differing field with the part of each one's text that is not in the others, in
+ * whole words: the text before it and after it is the same in all of them. `parts` is null when there
+ * is nothing to single out: a short value, one that is a list, or one that shares nothing with the
+ * others.
+ * @param {DifferingField['versions']} versions
+ * @returns {{ group: SideGroup, field: any, parts: { start: string, changed: string, end: string } | null }[]}
+ */
+export function markChangedParts(versions) {
+  if (versions.length < 2 || !versions.every(({ field }) => LONG_KINDS.has(field.kind) && typeof field.value === 'string')) {
+    return versions.map((version) => ({ ...version, parts: null }));
+  }
+
+  const texts = versions.map(({ field }) => field.value.match(WORDS) ?? []);
+  const [first] = texts;
+  const shortest = Math.min(...texts.map((words) => words.length));
+  let start = 0;
+  while (start < shortest && texts.every((words) => words[start] === first[start])) {
+    start += 1;
+  }
+  let end = 0;
+  while (end < shortest - start && texts.every((words) => words.at(-1 - end) === first.at(-1 - end))) {
+    end += 1;
+  }
+
+  return versions.map((version, index) => ({
+    ...version,
+    parts:
+      start || end
+        ? {
+            start: texts[index].slice(0, start).join(''),
+            changed: texts[index].slice(start, texts[index].length - end).join(''),
+            end: texts[index].slice(texts[index].length - end).join(''),
+          }
+        : null,
+  }));
+}
+
+// Tags are compared by name: databases number them on their own, and each version of a database can
+// number them again. The names a tag dictionary gives one number are one tag, in every database.
+// Merged, an entry's tags start with those some of its databases do not give it, which hold their
+// `group`; then come the ones they share.
+function createTagMerger(views, sides, groupOf) {
+  const identityOf = createTagIdentities(views);
+  // Many entries have the same tags, so each merged list is made once.
+  const mergedLists = new Map();
+
+  return (held, presentMask) => {
+    const lists = held.map(({ entry }) => entry.primaryFields.find(({ kind }) => kind === 'tags')?.value ?? []);
+    const key = [presentMask, ...lists.map((tags) => tags.map((tag) => `${tag.key} ${tag.label}`).join('\n'))].join('\n\n');
+    let merged = mergedLists.get(key);
+    if (!merged) {
+      merged = mergeTagLists(held, lists, presentMask);
+      mergedLists.set(key, merged);
+    }
+    return merged;
+  };
+
+  function mergeTagLists(held, lists, presentMask) {
+    const versionsOf = new Map();
+    lists.forEach((tags, position) => {
+      const { bit, index } = held[position];
+      for (const tag of tags) {
+        const id = identityOf(tag);
+        const versions = versionsOf.get(id) ?? { mask: 0, tags: [] };
+        if (!(versions.mask & bit)) {
+          versions.mask |= bit;
+          versions.tags.push({ index, tag });
+        }
+        versionsOf.set(id, versions);
+      }
+    });
+
+    const merged = [...versionsOf].map(([id, { mask, tags }]) => ({
+      mask,
+      tag: { ...tags[0].tag, id: `tag:${id}`, rawLabel: joinTagNumbers(tags), ...(mask === presentMask ? {} : { group: groupOf(mask) }) },
+    }));
+    const differing = merged.filter(({ tag }) => tag.group).sort((left, right) => left.mask - right.mask);
+    const tags = [...differing, ...merged.filter(({ tag }) => !tag.group)].map(({ tag }) => tag);
+    return { fields: tags.length ? [{ label: 'Tags', value: tags, kind: 'tags' }] : [], differ: differing.length > 0 };
+  }
+
+  // The tag's number in each tag dictionary, once when they agree.
+  function joinTagNumbers(tags) {
+    const [{ tag: first }] = tags;
+    return tags.every(({ tag }) => tag.rawLabel === first.rawLabel)
+      ? first.rawLabel
+      : tags
+          .filter(({ tag }) => tag.rawLabel)
+          .map(({ index, tag }) => `${tag.rawLabel} in ${sides[index].name}`)
+          .join(', ');
+  }
+}
+
+// What identifies a tag in every one of the databases: one of its names, the same for all of them.
+function createTagIdentities(views) {
+  const parents = new Map();
+  const identify = (name) => {
+    let current = name;
+    while (parents.has(current)) {
+      current = parents.get(current);
+    }
+    return current;
+  };
+  for (const view of views) {
+    const firstNames = new Map();
+    for (const { name, index } of view.overview.tagDictionary) {
+      const own = identify(normalizeTagName(name));
+      const first = identify(firstNames.get(Number(index)) ?? own);
+      if (own !== first) {
+        parents.set(own, first);
+      }
+      firstNames.set(Number(index), first);
+    }
+  }
+  return (tag) => identify(normalizeTagName((tag.names ?? [tag.label])[0]));
+}
+
+// The issues of the databases (or of an archive's versions), each once: one that not every one of
+// them has holds the `group` of those that do.
+function mergeIssues(lists, groupOf, presentMask) {
+  const merged = new Map();
+  lists.forEach((issues, index) => {
+    for (const issue of issues ?? []) {
+      const key = `${issue.level}\n${issue.context}\n${issue.message}`;
+      const found = merged.get(key);
+      if (found) {
+        found.mask |= 1 << index;
+      } else {
+        merged.set(key, { mask: 1 << index, issue: { ...issue, id: `${index}:${issue.id}` } });
+      }
+    }
+  });
+  return [...merged.values()].map(({ mask, issue }) => (mask === presentMask ? issue : { ...issue, group: groupOf(mask) }));
+}
+
+// Whether an entry, or anything inside it, differs.
+function holdsDifferences({ comparison: { status, inside } }) {
+  return status !== 'same' || (inside !== null && inside.same !== inside.total);
+}
+
+function keepDifferences(nodes) {
+  return nodes.filter(holdsDifferences).map((node) =>
+    // Nothing inside a folder some databases do not have is the same everywhere.
+    node.children && node.comparison.status !== 'partial' ? { ...node, children: keepDifferences(node.children) } : node,
+  );
+}
+
+/**
+ * A comparison without what every database has alike. The folders and archives that hold a difference
+ * stay, to show where it is.
+ * @param {ReturnType<typeof compareDatabaseViews>} comparison
+ */
+export function onlyDifferences(comparison) {
+  return {
+    ...comparison,
+    filesystemTree: { ...comparison.filesystemTree, children: keepDifferences(comparison.filesystemTree.children) },
+    archiveViews: comparison.archiveViews
+      .filter(holdsDifferences)
+      .map((archive) => ({ ...archive, tree: { ...archive.tree, children: keepDifferences(archive.tree.children) } })),
+    issues: comparison.issues.filter((issue) => issue.group),
+  };
+}
+
+// How a tally reads, for tooltips and screen readers: "3 only in jtcores, 4 different".
+/** @param {DifferenceTally} tally */
+export function describeTally({ partial, changed }) {
+  return [
+    ...partial.map(({ group, count }) => `${count.toLocaleString()} only in ${group.label}`),
+    ...(changed ? [`${changed.toLocaleString()} different`] : []),
+  ].join(', ');
+}
+
+function countTags(count) {
+  return `${count.toLocaleString()} ${count === 1 ? 'tag' : 'tags'}`;
+}
+
+/**
+ * What each compared database's card shows, with which of its values differ from another's
+ * (`differs`). With `detailed` it lists its options too; otherwise only those that differ.
+ * @param {any[]} inspections
+ * @param {{ detailed: boolean }} options
+ * @returns {{ label: string, value: any, kind?: string, differs: boolean }[][]}
+ */
+export function compareOverviews(inspections, { detailed }) {
+  const sizes = inspections.map((inspection) => summarizeInspectionStorage(inspection, 0).rawBytes);
+  const tagNames = inspections.map(({ overview }) => new Set(overview.tagDictionary.map(({ name }) => normalizeTagName(name))));
+  const differs = (valueOf) => inspections.some((inspection, index) => valueOf(inspection, index) !== valueOf(inspections[0], 0));
+  const listed = ({ overview }) => (overview.importedDatabases.length ? overview.importedDatabases.map(String) : ['None']);
+  // The Linux system a database updates MiSTer to: its version, and the hash of its file.
+  const linuxOf = ({ overview: { linux } }) => [linux?.version, linux?.hash].filter(Boolean).join(' · ') || (linux ? 'Unnamed' : 'None');
+  const option = (field, isDifferent) => (detailed || isDifferent ? [{ ...field, differs: isDifferent }] : []);
+
+  const versionDiffers = differs(({ overview }) => overview.version);
+  const timestampDiffers = differs(({ overview }) => overview.timestamp);
+  const countsDiffer = differs(({ overview }) => formatCounts(overview.counts));
+  const sizeDiffers = differs((_, index) => sizes[index]);
+  const baseUrlDiffers = differs(({ overview }) => withoutCommits(overview.baseFilesUrl || ''));
+  const filterDiffers = differs(({ overview }) => normalizeFilterPromptValue(overview.defaultFilter || ''));
+  const importsDiffer = differs((inspection) => listed(inspection).join('\n'));
+  const linuxDiffers = differs((inspection) => linuxOf(inspection).toLowerCase());
+  const tagsDiffer = differs((_, index) => [...tagNames[index]].sort().join('\n'));
+
+  return inspections.map((inspection, index) => {
+    const { overview, source } = inspection;
+    const ownTags = [...tagNames[index]].filter((name) => tagNames.some((names) => !names.has(name))).length;
+    return [
+      { label: 'Version', value: `v${overview.version}`, differs: versionDiffers },
+      { label: 'Timestamp', value: overview.timestampLabel, differs: timestampDiffers },
+      { label: 'Loaded from', value: source.sourceLabel, kind: 'url', differs: false },
+      ...readThroughFields(source).map((field) => ({ ...field, differs: false })),
+      { label: 'Counts', value: formatCounts(overview.counts), differs: countsDiffer },
+      { label: 'Size', value: formatBytes(sizes[index]), differs: sizeDiffers },
+      ...option({ label: 'base_files_url', value: overview.baseFilesUrl || 'None', kind: 'url' }, baseUrlDiffers),
+      ...option({ label: 'Default filter', value: overview.defaultFilter || 'None' }, filterDiffers),
+      ...option({ label: 'Imported db_files', value: listed(inspection) }, importsDiffer),
+      ...option({ label: 'Linux', value: linuxOf(inspection) }, linuxDiffers),
+      ...option(
+        {
+          label: 'Tag dictionary',
+          value: `${countTags(tagNames[index].size)}${ownTags ? `, ${ownTags.toLocaleString()} not in ${inspections.length === 2 ? 'the other' : 'all of them'}` : ''}`,
+        },
+        tagsDiffer,
+      ),
+    ];
+  });
+}
+
+/**
+ * The filters a comparison starts with, as combined databases hold them (see combinedFilters.js),
+ * from what is loaded and the databases that join it ([{ inspection, filterDefaults }]).
+ *
+ * The shared filter is the comparison's FILTER, which every database gets: the one the user typed, or
+ * the shared one of combined databases. A database's default filter is about what it installs, not
+ * what it holds, so it is left out: what it hides from one database would look missing from it. Own
+ * filters are not applied either, but are kept for Combine, with those that database lists give.
+ * @param {{ databases: any[], filterInput: string, combinedFilters: any }} loaded
+ * @param {any[]} [joining]
+ */
+export function startComparisonFilters({ databases, filterInput, combinedFilters }, joining = []) {
+  const several = databases.length > 1;
+  return [...(several ? [] : databases), ...joining].reduce(
+    (filters, { inspection, filterDefaults }) => addIncomingDatabaseFilters(filters, inspection, filterDefaults),
+    several ? combinedFilters : { shared: typedFilter(databases[0], filterInput), overrides: {} },
+  );
+}
+
+// The FILTER of a database shown alone, when it is not the one it starts with.
+function typedFilter(database, filterInput) {
+  const defaultFilter = database
+    ? resolveEffectiveDefaultFilter({
+        ...database.filterDefaults,
+        databaseDefaultFilter: database.inspection.overview.defaultFilter || '',
+      })
+    : '';
+  const typed = normalizeFilterPromptValue(filterInput);
+  return typed && typed !== normalizeFilterPromptValue(defaultFilter) ? { isSet: true, value: filterInput } : UNSET_FILTER;
+}
+
+/**
+ * The link of a comparison (see urlState.js): the URLs of the databases loaded from one, in order,
+ * and their FILTER. Uploaded databases cannot be shared: with only one left, the link shows it alone.
+ * @param {any[]} databases
+ * @param {{ shared: { isSet: boolean, value: string } }} filters
+ * @param {CompareMode} compare
+ */
+export function buildComparisonLink(databases, filters, compare) {
+  const urls = databases
+    .map(({ inspection }) => inspection.source)
+    .filter(({ sourceKind }) => sourceKind === 'url')
+    .map(({ sourceLabel }) => sourceLabel);
+  return { databases: urls, filter: filters.shared, overrides: {}, compare: urls.length > 1 ? compare : null };
+}

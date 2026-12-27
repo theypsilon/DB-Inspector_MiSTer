@@ -378,3 +378,35 @@ test('a row is drawn over its place in the list with its lines and corners, or a
   assert.equal(alone['--tree-row-corners'], undefined);
   assert.deepEqual([alone['--tree-row-top-line'], alone['--tree-row-bottom-line']], ['1px', '1px']);
 });
+
+// A compared row, with what differs in it: how many versions each differing field has.
+const compared = (kind, versionCounts, { tagsDiffer = false } = {}) => {
+  const comparison = { differences: versionCounts.map((count) => ({ versions: Array(count).fill({}) })), tagsDiffer };
+  return kind === 'archive'
+    ? { id: 'archive:x', type: 'archive', childIds: ['x'], archive: { issues: [], comparison } }
+    : { id: 'node:x', type: 'node', childIds: [], node: { kind, comparison } };
+};
+
+test('a compared row whose tags differ keeps them on its line on a narrow screen, but on a phone they wait for its details', () => {
+  const hidden = (tagsDiffer, state = {}) =>
+    rowTagsHidden(compared('file', [], { tagsDiffer }), { narrow: true, detailsVisible: false, tagsExpanded: false, ...state });
+  assert.deepEqual([hidden(false), hidden(true)], [true, false]);
+  assert.deepEqual([hidden(false, { phone: true }), hidden(true, { phone: true })], [true, true]);
+});
+
+test('a compared row is estimated with what differs in it: two fields a line on a wide screen, one on a narrower one', () => {
+  const extra = (kind, versionCounts, state = {}) => {
+    const estimate = (row) => estimateRowHeight(row, { collapsed: false, detailsVisible: false, ...state });
+    return estimate(compared(kind, versionCounts)) - estimate(compared(kind, []));
+  };
+  for (const kind of ['file', 'folder', 'archive']) {
+    // The line of two fields measured 97px with two versions, and 31px more for each other version.
+    assert.deepEqual([extra(kind, [2]), extra(kind, [2, 2]), extra(kind, [2, 2, 2])], [101, 101, 202], kind);
+    assert.equal(extra(kind, [2, 4]), 101 + 2 * 31, kind);
+    assert.deepEqual([extra(kind, [2], { screen: 'narrow' }), extra(kind, [2, 2], { screen: 'narrow' })], [101, 202], kind);
+  }
+  // On a phone a file or folder is its name until its details show.
+  assert.deepEqual([extra('file', [2, 2], { screen: 'phone' }), extra('folder', [2, 2], { screen: 'phone' })], [0, 0]);
+  // Rows of databases that are not compared stay as they were.
+  assert.equal(estimateRowHeight({ childIds: [], node: { kind: 'file' } }, { collapsed: false, detailsVisible: false }), 123);
+});

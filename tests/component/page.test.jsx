@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import App from '../../src/App.jsx';
 import { SEARCH_FLASH_MS } from '../../src/lib/rowFlash.js';
 import { NARROW_SCREEN_QUERY, PHONE_SCREEN_QUERY } from '../../src/lib/utils.js';
-import { text } from './support.js';
+import { fetchFromUrl, serve, text } from './support.js';
 
 // The whole page in jsdom, with fetch answered from `routes`: how it is wired to the app model.
 // jsdom has no layout, so this checks what the page asks for (renders, questions, scrolls,
@@ -42,20 +42,6 @@ const EXPLORER_ARCHIVES = {
     },
   },
 };
-
-function serve(routes) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input) => {
-      const route = routes[String(input)];
-      if (!route) {
-        throw new TypeError('Failed to fetch');
-      }
-      const body = typeof route.body === 'string' ? route.body : JSON.stringify(route.body);
-      return new Response(body, { status: route.status ?? 200, headers: { 'content-type': route.contentType ?? 'application/json' } });
-    }),
-  );
-}
 
 // A window as wide as `width` says ('narrow', 960px and narrower, or 'phone'), as matchMedia tells
 // the page's screen queries, and tells again when `resize` changes it.
@@ -187,6 +173,238 @@ describe('the page and the app model', () => {
     // Their shared FILTER filters both, and reaches the link.
     await user.type(screen.getByLabelText('FILTER', { exact: true }), 'arcade');
     await waitFor(() => expect(window.location.hash).toBe(`#db=${alpha}&db=${beta}&filter=arcade`), { timeout: 3000 });
+  });
+
+  // Two versions of a database: arcade.rbf changed, essential.rbf did not, and each has a file the other
+  // does not.
+  const VERSIONS = [
+    database('versions_db', { files: { 'cores/arcade.rbf': { size: 1, hash: 'a1', tags: [1] }, 'cores/essential.rbf': { size: 1, hash: 'e', tags: [0] }, 'old/gone.rbf': { size: 1, hash: 'g', tags: [1] } } }),
+    database('versions_db', { files: { 'cores/arcade.rbf': { size: 1, hash: 'a2', tags: [1] }, 'cores/essential.rbf': { size: 1, hash: 'e', tags: [0] }, 'new/added.rbf': { size: 1, hash: 'n', tags: [0] } } }),
+  ];
+  const [OLD_URL, NEW_URL] = ['https://example.com/v1/db.json', 'https://example.com/v2/db.json'];
+  const VERSION_ROUTES = { [OLD_URL]: { body: VERSIONS[0] }, [NEW_URL]: { body: VERSIONS[1] } };
+  // The rows of the files and folders, each with its mark.
+  const comparedRows = () => [...document.querySelectorAll('#section-files .tree-entry')].map((row) => `${text(row.querySelector('.diff-mark'))} ${text(row.querySelector('h3'))}`.trim());
+
+  test('Compare, on a loaded database, compares it with the next one fetched, and shows what differs, in the link too', async () => {
+    const user = openPage(`/#db=${OLD_URL}`, VERSION_ROUTES);
+    expect(await screen.findByRole('heading', { name: 'versions_db' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    const panel = screen.getByRole('region', { name: 'Compare' });
+    expect(text(panel)).toContain('The next database you open is compared with versions_db');
+    expect(screen.getAllByRole('button', { name: 'Compare' }).map((button) => button.disabled)).toEqual([true]);
+
+    // Fetched, it is compared without a question.
+    await fetchFromUrl(user, NEW_URL);
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Compare' })).toBeNull();
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare`));
+    await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
+
+    // Everything, on request.
+    await user.click(screen.getByRole('button', { name: 'Only differences toggle' }));
+    await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', 'essential.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
+    expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
+
+    // The other way around.
+    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await waitFor(() => expect(comparedRows()).toContain('− added.rbf'));
+    expect(window.location.hash).toBe(`#db=${NEW_URL}&db=${OLD_URL}&compare=all`);
+  });
+
+  test('a database opened while another is loaded can be compared with it from the question, and Clear asks before closing both', async () => {
+    const user = openPage(`/#db=${OLD_URL}`, {
+      ...VERSION_ROUTES,
+      [RUNTIME_CATALOG_URL]: { contentType: 'text/plain', body: `self.NEW = Database(db_id='versions_db', db_url='${NEW_URL}', title='New')` },
+      [MULTIDATABASES_CATALOG_URL]: {
+        contentType: 'text/markdown',
+        body: `| [Extra](extra/) | Extra files | [Inspect](https://theypsilon.github.io/DB-Inspector_MiSTer/?database-url=${encodeURIComponent('https://example.com/extra/db.json')}) |\n`,
+      },
+    });
+    expect(await screen.findByRole('heading', { name: 'versions_db' })).toBeTruthy();
+    // The catalog, opened to choose what to compare it with, says so.
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    await user.click(await waitFor(() => {
+      const choose = screen.getByRole('button', { name: 'Choose from the catalog' });
+      expect(choose.disabled).toBe(false);
+      return choose;
+    }));
+    const catalog = screen.getByRole('dialog', { name: 'Browse database catalog' });
+    expect(text(catalog)).toContain('What you select is compared with versions_db.');
+    await user.click(within(catalog).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await fetchFromUrl(user, NEW_URL);
+    const question = await screen.findByRole('dialog', { name: 'Combine with the loaded databases?' });
+    await user.click(within(question).getByRole('button', { name: 'Compare' }));
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Clear databases' }));
+    expect(screen.getByRole('dialog', { name: 'Clear the loaded databases?' })).toBeTruthy();
+  });
+
+  test('FILTER, typed over a comparison, filters every database of it, and Clear empties it', async () => {
+    const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare`, VERSION_ROUTES);
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    const filterSection = document.getElementById('section-filter');
+    // Both have essential items.
+    expect(text(filterSection)).toContain('essential stays included unless you exclude it');
+    const filter = within(filterSection).getByLabelText('FILTER');
+    await user.type(filter, '!essential');
+    expect(filter.value).toBe('!essential');
+    expect(text(filterSection)).toContain('Updating preview...');
+    await waitFor(() => expect(text(filterSection)).toContain('Comparing 2 files, 2 folders, and 0 archives for this filter.'), { timeout: 3000 });
+    expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', '− old', '− gone.rbf']);
+
+    await user.click(within(filterSection).getByRole('button', { name: 'Clear' }));
+    expect(filter.value).toBe('');
+    await waitFor(() => expect(comparedRows()).toContain('+ added.rbf'), { timeout: 3000 });
+  });
+
+  test('a section of a comparison with nothing to show says why', async () => {
+    const [one, two] = ['https://example.com/one.json', 'https://example.com/two.json'];
+    const same = { base_files_url: 'https://example.com/files/', files: { '../outside.rbf': { size: 1, hash: 'o', tags: [1] } }, folders: {} };
+    const user = openPage(`/#db=${one}&db=${two}&compare`, { [one]: { body: database('one', same) }, [two]: { body: database('two', same) } });
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    expect(text(document.getElementById('section-files'))).toContain('The compared databases have the same files and folders.');
+    expect(text(document.getElementById('section-issues'))).toContain('The compared databases have the same issues and warnings.');
+
+    await user.type(screen.getByLabelText('FILTER'), '!arcade');
+    await waitFor(() => expect(text(document.getElementById('section-files'))).toContain('No files or folders match the current filter.'), { timeout: 3000 });
+  });
+
+  test('a compared file whose tags differ keeps them on its line on a narrow screen, and for its details on a phone', async () => {
+    const screenSize = stubScreen('phone');
+    const tagged = (tags) => database('versions_db', { files: { 'x.rbf': { size: 1, hash: 'x', tags } }, folders: {} });
+    const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare`, { [OLD_URL]: { body: tagged([0]) }, [NEW_URL]: { body: tagged([0, 1]) } });
+    const row = await waitFor(() => {
+      const [found] = document.querySelectorAll('#section-files .tree-entry');
+      expect(found).toBeTruthy();
+      return found;
+    });
+    const tags = () => [...row.querySelectorAll('.tag-chip')].map((chip) => chip.firstChild.textContent);
+    expect(tags()).toEqual([]);
+    await user.click(row.querySelector('h3'));
+    expect(tags()).toEqual(['+ arcade', 'essential']);
+    await user.click(row.querySelector('h3'));
+    expect(tags()).toEqual([]);
+    screenSize.resize('narrow');
+    expect(tags()).toEqual(['+ arcade', 'essential']);
+  });
+
+  test('a comparison has the databases’ FILTER and terms, but no size estimate, explorer or install dialog of its own', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare`, VERSION_ROUTES);
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    const filterSection = document.getElementById('section-filter');
+    expect(text(filterSection)).toContain('Applies to every compared database, in place of its default filter.');
+    expect(text(filterSection)).toContain('Comparing the full databases: 4 files, 3 folders, 0 archives.');
+    expect(within(filterSection).queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Explorer' })).toBeNull();
+    act(() => window.install_all());
+    expect(warn).toHaveBeenCalledWith('install_all(): the loaded databases are compared, not combined. Combine them first.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(within(filterSection).getByRole('button', { name: 'Terms' }));
+    const terms = screen.getByRole('dialog', { name: 'Filter terms' });
+    expect(text(terms.querySelector('.helper-copy'))).toContain('Keep or exclude the terms of the compared databases in the FILTER they share.');
+    await user.click(within(terms).getByRole('button', { name: 'Keep essential' }));
+    // Of the four files the two versions have between them, the filter leaves two.
+    await waitFor(() => expect(text(terms)).toContain('2 of 4 files'), { timeout: 3000 });
+    await user.click(within(terms).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare&filter=essential`), { timeout: 3000 });
+    await waitFor(() => expect(comparedRows()).toEqual(['+ new', '+ added.rbf']));
+  });
+
+  test('two versions of a database are told apart in the question before leaving their comparison, and removing one leaves the other', async () => {
+    const other = 'https://example.com/other.json';
+    const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare`, { ...VERSION_ROUTES, [other]: { body: database('other_db') } });
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    // They share their db_id, so they cannot be combined.
+    expect(screen.queryByRole('button', { name: 'Combine' })).toBeNull();
+
+    await fetchFromUrl(user, other);
+    const question = await screen.findByRole('dialog', { name: 'Close the comparison?' });
+    expect(text(question)).toContain('These databases are already loaded: versions_db (first), versions_db (second).');
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Remove versions_db (first)' }));
+    expect(await screen.findByRole('heading', { name: 'versions_db' })).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${NEW_URL}`));
+    expect(document.querySelector('.diff-mark')).toBeNull();
+  });
+
+  test('two databases with the same files say so, and compared ones with different db_ids can be combined', async () => {
+    const [alpha, beta] = ['https://example.com/alpha.json', 'https://example.com/beta.json'];
+    const same = { base_files_url: 'https://example.com/files/' };
+    const user = openPage(`/#db=${alpha}&db=${beta}&compare`, { [alpha]: { body: database('alpha', same) }, [beta]: { body: database('beta', same) } });
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    expect(text(document.getElementById('section-files'))).toContain('The compared databases have the same files and folders.');
+
+    await user.click(screen.getByRole('button', { name: 'Combine' }));
+    expect(await screen.findByRole('heading', { name: '2 combined databases' })).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${alpha}&db=${beta}`));
+    // And compared again, from there.
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+  });
+
+  test('the terms count the files of what the page shows: a path combined databases install once, and what each archive has when they are compared', async () => {
+    const [alpha, beta] = ['https://example.com/alpha.json', 'https://example.com/beta.json'];
+    // The same file, in an archive of each database.
+    const withArchive = (id) => {
+      const { flows_archive: archive } = EXPLORER_ARCHIVES.archives;
+      return { archives: { [id]: { ...archive, summary_inline: { files: { 'games/flows/untagged.bin': { arc_id: id, size: 100, hash: 'u' } }, folders: {} } } } };
+    };
+    const user = openPage(`/#db=${alpha}&db=${beta}`, {
+      [alpha]: { body: database('alpha', withArchive('alpha_archive')) },
+      [beta]: { body: database('beta', withArchive('beta_archive')) },
+    });
+    const showsFiles = async (count) => {
+      await user.click(within(document.getElementById('section-filter')).getByRole('button', { name: 'Terms' }));
+      const terms = screen.getByRole('dialog', { name: 'Filter terms' });
+      await waitFor(() => expect(text(terms)).toContain(`Matches all ${count} files`), { timeout: 3000 });
+      await user.click(within(terms).getByRole('button', { name: 'Done' }));
+    };
+    expect(await screen.findByRole('heading', { name: '2 combined databases' })).toBeTruthy();
+    await showsFiles(3);
+    expect(screen.getAllByRole('button', { name: 'Explorer' })).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    await showsFiles(4);
+    // The explorer shows the card they would leave together, which compared databases do not share.
+    expect(document.getElementById('section-archives')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Explorer' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Combine' }));
+    expect(await screen.findByRole('heading', { name: '2 combined databases' })).toBeTruthy();
+    await showsFiles(3);
+  });
+
+  test('two files in the Upload card, or two entries of the catalog, are compared from there', async () => {
+    const upload = (name, content) => new File([JSON.stringify(content)], name, { type: 'application/json' });
+    const user = openPage('/', {
+      ...VERSION_ROUTES,
+      [RUNTIME_CATALOG_URL]: { contentType: 'text/plain', body: `self.OLD = Database(db_id='versions_db', db_url='${OLD_URL}', title='Old')\nself.NEW = Database(db_id='versions_db', db_url='${NEW_URL}', title='New')` },
+      [MULTIDATABASES_CATALOG_URL]: {
+        contentType: 'text/markdown',
+        body: `| [Extra](extra/) | Extra files | [Inspect](https://theypsilon.github.io/DB-Inspector_MiSTer/?database-url=${encodeURIComponent('https://example.com/extra/db.json')}) |\n`,
+      },
+    });
+    await user.upload(document.getElementById('database-file-input'), [upload('new.json', VERSIONS[1]), upload('old.json', VERSIONS[0])]);
+    await user.click(await screen.findByRole('button', { name: 'Compare the two databases' }));
+    expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+    // In the order they were added.
+    await waitFor(() => expect(comparedRows()).toContain('− added.rbf'));
+
+    await user.click(screen.getByRole('button', { name: 'Browse catalog' }));
+    const catalog = screen.getByRole('dialog', { name: 'Browse database catalog' });
+    await user.click(within(catalog).getByRole('checkbox', { name: 'Old (versions_db)' }));
+    await user.click(within(catalog).getByRole('checkbox', { name: 'New (versions_db)' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Replace the selected database?' })).getByRole('button', { name: 'Compare the two' }));
+    await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare`));
+    await waitFor(() => expect(comparedRows()).toContain('+ added.rbf'));
   });
 
   test('Escape on a db_id question in the catalog closes only the question', async () => {

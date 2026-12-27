@@ -7,13 +7,17 @@ import {
   selectChoice,
   selectEffectiveDefaultFilter,
   selectInspection,
+  selectIsCombined,
+  selectIsComparing,
 } from '../../../src/model/selectors.js';
 import {
   buildArchivesIndex,
   buildCollisionsIndex,
   buildCombinedView,
+  buildComparison,
   buildDisplayedInspection,
   buildFilesystemIndex,
+  buildShownComparison,
   buildTagGroups,
   canResetFilter,
   hasEssentialTag,
@@ -22,12 +26,13 @@ import {
 } from '../../../src/model/views.js';
 import { describeAppliedFilter } from '../../../src/lib/combinedFilters.js';
 import { findLoadedKeys, findUpdateAllDefaultKeys, selectOnePerDbId } from '../../../src/lib/selection.js';
+import { CHANGED_MARK } from '../../../src/lib/compare.js';
 import {
   chosenMisterFilter,
+  describePickerActions,
   describePickerEntry,
   filterPickerEntries,
   firstMisterKey,
-  openButtonLabel,
   pickerToggleAllLabel,
   reducePickerSelection,
   selectedPickerEntries,
@@ -90,10 +95,11 @@ export function droppedEntries(files) {
   return [...root.children.values()].map(toEntry);
 }
 
-// The app, opened at `path` in a fresh browser, driven the way the page drives it.
-export async function openApp(path = '/', { routes = {} } = {}) {
+// The app, opened at `path` in a fresh browser, driven the way the page drives it. `maxCompared` lets
+// it compare more databases than the page does for now.
+export async function openApp(path = '/', { routes = {}, maxCompared } = {}) {
   const browser = installBrowser(new URL(path, ORIGIN).href, { routes });
-  const app = startApp(browser);
+  const app = startApp(browser, { maxCompared });
   await app.settle();
   return app;
 }
@@ -123,8 +129,14 @@ function mount(model) {
   };
 }
 
-function startApp(browser) {
-  let model = createAppModel();
+// How a comparison marks a row: with the marks of the databases that have it, when some do not, with
+// ≠ when they do not have it alike, or not at all.
+function comparisonMark({ comparison }) {
+  return comparison ? { same: '', changed: CHANGED_MARK, partial: comparison.group.mark }[comparison.status] : undefined;
+}
+
+function startApp(browser, modelOptions) {
+  let model = createAppModel(modelOptions);
   let unmount = mount(model);
   let picker = null;
   let closed = false;
@@ -188,6 +200,30 @@ function startApp(browser) {
     const dispatch = (action) => {
       selection = reducePickerSelection(selection, action, { entries, preferredKeys });
     };
+    const actions = () => {
+      const { databases, compareNext } = model.getState();
+      return describePickerActions(selectedPickerEntries(entries, selection), {
+        loadedDatabases: databases,
+        compareNext,
+        maxCompared: model.maxCompared,
+      });
+    };
+    // Closes the picker, then does what its button does after the next paint, as its buttons do.
+    const closeAndRun = async (run) => {
+      model[kind === 'catalog' ? 'closeCatalog' : 'closeChoicePicker']();
+      picker = null;
+      await settle();
+      run({ misterFilter: choice ? chosenMisterFilter(choice, misterKey) : null });
+      await settle();
+    };
+    const compareEntries = (chosen) =>
+      closeAndRun((options) => {
+        if (kind === 'catalog') {
+          model.openCatalogComparison(chosen);
+        } else {
+          model.openChoiceComparison(chosen, options);
+        }
+      });
     const entryNamed = (name) => {
       const entry = entries.find((candidate) => describePickerEntry(candidate) === name);
       if (!entry) {
@@ -219,8 +255,15 @@ function startApp(browser) {
       get toggleAllLabel() {
         return pickerToggleAllLabel(entries, shown, selection);
       },
+      // The label of the button that opens the selection, and whether each button can be pressed.
       get openLabel() {
-        return openButtonLabel(selectedPickerEntries(entries, selection).length);
+        return actions().open.label;
+      },
+      get canOpen() {
+        return !actions().open.disabled;
+      },
+      get canCompare() {
+        return actions().compare?.disabled === false;
       },
       get misterOptions() {
         return choice?.misterOptions ?? [];
@@ -263,18 +306,29 @@ function startApp(browser) {
       setMister(key) {
         misterKey = key;
       },
-      // Closes the picker, then opens the selection after the next paint, as the Open button does.
       async open() {
-        const chosen = selectedPickerEntries(entries, selection);
-        model[kind === 'catalog' ? 'closeCatalog' : 'closeChoicePicker']();
-        picker = null;
-        await settle();
-        if (kind === 'catalog') {
-          model.openCatalogSelection(chosen);
-        } else {
-          model.openChoiceSelection(chosen, { misterFilter: chosenMisterFilter(choice, misterKey) });
+        if (actions().open.disabled) {
+          throw new Error(`"${actions().open.label}" cannot be pressed`);
         }
-        await settle();
+        const chosen = selectedPickerEntries(entries, selection);
+        await closeAndRun((options) => {
+          if (kind === 'catalog') {
+            model.openCatalogSelection(chosen);
+          } else {
+            model.openChoiceSelection(chosen, options);
+          }
+        });
+      },
+      // Compares the selected databases with each other.
+      async compare() {
+        if (actions().compare?.disabled !== false) {
+          throw new Error('Compare cannot be pressed');
+        }
+        await compareEntries(selectedPickerEntries(entries, selection));
+      },
+      // Compares the two databases of a db_id conflict, from its question.
+      async compareConflict() {
+        await compareEntries([selection.conflict.selected, selection.conflict.incoming]);
       },
       async close() {
         if (kind === 'catalog') {
@@ -337,26 +391,42 @@ function startApp(browser) {
       const state = model.getState();
       const inspection = selectInspection(state);
       const displayed = buildDisplayedInspection(inspection, state.debouncedFilterInput);
-      const combined = buildCombinedView(state.databases, state.debouncedCombinedFilters);
-      const active = combined ?? displayed;
-      // A row's heading, and the database chip next to it in combined views.
+      const combined = selectIsCombined(state) ? buildCombinedView(state.databases, state.debouncedCombinedFilters) : null;
+      const comparison = selectIsComparing(state)
+        ? buildShownComparison(buildComparison(state.databases, state.debouncedCombinedFilters), state.compare)
+        : null;
+      const active = comparison ?? combined ?? displayed;
+      // A row's heading, and the database chip next to it in combined views, or its mark in a
+      // comparison.
       const rows = (index) =>
         index
-          ? [...index.rowsById.values()].map((row) =>
-              row.type === 'archive'
-                ? { name: row.archive.title, dbId: row.archive.dbId ?? null }
-                : { name: row.node.name, dbId: row.node.dbId ?? null },
-            )
+          ? [...index.rowsById.values()].map((row) => {
+              const entry = row.type === 'archive' ? row.archive : row.node;
+              const name = row.type === 'archive' ? entry.title : entry.name;
+              return comparison ? { name, mark: comparisonMark(entry) } : { name, dbId: entry.dbId ?? null };
+            })
           : [];
+      const marked = (index) => rows(index).map(({ name, mark }) => `${mark} ${name}`.trim());
       const filesystemIndex = buildFilesystemIndex(active);
       const archivesIndex = buildArchivesIndex(active);
       const collisionsIndex = buildCollisionsIndex(combined);
-      const tagGroups = buildTagGroups(combined, selectTagDictionary(displayed));
+      const tagGroups = buildTagGroups(comparison?.sides ?? combined?.databases ?? null, selectTagDictionary(displayed));
       return {
         inspection: displayed,
         combined,
-        heading: combined ? `${state.databases.length} combined databases` : inspection?.overview.dbId ?? null,
-        cards: combined ? state.databases.map(({ inspection: database }) => database.overview.dbId) : [],
+        comparison,
+        // The rows of a comparison, each with its mark before its name.
+        compared: comparison ? { files: marked(filesystemIndex), archives: marked(archivesIndex) } : null,
+        heading: comparison
+          ? `${state.databases.length} compared databases`
+          : combined
+            ? `${state.databases.length} combined databases`
+            : inspection?.overview.dbId ?? null,
+        cards: comparison
+          ? comparison.sides.map(({ mark, name }) => `${mark} ${name}`)
+          : combined
+            ? state.databases.map(({ inspection: database }) => database.overview.dbId)
+            : [],
         files: rows(filesystemIndex).map(({ name }) => name),
         archives: rows(archivesIndex).map(({ name }) => name),
         collisions: rows(collisionsIndex).map(({ name }) => name),
@@ -433,10 +503,11 @@ function startApp(browser) {
     },
     // What the Upload card shows of its list: each row as `name · size · status`, and its Open button.
     get uploads() {
-      const { rows, action } = describeStagedUploads(model.getState().uploads);
+      const { rows, action, compare } = describeStagedUploads(model.getState().uploads, { maxCompared: model.maxCompared });
       return {
         rows: rows.map(({ name, size, status }) => [name, size, status].filter(Boolean).join(' · ')),
         open: action.disabled ? `${action.label} (disabled)` : action.label,
+        ...(compare ? { compare: compare.label } : {}),
       };
     },
     // Types the URL, then presses Fetch.
@@ -492,8 +563,20 @@ function startApp(browser) {
     combine() {
       return app.answer('loadMode', 'add');
     },
+    // Compare, in the same question: it compares the new databases with the loaded ones.
+    compare() {
+      if (!model.getState().prompt?.canCompare) {
+        throw new Error('The question does not offer to compare');
+      }
+      return app.answer('loadMode', 'compare');
+    },
     cancelLoad() {
       return app.answer('loadMode', null);
+    },
+    // Presses a button of the page: one of the model's actions, by its name.
+    async press(action, ...args) {
+      model[action](...args);
+      await settle();
     },
     // The answers of the question about loaded db_ids (ReplaceLoadedModal). About one database it
     // offers "Keep the loaded one" and "Replace it", or "Reload it" when the new database is the
@@ -551,7 +634,7 @@ function startApp(browser) {
     // A new page at the same address, as a reload.
     async reload() {
       unmount();
-      model = createAppModel();
+      model = createAppModel(modelOptions);
       unmount = mount(model);
       picker = null;
       await settle();

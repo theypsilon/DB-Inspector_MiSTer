@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import SourceLoaders from '../../src/components/SourceLoaders.jsx';
@@ -144,6 +144,29 @@ describe('the ways to open a database', () => {
     expect(text(document.querySelector('.staged-uploads > .sr-only'))).toBe('2 databases in 2 items, ready to open.');
     await user.click(screen.getByRole('button', { name: 'Open 2 databases…' }));
     expect(onOpenUploads).toHaveBeenCalledTimes(1);
+  });
+
+  test('two databases read in the Upload card can be compared from it', async () => {
+    const done = async (id, dbId) => {
+      const name = `${dbId}.json`;
+      const result = await readUploadSource({ kind: 'file', name, file: new File([JSON.stringify({ db_id: dbId, timestamp: 1, files: {}, folders: {} })], name) });
+      return { id, kind: 'file', name, phase: 'done', visited: 0, read: result.size, total: result.size, files: 1, result };
+    };
+    const [alpha, beta] = await Promise.all([done(1, 'alpha'), done(2, 'beta')]);
+    const onCompareUploads = vi.fn();
+    const { user, onOpenUploads } = renderLoaders({ uploads: [alpha, beta], onCompareUploads });
+    await user.click(screen.getByRole('button', { name: 'Compare the two databases' }));
+    expect([onCompareUploads.mock.calls.length, onOpenUploads.mock.calls.length]).toEqual([1, 0]);
+    cleanup();
+
+    renderLoaders({ uploads: [alpha], onCompareUploads });
+    expect(screen.queryByRole('button', { name: /^Compare/ })).toBeNull();
+    cleanup();
+
+    // As many as can be compared.
+    const gamma = await done(3, 'gamma');
+    renderLoaders({ uploads: [alpha, beta, gamma], maxCompared: 3, onCompareUploads });
+    expect(screen.getByRole('button', { name: 'Compare the 3 databases' })).toBeTruthy();
   });
 
   test('removing an item gives the focus to the one in its place, and once none is left, to Choose files', async () => {
