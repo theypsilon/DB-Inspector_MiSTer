@@ -5,7 +5,7 @@ import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import MetadataList from './ui/MetadataList.jsx';
 import SectionAnchor from './ui/SectionAnchor.jsx';
 import ToggleButton from './ui/ToggleButton.jsx';
-import { compareOverviews } from '../lib/compare.js';
+import { compareOverviews, describeEqualContent } from '../lib/compare.js';
 import { breakableId } from './ui/breakableId.jsx';
 
 const COUNTED = ['files', 'folders', 'archives'];
@@ -42,8 +42,8 @@ function summaryRows({ sides, summary }) {
 
 /**
  * The compared databases: a card for each, in its color, with what is not the same in the others
- * marked as in the trees; then how many files, folders and archives differ, and whether the page shows
- * only those.
+ * marked as in the trees; then how many files, folders and archives differ (when none does, whether
+ * anything else does), and whether the page shows only those.
  * @param {{
  *   databases: { inspection: any }[],
  *   comparison: any,
@@ -76,6 +76,7 @@ function ComparisonOverview({
     () => compareOverviews(databases.map(({ inspection }) => inspection), { detailed }),
     [databases, detailed],
   );
+  const equalContent = describeEqualContent(comparison, cards);
 
   return (
     <section id="section-database" className="panel overview-panel comparison-overview">
@@ -144,6 +145,8 @@ function ComparisonOverview({
           );
         })}
       </div>
+
+      {equalContent ? <p className="comparison-verdict">{equalContent}</p> : null}
 
       <div className="comparison-summary">
         <table className="comparison-table">

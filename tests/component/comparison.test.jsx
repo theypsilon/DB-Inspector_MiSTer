@@ -310,7 +310,26 @@ describe('the overview of a comparison', () => {
     expect(options()).toEqual(['Default filter']);
     cleanup();
     await renderOverview([OLD, NEW], { detailed: true });
-    expect(options()).toEqual(['base_files_url', 'Default filter', 'Imported db_files', 'Linux', 'Tag dictionary']);
+    expect(options()).toEqual(['Linux', 'base_files_url', 'Default filter', 'Imported db_files', 'Tag dictionary']);
+  });
+
+  test('the Linux the databases install shows on their cards, and a comparison with nothing to count says what else differs', async () => {
+    const linux = (version, hash) => ({ linux: { version, hash, size: 1, url: 'https://example.com/linux.7z' } });
+    const linuxOf = () => cards().map((card) => fieldsOf(card).find(([label]) => label === 'Linux')?.[1]);
+    await renderOverview([{ ...OLD, ...linux('261203', 'aa') }, { ...OLD, ...linux('261203', 'aa') }]);
+    expect(linuxOf()).toEqual(['261203 · aa', '261203 · aa']);
+    expect(screen.getByText('Nothing differs between these databases.')).toBeTruthy();
+    cleanup();
+
+    await renderOverview([{ ...OLD, ...linux('261203', 'aa') }, { ...OLD, ...linux('250402', 'bb') }]);
+    expect(linuxOf()).toEqual(['− 261203 · aa', '+ 250402 · bb']);
+    expect(screen.getByText('The files, folders and archives are the same. What differs: Linux.')).toBeTruthy();
+    cleanup();
+
+    // Differences that are counted need no words.
+    await renderOverview([OLD, { ...NEW, ...linux('261203', 'aa') }]);
+    expect(linuxOf()).toEqual(['− None', '+ 261203 · aa']);
+    expect(document.querySelector('.comparison-verdict')).toBeNull();
   });
 
   test('counts each group of three or four databases that has something of its own', async () => {

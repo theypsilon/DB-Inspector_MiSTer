@@ -664,7 +664,8 @@ function countTags(count) {
 
 /**
  * What each compared database's card shows, with which of its values differ from another's
- * (`differs`). With `detailed` it lists its options too; otherwise only those that differ.
+ * (`differs`). With `detailed` it lists its options too; otherwise only those that differ, and the
+ * Linux system the databases install, which nothing else on the page tells.
  * @param {any[]} inspections
  * @param {{ detailed: boolean }} options
  * @returns {{ label: string, value: any, kind?: string, differs: boolean }[][]}
@@ -676,6 +677,7 @@ export function compareOverviews(inspections, { detailed }) {
   const listed = ({ overview }) => (overview.importedDatabases.length ? overview.importedDatabases.map(String) : ['None']);
   // The Linux system a database updates MiSTer to: its version, and the hash of its file.
   const linuxOf = ({ overview: { linux } }) => [linux?.version, linux?.hash].filter(Boolean).join(' · ') || (linux ? 'Unnamed' : 'None');
+  const linuxShown = detailed || inspections.some(({ overview }) => overview.linux);
   const option = (field, isDifferent) => (detailed || isDifferent ? [{ ...field, differs: isDifferent }] : []);
 
   const versionDiffers = differs(({ overview }) => overview.version);
@@ -698,10 +700,10 @@ export function compareOverviews(inspections, { detailed }) {
       ...readThroughFields(source).map((field) => ({ ...field, differs: false })),
       { label: 'Counts', value: formatCounts(overview.counts), differs: countsDiffer },
       { label: 'Size', value: formatBytes(sizes[index]), differs: sizeDiffers },
+      ...(linuxShown ? [{ label: 'Linux', value: linuxOf(inspection), differs: linuxDiffers }] : []),
       ...option({ label: 'base_files_url', value: overview.baseFilesUrl || 'None', kind: 'url' }, baseUrlDiffers),
       ...option({ label: 'Default filter', value: overview.defaultFilter || 'None' }, filterDiffers),
       ...option({ label: 'Imported db_files', value: listed(inspection) }, importsDiffer),
-      ...option({ label: 'Linux', value: linuxOf(inspection) }, linuxDiffers),
       ...option(
         {
           label: 'Tag dictionary',
@@ -711,6 +713,32 @@ export function compareOverviews(inspections, { detailed }) {
       ),
     ];
   });
+}
+
+// The fields of a card that follow from what the comparison counts.
+const COUNTED_LABELS = new Set(['Counts', 'Size']);
+
+/**
+ * What a comparison says when it counts no difference: that nothing differs, or what does, from the
+ * databases' cards (see compareOverviews) and issues. Empty while some file, folder or archive
+ * differs, and when FILTER leaves none to compare.
+ * @param {Pick<ReturnType<typeof compareDatabaseViews>, 'summary' | 'issues' | 'isFiltering'>} comparison
+ * @param {ReturnType<typeof compareOverviews>} cards
+ */
+export function describeEqualContent({ summary, issues, isFiltering }, cards) {
+  const tallies = [summary.files, summary.folders, summary.archives];
+  if (tallies.some(({ total, same }) => same !== total) || (isFiltering && tallies.every(({ total }) => !total))) {
+    return '';
+  }
+
+  const differing = [
+    ...cards[0].filter(({ label, differs }) => differs && !COUNTED_LABELS.has(label)).map(({ label }) => label),
+    ...(issues.some(({ group }) => group) ? ['Issues'] : []),
+  ];
+  if (!differing.length) {
+    return isFiltering ? 'Nothing differs in what FILTER leaves of these databases.' : 'Nothing differs between these databases.';
+  }
+  return `The files, folders and archives${isFiltering ? ' that FILTER leaves' : ''} are the same. What differs: ${joinNames(differing)}.`;
 }
 
 /**

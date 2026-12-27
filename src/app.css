@@ -1497,6 +1497,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .comparison-card-name .db-chip { flex-shrink: 1; min-width: 0; border-radius: min(var(--radius-chip), 0.9rem); white-space: normal; overflow-wrap: anywhere; }
 .comparison-card-name .github-repo-link { margin-top: 0; }
 .comparison-card-heading .comparison-remove { align-self: start; }
+.comparison-verdict { font-weight: 700; }
 .comparison-summary { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; }
 .comparison-table { flex: 0 1 46rem; border-spacing: 0; font-size: 0.92rem; }
 .comparison-table th, .comparison-table td { padding: 0.38rem 0.7rem; text-align: right; font-variant-numeric: tabular-nums; }

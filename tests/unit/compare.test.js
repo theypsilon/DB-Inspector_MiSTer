@@ -7,6 +7,7 @@ import {
   canCompareCount,
   compareDatabaseViews,
   compareOverviews,
+  describeEqualContent,
   describeSides,
   describeTally,
   markChangedParts,
@@ -498,7 +499,7 @@ test('the cards show the databases side by side, with what differs between them'
 
   // Options that differ always show; the rest, as in a database's card, with Detailed.
   assert.deepEqual(shown({ detailed: false }), Array(2).fill(['Version', 'Timestamp', 'Loaded from', 'Counts', 'Size', 'Default filter', 'Tag dictionary']));
-  assert.deepEqual(shown({ detailed: true })[0], ['Version', 'Timestamp', 'Loaded from', 'Counts', 'Size', 'base_files_url', 'Default filter', 'Imported db_files', 'Linux', 'Tag dictionary']);
+  assert.deepEqual(shown({ detailed: true })[0], ['Version', 'Timestamp', 'Loaded from', 'Counts', 'Size', 'Linux', 'base_files_url', 'Default filter', 'Imported db_files', 'Tag dictionary']);
   // base_files_url only changes its commit.
   assert.deepEqual(differing, Array(2).fill(['Timestamp', 'Default filter', 'Tag dictionary']));
   const tags = compareOverviews(inspections, { detailed: false }).map((fields) => fields.at(-1).value);
@@ -509,17 +510,58 @@ test('the cards show the databases side by side, with what differs between them'
   assert.deepEqual(ofThree, ['2 tags, 1 not in all of them', '1 tag', '3 tags, 2 not in all of them']);
 });
 
-test('the cards tell two databases apart by the Linux they install, too', async () => {
-  const linux = (version, hash) => ({ linux: { version, hash, size: 1, url: `https://example.com/linux_${version}.7z` } });
+const linux = (version, hash) => ({ linux: { version, hash, size: 1, url: `https://example.com/linux_${version}.7z` } });
+
+test('the cards tell which Linux the databases install, whether it is the same one or not', async () => {
+  // Each database's, marked when it is not the other's.
   const linuxOf = async (...contents) => {
     const inspections = await Promise.all(contents.map((content) => inspect(database('db', content))));
-    return compareOverviews(inspections, { detailed: false }).map((fields) => fields.find(({ label }) => label === 'Linux')?.value);
+    return compareOverviews(inspections, { detailed: false }).map((fields) => {
+      const field = fields.find(({ label }) => label === 'Linux');
+      return field && `${field.differs ? '≠ ' : ''}${field.value}`;
+    });
   };
 
-  assert.deepEqual(await linuxOf(linux('261203', 'aa'), linux('250402', 'bb')), ['261203 · aa', '250402 · bb']);
-  assert.deepEqual(await linuxOf(linux('261203', 'aa'), {}), ['261203 · aa', 'None']);
-  assert.deepEqual(await linuxOf({ linux: {} }, {}), ['Unnamed', 'None']);
-  assert.deepEqual(await linuxOf(linux('261203', 'aa'), linux('261203', 'AA')), [undefined, undefined]);
+  assert.deepEqual(await linuxOf(linux('261203', 'aa'), linux('250402', 'bb')), ['≠ 261203 · aa', '≠ 250402 · bb']);
+  assert.deepEqual(await linuxOf(linux('261203', 'aa'), linux('261203', 'bb')), ['≠ 261203 · aa', '≠ 261203 · bb']);
+  assert.deepEqual(await linuxOf(linux('261203', 'aa'), {}), ['≠ 261203 · aa', '≠ None']);
+  assert.deepEqual(await linuxOf({ linux: {} }, {}), ['≠ Unnamed', '≠ None']);
+  // A hash is the same in capitals.
+  assert.deepEqual(await linuxOf(linux('261203', 'aa'), linux('261203', 'AA')), ['261203 · aa', '261203 · AA']);
+  // Databases that install none have nothing to tell.
+  assert.deepEqual(await linuxOf({}, {}), [undefined, undefined]);
+});
+
+test('when no file, folder or archive differs, the comparison says whether anything else does', async () => {
+  const consoleFile = (hash) => ({ 'b.rom': { hash, size: 1, tags: [1] } });
+  const same = { tag_dictionary: { arcade: 0, console: 1 }, files: { 'a/x.rbf': { hash: 'x', size: 1, tags: [0] }, ...consoleFile('b') }, folders: { a: {} }, ...linux('261203', 'aa') };
+  const withFiles = (added) => ({ files: { ...same.files, ...added } });
+  const said = async (first, second, filter = '') => {
+    const inspections = await Promise.all([first, second].map((content) => inspect(database('db', { ...same, ...content }))));
+    const comparison = compareDatabaseViews(inspections.map((inspection) => ({ dbId: 'db', view: applyInspectionFilter(inspection, filter) })));
+    return describeEqualContent(comparison, compareOverviews(inspections, { detailed: false }));
+  };
+
+  assert.equal(await said({}, {}), 'Nothing differs between these databases.');
+  assert.equal(await said({}, linux('250402', 'bb')), 'The files, folders and archives are the same. What differs: Linux.');
+  assert.equal(
+    await said({ timestamp: 1720000000, default_options: { filter: '!cheats' } }, { ...linux('250402', 'bb') }),
+    'The files, folders and archives are the same. What differs: Timestamp, Linux and Default filter.',
+  );
+  // A database without a version is one of version 0, with an issue that says so.
+  assert.equal(await said({ v: 0 }, { v: undefined }), 'The files, folders and archives are the same. What differs: Issues.');
+
+  // Something they do not both have, or not alike, speaks for itself.
+  assert.equal(await said({}, withFiles({ 'new.rbf': { hash: 'n', size: 1 } })), '');
+  assert.equal(await said({}, withFiles(consoleFile('c'))), '');
+  assert.equal(await said({}, { folders: { a: {}, empty: {} } }), '');
+
+  // A FILTER says it of what it leaves, unless that is nothing: their counts are not of it.
+  const changed = withFiles({ ...consoleFile('c'), 'c.rom': { hash: 'c', size: 1, tags: [1] } });
+  assert.equal(await said({}, changed, 'arcade'), 'Nothing differs in what FILTER leaves of these databases.');
+  assert.equal(await said({}, { ...changed, ...linux('250402', 'bb') }, 'arcade'), 'The files, folders and archives that FILTER leaves are the same. What differs: Linux.');
+  const onlyConsole = { files: consoleFile('b'), folders: {} };
+  assert.equal(await said(onlyConsole, onlyConsole, '!console'), '');
 });
 
 test('a comparison starts with the FILTER the user typed, never with a default', async () => {
