@@ -3,7 +3,9 @@ import MetadataCard from './ui/MetadataCard.jsx';
 import DetailedToggle from './ui/DetailedToggle.jsx';
 import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
-import { readThroughFields } from '../lib/utils.js';
+import { breakableId } from './ui/breakableId.jsx';
+import useMediaQuery from '../hooks/useMediaQuery.js';
+import { NARROW_SCREEN_QUERY, readThroughFields } from '../lib/utils.js';
 
 /**
  * The loaded database: its identity, source, counts and options, with the Detailed toggle, the
@@ -20,16 +22,21 @@ import { readThroughFields } from '../lib/utils.js';
  * }} props `comparePending`: whether it already waits for the next one
  */
 function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onCompare, comparePending = false, onClear }) {
+  // On a narrow screen the title has the line to itself, and a long db_id breaks after its _ and /.
+  // Beside the cards and the buttons it has no such breaks: they are what makes room.
+  const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const { dbId } = inspection.overview;
+
   return (
     <section id="section-database" className="panel overview-panel">
       <div className="overview-header">
-        <div>
+        <div className="overview-title">
           <p className="section-label">Database</p>
           <h2>
             <SectionAnchor anchor="database" />
-            {inspection.overview.dbId}
+            {narrow ? breakableId(dbId) : dbId}
           </h2>
-          <GitHubRepoLink source={inspection.source} dbId={inspection.overview.dbId} />
+          <GitHubRepoLink source={inspection.source} dbId={dbId} />
         </div>
         <div className="overview-side">
           <div className="highlight-row">

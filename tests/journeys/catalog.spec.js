@@ -2,10 +2,11 @@ import { expect, test } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
-// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared, nor
-// wider than the screen beside a long title, the catalog's tooltip and focus ring, and Clear loading
-// the start page afresh, with Back opening the database again. What the catalog lists and selects,
-// its questions, and the combined databases' list are checked in the component and unit tests.
+// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; nor
+// wider than any screen with a long title, or an issue about a long path, whose message keeps its
+// room; the catalog's tooltip and focus ring; and Clear loading the start page afresh, with Back
+// opening the database again. What the catalog lists and selects, its questions, and the combined
+// databases' list are checked in the component and unit tests.
 
 const RUNTIME_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/Update_All_MiSTer/master/src/update_all/databases.py';
 const MULTIDATABASES_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/MultiDatabases_MiSTer/main/README.md';
@@ -269,25 +270,75 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
 });
 
 // Starts on a fresh page, so it runs beside the others.
-test('a long db_id with nowhere to break leaves its database’s buttons on the screen, and wraps in the dialogs that name it', async ({ page }) => {
-  const dbId = 'theypsilon_unofficial_distribution';
-  const url = 'https://example.com/unofficial.json';
-  await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersion(dbId, 'newer')) }));
+test('a db_id and a path with nowhere to break leave the page no wider than the screen, and an issue’s message its room', async ({ page }) => {
+  const dbId = 'theypsilon_unofficial_RetroAchievementsDB';
+  const url = 'https://example.com/achievements.json';
+  const [longPath, shortPath] = ['../games/VECTREX/Overlays/Tate/Star_Trek_The_Motion_Picture_90CCW.art', '../outside_newer.txt'];
+  const database = buildVersion(dbId, 'newer');
+  database.files[longPath] = { size: 1, hash: 'outside' };
+  await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(database) }));
 
-  await test.step('on the narrowest screen with the title beside them, the buttons take a second line rather than push the page past the screen', async () => {
+  const issues = page.locator('#section-issues .issue');
+  const issueAbout = async (path) => (await issues.evaluateAll(readIssueLines)).find(({ about }) => about === path);
+  const expectNothingWider = async (boxes) => {
+    await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
+    await expect.poll(() => page.locator(boxes).evaluateAll(findWiderThanTheirBox)).toEqual([]);
+  };
+
+  const title = page.getByRole('heading', { name: dbId, exact: true });
+
+  await test.step('on the narrowest screen with the title beside them, the buttons take a second line and the title breaks, from its first line', async () => {
     await page.setViewportSize({ width: 961, height: 800 });
     await page.goto(`/#db=${url}`);
-    await expect(page.getByRole('heading', { name: dbId, exact: true })).toBeVisible();
+    await expect(title).toBeVisible();
+    await expectNothingWider('#section-database');
+    expect(await title.evaluate(startsOnFirstLine)).toBe(true);
+  });
+
+  await test.step('beside a path with nowhere to break, which breaks, an issue’s message keeps 14rem', async () => {
+    await page.setViewportSize({ width: 721, height: 800 });
+    await expectNothingWider('#section-issues .issue');
+    expect(await issueAbout(longPath)).toMatchObject({ besideLevel: true, messageBeside: true, messageWidth: 224 });
+  });
+
+  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own', async () => {
+    // 300px stands for larger text on the narrowest phone.
+    for (const width of [720, 300, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => issues.evaluateAll(findWiderThanTheirBox)).toEqual([]);
+      expect(await issueAbout(longPath)).toMatchObject({ messageBeside: false, messageFillsLine: true });
+      expect(await issueAbout(shortPath)).toMatchObject({ messageBeside: false, messageFillsLine: true, aboutRows: 1 });
+    }
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
+    expect(await title.evaluate((element) => element.clientWidth === element.closest('.overview-header').clientWidth)).toBe(true);
   });
 
   await test.step('on a phone, the catalog says what the selection is compared with inside its dialog', async () => {
-    await page.setViewportSize({ width: 320, height: 800 });
     await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
     await page.getByRole('button', { name: 'Choose from the catalog' }).click();
     const catalog = page.getByRole('dialog', { name: 'Browse database catalog' });
     await expect(catalog.getByText('What you select is compared with').getByText(dbId)).toBeVisible();
     await expect.poll(() => catalog.evaluateAll(findWiderThanTheirBox)).toEqual([]);
+  });
+
+  await test.step('combined with another, an issue goes under its long db_id only when its message would be left with less than 14rem beside it', async () => {
+    // A fresh page: going to the same address with only another # would not load it again.
+    await page.goto('about:blank');
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`/#db=${url}&db=${EXTRA_URL}`);
+    await expect(page.getByRole('heading', { name: '2 combined databases' })).toBeVisible();
+    await expectNothingWider('#section-issues .issue');
+    expect(await issueAbout(longPath)).toMatchObject({ besideLevel: true, messageBeside: true });
+    // With room for all of it, an issue takes one line.
+    expect(await issueAbout(shortPath)).toMatchObject({ besideLevel: true, messageBeside: true, aboutRows: 1, messageRows: 1 });
+    for (const width of [1024, 721]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectNothingWider('#section-issues .issue');
+      expect(await issueAbout(longPath)).toMatchObject({ besideLevel: false, messageBeside: true });
+    }
+    expect((await issues.evaluateAll(readIssueLines)).filter(({ messageWidth }) => messageWidth < 224)).toEqual([]);
+    await page.setViewportSize({ width: 1024, height: 800 });
+    expect(await issueAbout(shortPath)).toMatchObject({ besideLevel: true, messageBeside: true });
   });
 });
 
@@ -349,6 +400,40 @@ function findWiderThanTheirBox(boxes) {
         return element.checkVisibility() && to > from && (overflows || to > right + 0.5 || from < left - 0.5);
       })
       .map((element) => `<${element.localName} class="${element.getAttribute('class') ?? ''}"> ${element.textContent.slice(0, 60)}`);
+  });
+}
+
+// Runs in the page, on a title with a link icon: whether its text starts on its first line.
+function startsOnFirstLine(title) {
+  const text = [...title.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, 1);
+  return range.getBoundingClientRect().top - title.getBoundingClientRect().top < parseFloat(getComputedStyle(title).lineHeight) / 2;
+}
+
+// Runs in the page, on the lines of issues: what each is about, whether that is on the line of its level
+// (and db_id), where its message is and how wide, and how many lines each takes.
+function readIssueLines(lines) {
+  return lines.map((line) => {
+    const [level, about, message] = ['.issue-level', 'strong', 'strong + span'].map((part) => line.querySelector(part));
+    const [levelBox, aboutBox, messageBox] = [level, about, message].map((part) => part.getBoundingClientRect());
+    const { paddingLeft, paddingRight, lineHeight } = getComputedStyle(line);
+    // Side by side, both are as tall as the taller: their text says how many lines each takes.
+    const rows = (part) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return Math.round(range.getBoundingClientRect().height / parseFloat(lineHeight));
+    };
+    return {
+      about: about.textContent,
+      besideLevel: aboutBox.top < levelBox.bottom,
+      messageBeside: messageBox.top < aboutBox.bottom && messageBox.left - aboutBox.right > 8,
+      messageWidth: Math.round(messageBox.width),
+      messageFillsLine: Math.abs(messageBox.width - (line.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight))) < 1,
+      aboutRows: rows(about),
+      messageRows: rows(message),
+    };
   });
 }
 

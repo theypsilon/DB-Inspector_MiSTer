@@ -25,8 +25,10 @@ function IssuesSection({
               {issue.group ? <DiffMark group={issue.group} /> : null}
               <span className="issue-level">{issue.level}</span>
               {issue.dbId ? <span className="db-chip">{issue.dbId}</span> : null}
-              <strong>{issue.context}</strong>
-              <span>{issue.message}</span>
+              <div className="issue-text">
+                <strong>{issue.context}</strong>
+                <span>{issue.message}</span>
+              </div>
             </li>
           ))}
         </ul>

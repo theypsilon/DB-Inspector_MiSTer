@@ -1173,11 +1173,16 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .status-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
 
 /* Overview */
-.overview-panel { display: grid; gap: 1rem; }
+.overview-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .overview-header, .section-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .github-repo-link { display: inline-flex; align-items: center; gap: 0.35em; font-size: 0.85rem; color: var(--muted); text-decoration: none; margin-top: 0.15rem; }
 .github-repo-link:hover { color: var(--ink); }
 .overview-side { display: grid; gap: 0.85rem; }
+/* A title longer than what the two cards beside it leave (they take 440px at least, and the gaps) breaks,
+   rather than push them past the page. Its link icon is out of the line, so the name never starts under it. */
+.overview-title { max-width: calc(100% - 440px - 1.85rem); }
+.overview-title h2 { overflow-wrap: break-word; }
+.overview-title .section-anchor-button { position: absolute; margin-top: 0.5rem; }
 /* Buttons with no room beside the title go on a second line, rather than push the page past the screen. */
 .overview-controls, .section-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.75rem 1rem; align-items: center; }
 
@@ -1362,9 +1367,16 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 
 /* Issues */
 .inline-issues, .issue-list { display: grid; gap: 0.7rem; list-style: none; margin: 1rem 0 0; padding: 0; }
+.issue-list { grid-template-columns: minmax(0, 1fr); }
 .issue { display: flex; align-items: start; gap: 0.7rem; padding: 0.85rem 0.95rem; border-radius: var(--radius-sm); background: var(--issue-row); }
 /* A message breaks where it must, rather than widen the page. */
 .issue > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+/* What an issue is about shares the line with its message, which keeps at least 14rem of it: with less left
+   beside a db_id, both go under it, and a path with nowhere to break breaks anywhere. */
+.issue-list > .issue:has(> .db-chip) { flex-wrap: wrap; }
+.issue-text { display: flex; flex: 1 1 min-content; gap: 0.7rem; min-width: 0; }
+.issue-text > strong { max-width: calc(100% - 14.7rem); overflow-wrap: break-word; }
+.issue-text > span { min-width: 14rem; overflow-wrap: anywhere; }
 .issue-error { background: var(--err-row); }
 .issue-warning { background: var(--warn-row); }
 .issue-info { background: var(--info-row); }
@@ -1500,6 +1512,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 @media (max-width: 960px) {
   .hero, .loader-grid, .catalog-toolbar, .filter-toolbar, .modal-toolbar, .picker-toolbar, .catalog-selected-grid, .overview-grid, .highlight-row, .metadata-list { grid-template-columns: 1fr; }
   .overview-header, .section-heading, .tree-heading, .combined-overview-panel > .section-summary { align-items: stretch; flex-direction: column; }
+  .overview-title { max-width: none; }
   .overview-controls, .section-controls, .dictionary-summary, .section-summary, .section-summary-side, .collapsible-actions { justify-content: start; }
   .tree-heading-actions { align-items: start; }
   .node-action-row { justify-content: start; }
@@ -1513,8 +1526,9 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 @media (max-width: 720px) {
   /* An issue's message takes a line of its own, and its db_id and context wrap when they are wider than the line. */
   .issue { flex-wrap: wrap; }
-  .issue > span:last-child { flex-basis: 100%; }
-  .issue > strong { min-width: 0; overflow-wrap: anywhere; }
+  .issue-text { display: contents; }
+  .issue > span:last-child, .issue-text > span { flex-basis: 100%; min-width: 0; }
+  .issue-text > strong { min-width: 0; max-width: none; }
   .issue .db-chip { flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   /* What differs inside a folder goes before its path, and under its name when the name is left less than 7rem. */
   .diff-tally { order: 0; }

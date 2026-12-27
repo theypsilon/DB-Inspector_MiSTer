@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -8,7 +8,12 @@ import CombinedFilterPanel from '../../src/components/CombinedFilterPanel.jsx';
 import IssuesSection from '../../src/components/IssuesSection.jsx';
 import { buildCombinedView } from '../../src/model/views.js';
 import { NO_COMBINED_FILTERS } from '../../src/lib/combinedFilters.js';
+import { NARROW_SCREEN_QUERY } from '../../src/lib/utils.js';
 import { inspect, text } from './support.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const database = (dbId, files = {}, extra = {}) => ({
   db_id: dbId,
@@ -51,6 +56,18 @@ describe('the database overview', () => {
 
     await user.click(screen.getByRole('button', { name: 'Install' }));
     expect(onInstall).toHaveBeenCalledTimes(1);
+  });
+
+  test('on a narrow screen, where the title has the line to itself, a db_id breaks after its _ and /; beside the cards it stays whole', async () => {
+    const overview = <DatabaseOverview inspection={await inspect(database('owner/a_database'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />;
+    const breaks = () => screen.getByRole('heading', { name: 'owner/a_database' }).querySelectorAll('wbr').length;
+    const { unmount } = render(overview);
+    expect(breaks()).toBe(0);
+    unmount();
+
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query === NARROW_SCREEN_QUERY, addEventListener() {}, removeEventListener() {} }));
+    render(overview);
+    expect(breaks()).toBe(2);
   });
 
   test('a release download read through gh-proxy.com says so under where it was loaded from', async () => {
