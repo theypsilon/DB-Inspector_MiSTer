@@ -1,17 +1,20 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import CollapsibleSection from '../ui/CollapsibleSection.jsx';
 import SectionControls from '../ui/SectionControls.jsx';
 import EmptyState from '../ui/EmptyState.jsx';
 import ScrollToSectionTopButton from '../ui/ScrollToSectionTopButton.jsx';
 import VirtualTreeEntryRow from './VirtualTreeEntryRow.jsx';
+import CompressRunButton from './CompressRunButton.jsx';
 import GhostParentRow from './GhostParentRow.jsx';
 import TagFitProbe from './TagFitProbe.jsx';
 import useTreeRowState from './useTreeRowState.js';
 import useTreeNavigation from './useTreeNavigation.js';
 import useGhostParent from './useGhostParent.js';
-import { scrollToMeasuredRow, useMeasuredRowLayout, useVirtualRowWindow } from './useVirtualTree.js';
+import { scrollToMeasuredRow, scrollToRowOffset, useMeasuredRowLayout, useVirtualRowWindow } from './useVirtualTree.js';
 import useMediaQuery from '../../hooks/useMediaQuery.js';
+import { setSetMembership } from '../../lib/treeIndex.js';
+import { findRunInView } from '../../lib/treeRuns.js';
 import { NARROW_SCREEN_QUERY, PHONE_SCREEN_QUERY, collectTextMatchRanges } from '../../lib/utils.js';
 
 // A collapsible tree list that renders only the rows near the viewport (plus overscan), with its
@@ -84,9 +87,9 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
     onAnchorHandled,
     searchMatch,
     setCollapsedIds: rows.setCollapsedIds,
-    scrollToUnrenderedRow: (request) => scrollToMeasuredRow(layout, rows.visibleRowIds, request),
+    scrollToUnrenderedRow: (request) => scrollToMeasuredRow(layout, request),
   });
-  const { viewport, virtualRows, handleRowHeightChange } = useVirtualRowWindow({
+  const { viewport, refreshViewport, virtualRows, handleRowHeightChange } = useVirtualRowWindow({
     layout,
     index,
     visibleRowIds: rows.visibleRowIds,
@@ -95,13 +98,14 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
     detailed,
     expandedTagIds,
     screen,
-    suppressAnchoringRef: navigation.suppressAnchoringRef,
+    holdingJumpRef: navigation.holdingJumpRef,
   });
   const { containerRef } = layout;
   // The widths the rows fit their tags into, from the list's TagFitProbe.
   const [tagFit, setTagFit] = useState(null);
 
-  // Highlights the find-in-page query in every rendered row except the current match.
+  // Highlights the find-in-page query in every rendered entry except the current match. The bars of
+  // runs are not entries: what they say is not searched.
   const searchHighlightName = `search-match-all-${anchor}`;
   useEffect(() => {
     if (!searchQuery || !containerRef.current) {
@@ -111,7 +115,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
     const queryLower = searchQuery.toLowerCase();
     const currentRowId = searchMatch?.rowId ?? null;
     const ranges = [];
-    const rowElements = containerRef.current.querySelectorAll('[id^="row-"]');
+    const rowElements = containerRef.current.querySelectorAll('[id^="row-"]:not(.tree-run)');
     for (const rowEl of rowElements) {
       if (currentRowId && rowEl.id === `row-${currentRowId}`) continue;
       ranges.push(...collectTextMatchRanges(rowEl, queryLower));
@@ -132,6 +136,16 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
     scrollY: viewport.scrollY,
   });
   const hasRows = rows.visibleRowIds.length > 0;
+  const runInView = findRunInView({ index, layout: layout.virtualLayout, viewportTop: viewport.scrollY - layout.containerTop });
+  // Its bar is above the screen. The page goes there first, so the list draws once, compressed and around
+  // the bar: rows drawn for where the page was would move it as they are measured.
+  const compressRunInView = () => {
+    scrollToRowOffset(layout, runInView.id);
+    flushSync(() => {
+      rows.setCollapsedIds((current) => setSetMembership(current, runInView.id, true));
+      refreshViewport();
+    });
+  };
 
   return (
     <CollapsibleSection
@@ -175,7 +189,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
         >
           <TagFitProbe onMeasure={setTagFit} />
           {virtualRows.items.map(({ rowId, top, height, topLine, bottomLine, corners, trimTopGuide, trimBottomGuide }) => {
-            const row = index.rowsById.get(rowId);
+            const row = index.listedById.get(rowId);
             if (!row) {
               return null;
             }
@@ -213,6 +227,9 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
       ) : (
         <EmptyState message={emptyMessage} />
       )}
+      {runInView ? (
+        <CompressRunButton run={runInView} onCompress={compressRunInView} />
+      ) : null}
       {hasRows ? <ScrollToSectionTopButton anchor={anchor} /> : null}
     </CollapsibleSection>
   );

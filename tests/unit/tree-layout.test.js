@@ -213,6 +213,27 @@ test('the list places a row with the height measured on the screen it is on, and
   assert.equal(delta('wide'), 0);
 });
 
+test('a row right at the top of the screen, where a jump puts it, stays there when the row above it is measured', async () => {
+  const index = await filesystemIndex({ 'games/a.rbf': {}, 'games/b.rbf': {}, 'games/c.rbf': {} }, { games: {} });
+  const rowIds = collectVisibleRowIds(index.rootIds, index.rowsById, new Set());
+  const source = { rowIds, rowsById: index.rowsById, collapsedIds: new Set(), detailOverrides: new Map(), defaultDetailed: false };
+  const currentMeasuredHeights = new Map();
+  const layout = buildVirtualRowLayout({ ...source, measuredHeights: currentMeasuredHeights });
+  const measure = (rowId) => new Map([[getRowMeasurementKey(rowId, { collapsed: false, detailsVisible: false }), 61]]);
+  const delta = (rowId, viewportTop) => getMeasurementScrollDelta({ ...source, currentMeasuredHeights, nextMeasuredHeights: measure(rowId), viewportTop });
+  const [, first, second] = rowIds;
+  const [, , top] = layout.offsets;
+  const change = 61 - (top - layout.offsets[1]);
+  assert.ok(change < -2);
+  // The second file is the first row with any of it on the screen, whether the first one ends there or not.
+  assert.equal(delta(first, top), change);
+  assert.equal(delta(first, top + 5), change);
+  // Any of the first one on the screen, and it is the one that stays.
+  assert.equal(delta(first, top - 1), 0);
+  // A row on the screen, or below it, moves nothing above.
+  assert.equal(delta(second, top), 0);
+});
+
 // What the page reads of a layout.
 function layoutParts(layout) {
   const { rowIds, rowIndexById, offsets, bottoms, totalHeight } = layout;

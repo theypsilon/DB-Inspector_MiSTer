@@ -16,7 +16,7 @@ export default function useTreeRowState(index, detailed) {
   const [detailOverrides, setDetailOverrides] = useState(() => new Map());
   const [expandedTagIds, setExpandedTagIds] = useState(() => new Set());
   const visibleRowIds = useMemo(
-    () => collectVisibleRowIds(index.rootIds, index.rowsById, collapsedIds),
+    () => collectVisibleRowIds(index.rootIds, index.rowsById, collapsedIds, index.runs),
     [index, collapsedIds],
   );
 
@@ -26,9 +26,10 @@ export default function useTreeRowState(index, detailed) {
     });
   }, []);
 
+  // Closes every folder and archive; a compressed run stays as it is.
   const handleCollapseAll = useCallback(() => {
     startTransition(() => {
-      setCollapsedIds(new Set(findCollapsibleRowIds(index)));
+      setCollapsedIds((current) => new Set([...findCollapsibleRowIds(index), ...[...current].filter((id) => index.runs?.byId.has(id))]));
     });
   }, [index]);
 

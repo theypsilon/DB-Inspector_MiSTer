@@ -221,8 +221,8 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     for (const width of [360, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => page.evaluate(findWiderThanScreen), `${width}px`).toEqual([]);
-      // The cards and the versions of a field hide what does not fit in them.
-      await expect.poll(() => page.locator('.comparison-card, .diff-versions').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+      // The cards, the versions of a field and the bars of runs hide what does not fit in them.
+      await expect.poll(() => page.locator('.comparison-card, .diff-versions, .tree-run').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
       await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
       await expect.poll(() => page.evaluate(findNamesInColumns), `${width}px`).toEqual([]);
     }
@@ -272,6 +272,18 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     await page.getByRole('button', { name: 'Detailed toggle' }).click();
     await expect(page.locator('#section-archives .diff-version').first()).toBeAttached();
     await fits();
+  });
+
+  await test.step('the bar of a run says all it holds, on as many lines as it takes', async () => {
+    const files = page.locator('#section-files');
+    await files.getByRole('button', { name: 'Close all' }).click();
+    for (const name of ['_Arcade', 'older']) {
+      await files.locator('.tree-entry', { has: page.getByRole('heading', { name, exact: true }) }).getByRole('button', { name: '+', exact: true }).click();
+    }
+    const said = files.locator('.tree-run-text', { hasText: '10 folders and 11 files' });
+    await expect(said).toBeVisible();
+    await fits();
+    expect(await said.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
   });
 
   await test.step('the question before leaving it', async () => {
@@ -498,6 +510,7 @@ function buildVersion(dbId, version) {
       [`${shared}/${long} changed.mra`]: { size: newer ? 2000 : 1000, hash: version.repeat(6), tags: ['arcade', `${version}_games_that_only_run_vertically`] },
       ...many,
       [`_Arcade/${version}/${long}.mra`]: { size: 1, hash: version },
+      ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`_Arcade/${version}/${long} ${index}/${long}.mra`, { size: 1, hash: version }])),
       [`../outside_${version}.txt`]: { size: 1, hash: 'outside' },
     },
     folders: { _Arcade: { tags: ['arcade'] }, [shared]: {}, [`_Arcade/${version}`]: {} },

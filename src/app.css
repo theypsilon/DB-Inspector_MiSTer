@@ -1480,6 +1480,22 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .diff-count { color: var(--on-diff); }
 .diff-count-changed { color: var(--muted); }
 .tag-chip-diff { color: var(--on-diff); background: var(--diff); }
+/* The bar over a run of entries only the same databases have (RunRow): one line, all of it the button
+   that compresses them into it. */
+.tree-run { --tree-control-y: 1.25rem; }
+.tree-run-toggle { grid-template-columns: var(--tree-control-size) minmax(0, 1fr); align-items: center; width: 100%; height: 2.5rem; padding: 0; border-radius: var(--radius-sm); color: var(--ink); background: none; font-weight: 400; text-align: left; }
+.tree-run-toggle:hover { filter: none; }
+.tree-run-toggle:focus-visible { outline-offset: -2px; }
+.tree-run-icon { position: relative; display: grid; place-items: center; justify-self: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; color: var(--on-tree-node); background: var(--tree-node); }
+.tree-run-bar { position: relative; display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0 1rem; }
+.tree-run-text { flex: 1 1 0; min-width: 0; overflow: hidden; font-size: 0.92rem; text-overflow: ellipsis; white-space: nowrap; }
+.tree-run-action { flex: none; padding: 0.25rem 0.8rem; border-radius: var(--radius-button); color: var(--on-quiet); background: var(--quiet); font-size: 0.86rem; font-weight: 700; }
+.tree-run-toggle:hover .tree-run-action { background: var(--quiet-hover); }
+/* The same from anywhere in the run, floating as the button to the section's top does, which it leaves room for. */
+.compress-run-track { position: sticky; bottom: 0.75rem; z-index: 9000; height: 0; display: flex; justify-content: center; padding-inline: 3.25rem; pointer-events: none; }
+.compress-run { pointer-events: auto; display: flex; align-items: center; gap: 0.6rem; min-width: 0; height: 2.5rem; padding: 0 1.1rem 0 0.9rem; color: var(--on-float); background: var(--float); box-shadow: var(--float-shadow); font-size: 0.9rem; translate: 0 -3rem; }
+.compress-run > svg { flex: none; }
+.compress-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A value for each database, a line each, as a diff shows a changed line. */
 .diff-versions { display: grid; overflow: hidden; margin: 0; padding: 0; border-radius: 6px; list-style: none; }
 .diff-version { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0.5rem 0.22rem 0.3rem; background: var(--diff-row); }
@@ -1581,6 +1597,13 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
   .modal-panel .helper-copy code { overflow-wrap: anywhere; }
   .tree-entry, .tag-fit-probe { --tree-indent-step: 1rem; --tree-row-gap: 0.6rem; padding-left: calc(var(--tree-depth, 0) * var(--tree-indent-step)); }
   .tree-guide-elbow { width: var(--tree-indent-step); }
+  /* The bar of a run: what it holds on as many lines as it takes, and what it does under it. The mark says whose it is. */
+  .tree-run-toggle { align-items: start; height: auto; min-height: 2.75rem; }
+  .tree-run-icon { margin-top: 0.5rem; }
+  .tree-run-bar { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 0.6rem; padding: 0.55rem 0.75rem; }
+  .tree-run-text { white-space: normal; }
+  .tree-run-whose, .compress-run-count { display: none; }
+  .tree-run-action, .tree-run-toggle:hover .tree-run-action { grid-column: 2; padding: 0; color: var(--link); background: none; }
   /* A database's own filter: its db_id, its box, then Terms and Remove, each a line of its own. */
   .database-filter-row { grid-template-columns: minmax(0, 1fr); }
   .database-filter-row .db-chip { grid-column: 1 / -1; justify-self: start; }

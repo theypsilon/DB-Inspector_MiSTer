@@ -11,7 +11,7 @@ import {
   shouldDeferRowMeasurement,
   updateVirtualRowLayout,
 } from '../../lib/treeLayout.js';
-import { isTouchDevice } from '../../lib/utils.js';
+import { isTouchDevice, runAfterNextPaint } from '../../lib/utils.js';
 
 // Tree virtualization comes in two hooks that the section calls around useTreeNavigation:
 // useMeasuredRowLayout (the row offsets, with measured heights replacing estimates; no effects)
@@ -36,7 +36,7 @@ export function useMeasuredRowLayout({ index, visibleRowIds, collapsedIds, detai
     () =>
       updateVirtualRowLayout(virtualLayoutRef.current, {
         rowIds: visibleRowIds,
-        rowsById: index.rowsById,
+        rowsById: index.listedById,
         collapsedIds,
         detailOverrides,
         defaultDetailed: detailed,
@@ -44,7 +44,7 @@ export function useMeasuredRowLayout({ index, visibleRowIds, collapsedIds, detai
         expandedTagIds,
         screen,
       }),
-    [visibleRowIds, index.rowsById, collapsedIds, detailOverrides, detailed, measuredHeights, expandedTagIds, screen],
+    [visibleRowIds, index.listedById, collapsedIds, detailOverrides, detailed, measuredHeights, expandedTagIds, screen],
   );
   virtualLayoutRef.current = virtualLayout;
 
@@ -72,7 +72,7 @@ export function useVirtualRowWindow({
   detailed,
   expandedTagIds,
   screen = 'wide',
-  suppressAnchoringRef,
+  holdingJumpRef,
 }) {
   const {
     containerRef,
@@ -87,17 +87,17 @@ export function useVirtualRowWindow({
     virtualLayout,
     virtualLayoutRef,
   } = layout;
-  const viewport = useWindowViewport();
+  const { viewport, refreshViewport } = useWindowViewport();
   const virtualRows = useMemo(
     () =>
       buildVirtualRows({
         layout: virtualLayout,
-        rowsById: index.rowsById,
+        rowsById: index.listedById,
         containerTop,
         scrollY: viewport.scrollY,
         viewportHeight: viewport.height,
       }),
-    [virtualLayout, index.rowsById, containerTop, viewport.scrollY, viewport.height],
+    [virtualLayout, index.listedById, containerTop, viewport.scrollY, viewport.height],
   );
 
   const resetMeasuredHeights = useCallback(() => {
@@ -128,7 +128,7 @@ export function useVirtualRowWindow({
     if (typeof window !== 'undefined') {
       scrollAnchorDelta = getMeasurementScrollDelta({
         rowIds: visibleRowIds,
-        rowsById: index.rowsById,
+        rowsById: index.listedById,
         collapsedIds,
         detailOverrides,
         defaultDetailed: detailed,
@@ -136,7 +136,8 @@ export function useVirtualRowWindow({
         screen,
         currentMeasuredHeights,
         nextMeasuredHeights,
-        viewportTop: Math.max(0, viewport.scrollY - containerTop),
+        // Where the page is now, which a jump may have scrolled far from where it was last drawn.
+        viewportTop: Math.max(0, window.scrollY - containerTop),
         currentLayout: virtualLayoutRef.current,
       });
     }
@@ -149,10 +150,13 @@ export function useVirtualRowWindow({
 
     if (typeof window !== 'undefined') {
       const remainingDelta = getRemainingScrollAnchorDelta({ delta: scrollAnchorDelta, scrollYBefore, scrollYAfter: window.scrollY });
-      if (shouldApplyScrollAnchor(remainingDelta, { touchDevice: isTouchDevice, suppressed: suppressAnchoringRef.current })) {
+      if (shouldApplyScrollAnchor(remainingDelta, { touchDevice: isTouchDevice, suppressed: holdingJumpRef.current !== null })) {
         window.scrollBy(0, remainingDelta);
       }
     }
+    // Not read here, `viewport.scrollY` makes this and the rows' `onHeightChange` new as the page
+    // scrolls, so that the rows on the screen are measured again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     collapsedIds,
     containerTop,
@@ -160,12 +164,12 @@ export function useVirtualRowWindow({
     detailed,
     expandedTagIds,
     heightFlushFrameRef,
-    index.rowsById,
+    holdingJumpRef,
+    index.listedById,
     measuredHeightsRef,
     pendingMeasuredHeightsRef,
     screen,
     setMeasuredHeights,
-    suppressAnchoringRef,
     viewport.scrollY,
     virtualLayoutRef,
     visibleRowIds,
@@ -246,58 +250,54 @@ export function useVirtualRowWindow({
     setContainerTop((current) => (current === nextTop ? current : nextTop));
   }, [containerRef, index, setContainerTop, viewport.layoutVersion]);
 
-  return { viewport, virtualRows, handleRowHeightChange };
+  return { viewport, refreshViewport, virtualRows, handleRowHeightChange };
+}
+
+// Scrolls towards a row that is outside the rendered window, to its offset in the list as it is now (which
+// may have opened to show the row since the jump to it was asked for). Nothing while the list does not show it.
+export function scrollToRowOffset({ containerRef, containerTop, virtualLayoutRef }, rowId) {
+  const { offsets, rowIndexById } = virtualLayoutRef.current;
+  const offset = offsets[rowIndexById.get(rowId)];
+  if (offset != null) {
+    const top = containerRef.current ? Math.round(containerRef.current.getBoundingClientRect().top + window.scrollY) : containerTop;
+    window.scrollTo(0, getRowJumpScrollTop({ containerTop: top, offset, viewportHeight: window.innerHeight }));
+  }
 }
 
 // Scrolls to a row that is outside the rendered window: jumps to its estimated offset, then
-// corrects the position once the row has rendered and been measured.
-export function scrollToMeasuredRow(layout, visibleRowIds, { rowId, applyRowHighlight, suppressAnchoringRef }) {
-  const { containerRef, containerTop, virtualLayout, virtualLayoutRef } = layout;
-  const readContainerTop = () =>
-    containerRef.current
-      ? Math.round(containerRef.current.getBoundingClientRect().top + window.scrollY)
-      : containerTop;
-  const rowIndex = visibleRowIds.indexOf(rowId);
-  if (rowIndex < 0) {
-    return;
-  }
-
-  const offset = virtualLayout.offsets[rowIndex];
-  if (offset == null) {
-    return;
-  }
-
-  const viewportHeight = window.innerHeight;
-  const jumpTop = (rowOffset) => getRowJumpScrollTop({ containerTop: readContainerTop(), offset: rowOffset, viewportHeight });
-  suppressAnchoringRef.current = true;
-  window.scrollTo(0, jumpTop(offset));
+// corrects the position once the row has rendered and been measured, unless `jump` (see rowJump.js)
+// has ended. Each step waits for the page to draw first: on a busy browser, time alone runs out before
+// it has drawn any row where the page went.
+export function scrollToMeasuredRow(layout, { rowId, applyRowHighlight, jump }) {
+  jump.hold();
+  scrollToRowOffset(layout, rowId);
 
   const correctScroll = (attemptsLeft) => {
+    if (jump.ended) {
+      return;
+    }
+
     const el = document.getElementById(`row-${rowId}`);
     if (el) {
       el.scrollIntoView({ block: 'start' });
       applyRowHighlight(el);
-      window.setTimeout(() => {
-        const target = document.getElementById(`row-${rowId}`);
-        if (target) {
-          target.scrollIntoView({ block: 'start' });
+      runAfterNextPaint(() => {
+        if (!jump.ended) {
+          document.getElementById(`row-${rowId}`)?.scrollIntoView({ block: 'start' });
+          jump.end();
         }
-        suppressAnchoringRef.current = false;
       }, 300);
       return;
     }
 
     if (attemptsLeft > 0) {
-      const freshOffset = virtualLayoutRef.current.offsets[rowIndex];
-      if (freshOffset != null) {
-        window.scrollTo(0, jumpTop(freshOffset));
-      }
-      window.setTimeout(() => correctScroll(attemptsLeft - 1), 200);
+      scrollToRowOffset(layout, rowId);
+      runAfterNextPaint(() => correctScroll(attemptsLeft - 1), 200);
       return;
     }
 
-    suppressAnchoringRef.current = false;
+    jump.end();
   };
 
-  window.setTimeout(() => correctScroll(3), 200);
+  runAfterNextPaint(() => correctScroll(3), 200);
 }

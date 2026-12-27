@@ -89,11 +89,12 @@ export async function settleWithConcurrency(items, limit, task, onSettled = () =
   return results;
 }
 
-export function runAfterNextPaint(callback) {
+// Runs `callback` once the page has drawn, or `delay` milliseconds after it has.
+export function runAfterNextPaint(callback, delay = 0) {
   window.requestAnimationFrame(() => {
     window.setTimeout(() => {
       callback();
-    }, 0);
+    }, delay);
   });
 }
 

@@ -1,11 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 
+// Where the window is scrolled to and its height, as the page draws each frame, and a function that
+// reads them right away: for a change that scrolls the page and has to draw it there.
 function useWindowViewport() {
   const [viewport, setViewport] = useState(() => ({
     scrollY: typeof window === 'undefined' ? 0 : window.scrollY,
     height: typeof window === 'undefined' ? 0 : window.innerHeight,
     layoutVersion: 0,
   }));
+
+  const refreshViewport = useCallback(() => {
+    setViewport((current) => ({ ...current, scrollY: window.scrollY, height: window.innerHeight }));
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -81,7 +87,7 @@ function useWindowViewport() {
     };
   }, []);
 
-  return viewport;
+  return { viewport, refreshViewport };
 }
 
 export default useWindowViewport;

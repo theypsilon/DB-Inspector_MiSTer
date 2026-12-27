@@ -3,9 +3,10 @@ import { expect, test } from '@playwright/test';
 // The virtualized trees of a large database in a real browser: only rows near the viewport render,
 // rows keep touching as details and tags open and close, with each line between two rows drawn
 // once, a row shows as many tags as fit its line at any width, the last rows can be reached, and URL anchors, find-in-page and ghost parent rows bring far
-// rows into view. The rows of compared databases, some with what differs in them, are painted in the
-// databases' colors, and keep to all of that too. The explorer renders only the entries near view of
-// a large folder too, and folds its path on a phone.
+// rows into view. The rows of compared databases, some with what differs in them, and the bars of the
+// runs only one of them has, are painted in the databases' colors, and keep to all of that too; a run
+// compressed from the middle of it leaves its bar on the screen. The explorer renders only the entries
+// near view of a large folder too, and folds its path on a phone.
 
 const FILE_COUNT = 600;
 const ARCHIVE_COUNT = 220;
@@ -83,12 +84,16 @@ test('large trees render near the viewport, keep their spacing, and reach far ro
 
   // A jump keeps correcting its scroll for a moment after it lands, so the steps after this one
   // start from a fresh page.
-  await test.step('find-in-page brings a far row into view', async () => {
+  await test.step('find-in-page brings a far row into view, in a closed folder too', async () => {
     await page.evaluate(() => window.scrollTo(0, 0));
     // The footer link, unlike Ctrl+F, works even before the shortcut listener is attached.
     await page.locator('.app-footer').getByText('to search').click();
     await page.getByLabel('Search text').fill('file_00599.rbf');
     await expect(page.locator(`[id="row-database:file:${FAR_FILE_PATH}"]`)).toBeInViewport();
+    await files.getByRole('button', { name: 'Close all' }).click();
+    await expect(rowNamed(page, 'file_00599.rbf')).toHaveCount(0);
+    await page.getByLabel('Search text').fill('file_00339.rbf');
+    await expect(rowNamed(page, 'file_00339.rbf')).toBeInViewport();
     await page.getByLabel('Search text').press('Escape');
   });
 
@@ -201,13 +206,14 @@ test('the rows of compared databases are painted in their colors, keep touching 
   // The rows that are the same too, between those that are not.
   await page.getByRole('button', { name: 'Only differences toggle' }).click();
   const [changed, same, removed, added] = ['file_00001.rbf', 'file_00002.rbf', 'file_00003.rbf', 'file_00004_new.rbf'].map((name) => rowNamed(page, name));
+  const run = page.locator('.tree-run', { hasText: '13 files' });
   await scrollUntilSteady(page.locator('.tree-root'), 100);
 
   await test.step('what only one database has is painted in its color, and what changed is not, but each version of it is', async () => {
     const [first, second, firstMark, secondMark, card] = await page.evaluate(colorsOf, ['--side-a-row', '--side-b-row', '--side-a', '--side-b', '--card-solid']);
     expect(new Set([first, second, card]).size).toBe(3);
     const painted = (row) => row.evaluate((element) => getComputedStyle(element, '::before').backgroundColor);
-    expect(await Promise.all([removed, added].map(painted))).toEqual([first, second]);
+    expect(await Promise.all([removed, added, run].map(painted))).toEqual([first, second, second]);
     // A row that is the same, and one that changed, are painted as any other row.
     expect(await painted(changed)).toBe(await painted(same));
     expect([first, second]).not.toContain(await painted(changed));
@@ -224,6 +230,7 @@ test('the rows of compared databases are painted in their colors, keep touching 
     for (const width of [1440, 900, 360]) {
       await page.setViewportSize({ width, height: 960 });
       await scrollUntilSteady(page.locator('.tree-root'), 100);
+      await expect(run).toBeAttached();
       await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
       expect(await linesDrawnTwiceOrNot(page)).toEqual([]);
       await expect.poll(() => tagged.locator('.tag-chip-list').evaluate((list) => new Set([...list.children].map((tag) => Math.round(tag.getBoundingClientRect().top))).size)).toBe(1);
@@ -237,7 +244,34 @@ test('the rows of compared databases are painted in their colors, keep touching 
       await expect(changed.locator('.metadata-item', { hasText: 'MD5 HASH' }).locator('.diff-version')).toHaveCount(hashes);
       await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
     }
-    await page.setViewportSize({ width: 1440, height: 960 });
+  });
+
+  await test.step('compressing a run from the middle of it leaves its bar in the middle of the screen, and the rows after it touching', async () => {
+    const [middle, next] = ['file_00004_run_06.rbf', 'file_00004.rbf'].map((name) => rowNamed(page, name));
+    const compress = page.locator('.compress-run');
+    for (const width of [360, 1440]) {
+      await page.setViewportSize({ width, height: 960 });
+      // With the bar on the screen there is no other button to compress it.
+      await scrollUntilSteady(run, 100);
+      await expect(compress).toHaveCount(0);
+      await scrollUntilSteady(middle, -5);
+      await expect(compress).toBeInViewport({ ratio: 1 });
+      const [button, toTop] = await Promise.all([compress, page.locator('#section-files .scroll-to-section-top')].map((locator) => locator.boundingBox()));
+      expect(button.x + button.width).toBeLessThan(toTop.x);
+
+      await compress.click();
+      await expect(middle).toHaveCount(0);
+      await expect(compress).toHaveCount(0);
+      expect(Math.abs((await topAtRest(run)) - 480)).toBeLessThanOrEqual(1);
+      await expect.poll(() => meetsNextRow(run)).toBe(true);
+      expect(await run.evaluate((bar) => bar.nextElementSibling.id)).toBe(await next.getAttribute('id'));
+
+      // Expanded from its bar, which stays there, its rows touch again.
+      await run.getByRole('button').click();
+      await expect(middle).toBeAttached();
+      await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+      expect(Math.abs((await topAtRest(run)) - 480)).toBeLessThanOrEqual(1);
+    }
   });
 
   await test.step('the last rows can be reached', async () => {
@@ -466,8 +500,9 @@ function buildLargeDatabase() {
 }
 
 // Two versions of the large database. In the second, of every five files the second has another hash
-// and size, the fourth is gone, and the fifth has a new one after it; the first folder and file have
-// one tag for another, the last folder is gone, and there is a new one.
+// and size, the fourth is gone, and the fifth has a new one after it, which twelve more follow in the
+// first folder; that folder and its first file have one tag for another, the last folder is gone, and
+// there is a new one.
 function buildLargeVersions() {
   const older = buildLargeDatabase();
   const newer = buildLargeDatabase();
@@ -480,6 +515,9 @@ function buildLargeVersions() {
       newer.files[path.replace('.rbf', '_new.rbf')] = { size: 1, hash: `new${index}` };
     }
   });
+  for (let index = 0; index < 12; index += 1) {
+    newer.files[`games/folder_00/file_00004_run_${String(index).padStart(2, '0')}.rbf`] = { size: 1, hash: `run${index}` };
+  }
   delete newer.folders['games/folder_14'];
   newer.folders['games/folder_15'] = {};
   newer.files['games/folder_15/last_new.rbf'] = { size: 1, hash: 'last' };
@@ -529,6 +567,20 @@ async function scrollUntilSteady(locator, place, { timeout } = {}) {
     .toBe(0);
 }
 
+// Where `locator`'s top is on the screen once it holds still for ten frames.
+function topAtRest(locator) {
+  return locator.evaluate(async (element) => {
+    let last = NaN;
+    for (let still = 0, frames = 0; still < 10 && frames < 600; frames += 1) {
+      const now = element.getBoundingClientRect().top;
+      still = Math.abs(now - last) < 0.5 ? still + 1 : 0;
+      last = now;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return last;
+  });
+}
+
 // Waits until the page has drawn twice, so what the last input changed is on screen.
 function afterTwoFrames(page) {
   return page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -554,7 +606,7 @@ function rowsOffTheirPlace(page) {
   return page.locator('.tree-root').evaluate((root) =>
     [...root.querySelectorAll(':scope > .tree-entry')].flatMap((row) => {
       const left = parseFloat(row.style.getPropertyValue('--tree-row-height')) - row.getBoundingClientRect().height;
-      return left >= 0 && left < 1 ? [] : [`${row.querySelector('h3').textContent}: ${left}px left`];
+      return left >= 0 && left < 1 ? [] : [`${row.querySelector('h3, .tree-run-text').textContent}: ${left}px left`];
     }),
   );
 }
@@ -641,7 +693,8 @@ function linesDrawnTwiceOrNot(page) {
         return [];
       }
       const drawn = border(above, 'bottom') + border(row, 'top');
-      return drawn === 1 ? [] : [`${above.querySelector('h3').textContent} / ${row.querySelector('h3').textContent}: ${drawn}px`];
+      const [first, second] = [above, row].map((element) => element.querySelector('h3, .tree-run-text').textContent);
+      return drawn === 1 ? [] : [`${first} / ${second}: ${drawn}px`];
     });
   });
 }

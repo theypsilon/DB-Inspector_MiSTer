@@ -16,9 +16,9 @@ export const TAG_FIT_SAMPLE = '0000000000';
 
 const NO_TAGS = Object.freeze([]);
 
-// The tags a row shows (a file's, a folder's, or an archive entry's), in their order.
+// The tags a row shows (a file's, a folder's, or an archive entry's), in their order: none for a run's bar.
 export function getRowTags(row) {
-  const fields = row.type === 'archive' ? row.archive.primaryFields : row.node.primaryFields;
+  const fields = row.type === 'archive' ? row.archive.primaryFields : row.node?.primaryFields;
   return fields?.find((field) => field.kind === 'tags')?.value ?? NO_TAGS;
 }
 

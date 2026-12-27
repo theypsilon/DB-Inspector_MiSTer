@@ -336,9 +336,11 @@ export function getViewportAnchorOffsetDelta({ currentLayout, nextLayout, viewpo
     return 0;
   }
 
+  // The first row with any of it on the screen: the one above ends where it starts when a jump put it
+  // right at the top.
   const anchorIndex = Math.min(
     currentLayout.rowIds.length - 1,
-    lowerBound(currentLayout.bottoms, viewportTop),
+    upperBound(currentLayout.bottoms, viewportTop),
   );
   const anchorRowId = currentLayout.rowIds[anchorIndex];
   const nextAnchorIndex = nextLayout.rowIndexById.get(anchorRowId);
@@ -443,6 +445,12 @@ export function getRowJumpScrollTop({ containerTop, offset, viewportHeight }) {
 export function estimateRowHeight(row, { collapsed, detailsVisible, screen = 'wide' }) {
   if (!row) {
     return 129;
+  }
+
+  // The bar of a run is one line, or two on a phone (measured at 40px and 62px), estimated in the
+  // same proportions.
+  if (row.type === 'run') {
+    return screen === 'phone' ? 75 : 49;
   }
 
   // On a phone, a file or folder without its details is its name, and a folder's line of tags

@@ -23,8 +23,8 @@ export default function useGhostParent({ containerRef, index, virtualRows, virtu
       hoveredDepth < 0 ? null : findRowNearestTo(virtualRows.items.map((item) => item.rowId), clientY, measureRow);
     const update = resolveGhostParent({
       hoveredDepth,
-      targetRow: targetRowId === null ? null : index.rowsById.get(targetRowId),
-      rowsById: index.rowsById,
+      targetRow: targetRowId === null ? null : index.listedById.get(targetRowId),
+      rowsById: index.listedById,
       visibleRowIds,
       bottoms: virtualLayout.bottoms,
       ancestorTopOf: (ancestor) => measureRow(ancestor.id)?.top ?? -100,
@@ -38,7 +38,7 @@ export default function useGhostParent({ containerRef, index, virtualRows, virtu
     if ('columnLineBottom' in update) {
       setColumnLineBottom(update.columnLineBottom);
     }
-  }, [containerRef, index.rowsById, virtualLayout, virtualRows, visibleRowIds]);
+  }, [containerRef, index.listedById, virtualLayout, virtualRows, visibleRowIds]);
 
   const handleTreeMouseMove = useCallback((event) => {
     lastCursorRef.current = { x: event.clientX, y: event.clientY };

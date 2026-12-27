@@ -1,5 +1,8 @@
+import { findTreeRuns } from './treeRuns.js';
+
 // Flat row indexes for the filesystem and archive trees, plus the collapse/detail state helpers
-// that operate on them.
+// that operate on them. `rowsById` holds the entries. `listedById` finds any row of the list by its
+// id: an entry, or, in compared databases, the bar over a run of them (`runs`, see treeRuns.js).
 
 export function buildFlatNodeIndex(nodes) {
   const index = createRowIndex();
@@ -8,7 +11,7 @@ export function buildFlatNodeIndex(nodes) {
     index.rootIds.push(addNodeRows(index, node, 0, [], nodeIndex, nodes.length, null));
   });
 
-  return index;
+  return addRuns(index);
 }
 
 export function buildFlatArchiveIndex(archiveViews) {
@@ -50,7 +53,7 @@ export function buildFlatArchiveIndex(archiveViews) {
     });
   });
 
-  return index;
+  return addRuns(index);
 }
 
 function createRowIndex() {
@@ -58,6 +61,15 @@ function createRowIndex() {
     rootIds: [],
     rowsById: new Map(),
     collapsibleIds: [],
+  };
+}
+
+function addRuns(index) {
+  const runs = findTreeRuns(index);
+  return {
+    ...index,
+    runs,
+    listedById: runs ? { get: (rowId) => index.rowsById.get(rowId) ?? runs.byId.get(rowId) } : index.rowsById,
   };
 }
 
@@ -119,7 +131,7 @@ export function getRowBadge(row) {
   };
 }
 
-// The ids of a row's ancestors, nearest first: the rows to expand to show it.
+// The ids of a row's ancestors, nearest first.
 export function findAncestorIds(rowsById, rowId) {
   const ancestorIds = [];
   let parentId = rowsById.get(rowId)?.parentId;
@@ -131,6 +143,13 @@ export function findAncestorIds(rowsById, rowId) {
   return ancestorIds;
 }
 
+// The rows to open to show a row: its ancestors, and the runs that it or they are in.
+export function findRowsHiding({ rowsById, runs }, rowId) {
+  const ancestorIds = findAncestorIds(rowsById, rowId);
+  const runIds = runs ? [rowId, ...ancestorIds].flatMap((id) => runs.byEntry.get(id)?.id ?? []) : [];
+  return [...ancestorIds, ...runIds];
+}
+
 // The rows "Close all" collapses: folders and archives with entries (files have nothing to hide).
 export function findCollapsibleRowIds(index) {
   return index.collapsibleIds.filter((id) => {
@@ -139,12 +158,22 @@ export function findCollapsibleRowIds(index) {
   });
 }
 
-export function collectVisibleRowIds(rootIds, rowsById, collapsedIds) {
+// The rows the list shows, in order: the entries with nothing closed above them and, before the first
+// entry of each run, its bar, which stands for all of them while it is among the collapsed ones.
+export function collectVisibleRowIds(rootIds, rowsById, collapsedIds, runs = null) {
   const visibleRowIds = [];
 
   function visit(rowId) {
     const row = rowsById.get(rowId);
     if (!row) {
+      return;
+    }
+
+    const run = runs?.byEntry.get(rowId);
+    if (run?.entryIds[0] === rowId) {
+      visibleRowIds.push(run.id);
+    }
+    if (run && collapsedIds.has(run.id)) {
       return;
     }
 

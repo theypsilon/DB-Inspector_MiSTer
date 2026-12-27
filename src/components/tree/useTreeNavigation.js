@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildNodeAnchor, writeLinkAnchor } from '../../lib/urlState.js';
 import { createRowFlash } from '../../lib/rowFlash.js';
-import { findAncestorIds } from '../../lib/treeIndex.js';
+import { startRowJump } from '../../lib/rowJump.js';
+import { findRowsHiding } from '../../lib/treeIndex.js';
 import { collectTextMatchRanges, runAfterNextPaint } from '../../lib/utils.js';
 
 // Brings rows into view for URL anchors, find-in-page matches and anchor-icon clicks: expands
-// collapsed ancestors, scrolls to the row, and highlights the row and its matched text.
+// collapsed ancestors and compressed runs, scrolls to the row, and highlights the row and its matched text.
 // `scrollToUnrenderedRow` handles rows outside the rendered window, which are not in the DOM yet.
 export default function useTreeNavigation({
   index,
@@ -33,7 +34,8 @@ export default function useTreeNavigation({
   );
   const searchTokenRef = useRef(null);
   const searchAnchorTokenRef = useRef(null);
-  const suppressAnchoringRef = useRef(false);
+  // The jump that keeps measured heights from scrolling the page while it settles.
+  const holdingJumpRef = useRef(/** @type {import('../../lib/rowJump.js').RowJump | null} */ (null));
   const resolvedPropAnchor = anchorRowIdProp && index.rowsById.has(anchorRowIdProp)
     ? anchorRowIdProp
     : altAnchorRowId && index.rowsById.has(altAnchorRowId)
@@ -95,12 +97,12 @@ export default function useTreeNavigation({
       return;
     }
 
-    const ancestorsToExpand = findAncestorIds(index.rowsById, anchorRowId);
+    const rowsToOpen = findRowsHiding(index, anchorRowId);
 
-    if (ancestorsToExpand.length) {
+    if (rowsToOpen.length) {
       setCollapsedIds((current) => {
         const next = new Set(current);
-        for (const id of ancestorsToExpand) {
+        for (const id of rowsToOpen) {
           next.delete(id);
         }
         return next;
@@ -113,8 +115,9 @@ export default function useTreeNavigation({
     }
     onAnchorHandled?.();
 
-    // A jump whose search has closed or moved on in the meantime still scrolls, but is not
-    // highlighted. The check repeats when the deferred scroll lands.
+    // A jump whose search has closed in the meantime still scrolls, but is not highlighted. The
+    // check repeats when the deferred scroll lands. One that a later jump follows stops.
+    const jump = startRowJump(holdingJumpRef);
     const searchToken = isSearchMatch ? searchAnchorTokenRef.current : null;
     const isCurrentSearchMatch = () => isSearchMatch && searchTokenRef.current === searchToken;
 
@@ -132,25 +135,32 @@ export default function useTreeNavigation({
     };
 
     const scrollToAnchor = () => {
+      if (jump.ended) {
+        return;
+      }
+
       const element = document.getElementById(`row-${anchorRowId}`);
       if (element) {
         const rect = element.getBoundingClientRect();
         const inViewport = rect.top >= 0 && rect.bottom <= window.innerHeight;
-        if (inViewport) {
+        if (inViewport && !jump.interrupts) {
           applyRowHighlight(element);
+          jump.end();
           return;
         }
-        suppressAnchoringRef.current = true;
+        jump.hold();
         element.scrollIntoView({ block: 'start' });
         applyRowHighlight(element);
-        window.setTimeout(() => {
-          element.scrollIntoView({ block: 'start' });
-          suppressAnchoringRef.current = false;
+        runAfterNextPaint(() => {
+          if (!jump.ended) {
+            document.getElementById(`row-${anchorRowId}`)?.scrollIntoView({ block: 'start' });
+            jump.end();
+          }
         }, 500);
         return;
       }
 
-      scrollToUnrenderedRow({ rowId: anchorRowId, applyRowHighlight, suppressAnchoringRef });
+      scrollToUnrenderedRow({ rowId: anchorRowId, applyRowHighlight, jump });
     };
 
     runAfterNextPaint(scrollToAnchor);
@@ -177,7 +187,7 @@ export default function useTreeNavigation({
 
   return {
     highlightedRowId,
-    suppressAnchoringRef,
+    holdingJumpRef,
     scrollToRow,
     handleAnchorRow,
   };

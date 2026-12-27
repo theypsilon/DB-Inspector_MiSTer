@@ -77,7 +77,8 @@ export function nameDatabases(dbIds) {
  *   --diff-row for a row, --diff for a value or a mark, and --on-diff for its text.
  */
 
-function joinNames(names) {
+/** "a, b and c". @param {string[]} names */
+export function joinNames(names) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 

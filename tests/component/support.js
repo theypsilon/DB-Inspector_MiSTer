@@ -33,12 +33,16 @@ export async function compared(databases, { filter = '', show = 'all' } = {}) {
   const loaded = await Promise.all(databases.map(async (database) => ({ inspection: database.overview ? database : await inspect(database) })));
   const comparison = buildComparison(loaded, { shared: { isSet: Boolean(filter), value: filter } });
   const shown = buildShownComparison(comparison, show);
+  const filesIndex = buildFilesystemIndex(shown);
   // Without archives there is no index of them.
-  const [files, archives] = [buildFilesystemIndex(shown), buildArchivesIndex(shown)].map((index) => [...(index?.rowsById.values() ?? [])]);
+  const archivesIndex = buildArchivesIndex(shown);
+  const [files, archives] = [filesIndex, archivesIndex].map((index) => [...(index?.rowsById.values() ?? [])]);
   return {
     databases: loaded,
     comparison,
     shown,
+    filesIndex,
+    archivesIndex,
     file: (name) => files.find((row) => row.node.name === name),
     archive: (title) => archives.find((row) => row.type === 'archive' && row.archive.title === title),
   };

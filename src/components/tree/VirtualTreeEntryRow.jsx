@@ -1,15 +1,16 @@
 import { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import RunRow from './RunRow.jsx';
 import TreeEntryRow from './TreeEntryRow.jsx';
 import { buildVirtualRowStyle, getRowMeasurementKey, rowTagsHidden } from '../../lib/treeLayout.js';
 import { fitTagCount, getRowTags } from '../../lib/tagFit.js';
 
-// A TreeEntryRow placed at its virtual offset, and drawn over its place in the list with its part
-// of the list's outline (see rowOutline). It reports its rendered height so the list can replace
-// the estimated height with the measured one. Keeping this apart from TreeEntryRow means
-// a new `onHeightChange` (which changes as the page scrolls) re-measures the row without
-// re-rendering its content. It counts the tags that fit on the row's line from the list's
-// `tagFit` widths; when that count changes the row's height, its resize observer measures it again,
-// as for any other change of width.
+// A TreeEntryRow, or the bar of a run (RunRow), placed at its virtual offset, and drawn over its place
+// in the list with its part of the list's outline (see rowOutline). It reports its rendered height so
+// the list can replace the estimated height with the measured one. Keeping this apart from TreeEntryRow
+// means a new `onHeightChange` (which changes as the page scrolls) re-measures the row without
+// re-rendering its content. It counts the tags that fit on the row's line from the list's `tagFit`
+// widths; when that count changes the row's height, its resize observer measures it again, as for any
+// other change of width.
 /**
  * @typedef {object} VirtualRowProps
  * @property {(rowId: string, height: number, options?: { immediate?: boolean }) => void} onHeightChange
@@ -89,6 +90,10 @@ const VirtualTreeEntryRow = memo(
       observer.disconnect();
     };
   }, [row.id, collapsed, detailsVisible, allTags, screen, onHeightChange]);
+
+  if (row.type === 'run') {
+    return <RunRow run={row} compressed={collapsed} onToggle={rowProps.onToggleCollapsed} containerRef={rowRef} virtualStyle={virtualStyle} />;
+  }
 
   return (
     <TreeEntryRow
