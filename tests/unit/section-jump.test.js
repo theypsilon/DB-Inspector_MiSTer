@@ -5,19 +5,23 @@ import { endJump, startRowJump } from '../../src/lib/rowJump.js';
 import { jumpToSection } from '../../src/lib/sectionJump.js';
 
 // A page of `height`, in a window of 800, with a section `top` down it, which draws a frame at each
-// `step`. `went` has where each scroll to the section took it.
+// `step`. `went` has where each scroll to the section took it, and `roundedBy` how much more or less
+// than it is the section's place is each time it is asked.
 let page;
 let section;
 let listeners;
 let signals;
 let pending;
 beforeEach(() => {
-  page = { scrollY: 0, height: 5000, fonts: 'loaded', went: [] };
+  page = { scrollY: 0, height: 5000, fonts: 'loaded', went: [], roundedBy: 0 };
   const end = () => page.height - 800;
   section = {
     top: 3000,
     isConnected: true,
-    getBoundingClientRect: () => ({ top: section.top - page.scrollY }),
+    getBoundingClientRect() {
+      page.roundedBy *= -1;
+      return { top: section.top - page.scrollY + page.roundedBy };
+    },
     scrollIntoView(options) {
       assert.deepEqual(options, { block: 'start' });
       page.scrollY = Math.min(section.top, end());
@@ -90,12 +94,18 @@ test('a jump to a section stays on it as what is above it moves, however late, u
   moveSection(300, { kept: true });
   step();
   assert.equal(page.scrollY, 4869);
+  // Less than a pixel is a move too, though not what a browser rounds a place by.
+  moveSection(-0.95);
+  step();
+  assert.equal(page.scrollY, section.top);
 
+  page.roundedBy = 0.02;
   assert.equal(countSteps(), 8);
   // It is over: what moves now does not take the page anywhere, and it listens to nothing.
+  const { scrollY } = page;
   moveSection(500);
   assert.equal(step(), false);
-  assert.equal(page.scrollY, 4869);
+  assert.equal(page.scrollY, scrollY);
   assert.ok(signals.length > 0 && signals.every(({ aborted }) => aborted));
   assert.equal(startRowJump({ current: null }).interrupts, false);
 });

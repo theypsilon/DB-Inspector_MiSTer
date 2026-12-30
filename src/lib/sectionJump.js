@@ -36,7 +36,9 @@ export function jumpToSection(section) {
   let stillSteps = 0;
   const settle = (stepsLeft) => {
     const place = readPlace();
-    const moved = Math.abs(place.top - last.top) > 1;
+    // Less than a pixel counts as well, since it adds to what the browser rounds a scroll by. The places it
+    // gives are rounded too, by far less than this.
+    const moved = Math.abs(place.top - last.top) > 0.1;
     const scrolled = Math.abs(place.scrollY - last.scrollY) > 1;
     if (moved || scrolled) {
       stillSteps = 0;
