@@ -26,6 +26,11 @@ const database = (dbId, files = {}, extra = {}) => ({
   ...extra,
 });
 
+const LINUX = { version: '261203', hash: '1f7bf2a4ae7bfed1b51085efa8bf784e', size: 135177725, url: 'https://github.com/owner/repo/releases/download/all_releases/linux_release_20261203.7z' };
+
+// What a card, or a database's open row, says: its fields' labels and values.
+const fieldsOf = (card) => [...card.querySelectorAll('.metadata-item')].map((item) => [text(item.querySelector('dt')), text(item.querySelector('dd'))]);
+
 // A database loaded from a URL, as the page shows it.
 async function fromUrl(json, url) {
   const inspection = await inspect(json);
@@ -89,6 +94,39 @@ describe('the database overview', () => {
     render(<DatabaseOverview inspection={{ ...read, source: { ...read.source, standInUrl } }} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />);
     expect(screen.getByText('Read from')).toBeTruthy();
     expect(screen.getByText(`${standInUrl}, since www.example.com does not let websites read its database`)).toBeTruthy();
+  });
+
+  test('the Linux a database installs has a card of its own, with a link to its file, Detailed or not', async () => {
+    const show = async (linux, detailed = false) =>
+      render(<DatabaseOverview inspection={await inspect(database('mine', {}, { linux }))} detailed={detailed} onDetailedChange={() => {}} onInstall={() => {}} />);
+    const cards = () => [...document.querySelectorAll('.metadata-card')];
+    const titles = () => cards().map((card) => text(card.querySelector('h3')));
+    const linuxCard = () => cards()[titles().indexOf('Linux')];
+
+    const { unmount } = await show(LINUX);
+    expect(titles()).toEqual(['Source', 'Counts', 'Linux']);
+    expect(fieldsOf(linuxCard())).toEqual([
+      ['Version', '261203'],
+      ['Size', '129 MB (135,177,725 bytes)'],
+      ['MD5 HASH', LINUX.hash],
+      ['Download URL', LINUX.url],
+    ]);
+    expect(within(linuxCard()).getByRole('link').getAttribute('href')).toBe(LINUX.url);
+    expect(within(linuxCard()).getByText(LINUX.hash).localName).toBe('code');
+    unmount();
+
+    const detailed = await show(LINUX, true);
+    expect(titles()).toEqual(['Source', 'Counts', 'Linux', 'Options']);
+    detailed.unmount();
+
+    // A database is anybody's file: what its Linux lacks, or makes no sense, says so.
+    const broken = await show({ version: { number: 1 }, size: 'big', url: 7 });
+    expect(fieldsOf(linuxCard()).map(([, value]) => value)).toEqual(Array(4).fill('Missing'));
+    expect(linuxCard().querySelector('a, code')).toBeNull();
+    broken.unmount();
+
+    await show(undefined, true);
+    expect(titles()).toEqual(['Source', 'Counts', 'Options']);
   });
 
   test('Clear database asks to clear it, uploaded or not', async () => {
@@ -211,6 +249,27 @@ describe('combined databases', () => {
     const [proxiedCard, directCard] = document.querySelectorAll('article.combined-database-card');
     expect(within(proxiedCard).getByText('gh-proxy.com, since GitHub does not let websites read release downloads')).toBeTruthy();
     expect(within(directCard).queryByText('Read through')).toBeNull();
+  });
+
+  test('a database that installs Linux says which and its size, on its card or its open row, and with Detailed its hash and a link to its file', async () => {
+    const linuxOf = (part) => fieldsOf(part).filter(([label]) => label.startsWith('Linux'));
+    const show = async (linuxes, detailed) => {
+      const databases = await Promise.all(linuxes.map(async (linux, index) => ({ inspection: await inspect(database(`db${index}`, {}, { linux })), filterDefaults: {} })));
+      const { unmount } = render(<CombinedOverview databases={databases} detailed={detailed} onDetailedChange={() => {}} onInstall={() => {}} />);
+      const parts = [...document.querySelectorAll('.combined-database-card')];
+      const shown = { fields: parts.map(linuxOf), links: parts.map((part) => part.querySelector(`a[href="${LINUX.url}"]`) !== null) };
+      unmount();
+      return shown;
+    };
+    const summary = [['Linux', '261203 · 129 MB']];
+    const everything = [...summary, ['Linux MD5 HASH', LINUX.hash], ['Linux Download URL', LINUX.url]];
+
+    expect(await show([LINUX, undefined], false)).toEqual({ fields: [summary, []], links: [false, false] });
+    expect(await show([LINUX, undefined], true)).toEqual({ fields: [everything, []], links: [true, false] });
+    // The compact list's rows open to the same.
+    expect(await show([undefined, LINUX, undefined, undefined], true)).toEqual({ fields: [[], everything, [], []], links: [false, true, false, false] });
+    // Without a size there is only its version to tell, or that it has none.
+    expect((await show([{ version: '261203' }, {}], false)).fields).toEqual([[['Linux', '261203']], [['Linux', 'Missing']]]);
   });
 
   test('in the compact list, each database opens on its own, and the list collapses with the Detailed toggle at hand', async () => {

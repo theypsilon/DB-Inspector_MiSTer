@@ -1147,7 +1147,7 @@ async function inspectDatabase(rawDatabase, source) {
       baseFilesUrl: dbBaseFilesUrl,
       defaultFilter: getString(rawDatabase.default_options?.filter),
       importedDatabases: Array.isArray(rawDatabase.db_files) ? rawDatabase.db_files : [],
-      linux: isPlainObject(rawDatabase.linux) ? rawDatabase.linux : null,
+      linux: readLinux(rawDatabase.linux),
       tagDictionary: allTagNames,
       counts: {
         files: Object.keys(files).length,
@@ -1157,6 +1157,22 @@ async function inspectDatabase(rawDatabase, source) {
     },
     filesystemTree,
     archiveViews,
+  };
+}
+
+// The Linux system a database updates MiSTer to (its `linux`), or null when it brings none. A part that
+// is missing, or not what it should be, is null: a database is anybody's file.
+function readLinux(linux) {
+  if (!isPlainObject(linux)) {
+    return null;
+  }
+
+  const textOf = (value) => getString(typeof value === 'number' ? String(value) : value);
+  return {
+    version: textOf(linux.version),
+    hash: textOf(linux.hash),
+    size: normalizeRecordSize(linux.size ?? undefined),
+    url: getString(linux.url),
   };
 }
 

@@ -1,4 +1,4 @@
-import { formatBytes } from './database.js';
+import { HASH_LABEL, formatBytes } from './database.js';
 
 export const FILTER_INPUT_DEBOUNCE_MS = 600;
 export const DEFAULT_CLUSTER_SIZE_BYTES = 128 * 1024;
@@ -169,6 +169,42 @@ export function formatCounts(counts) {
     `${counts.folders.toLocaleString()} folders, ` +
     `${counts.archives.toLocaleString()} archives`
   );
+}
+
+// The Linux system a database installs: its version, and the hash of its file, which together say
+// whether two databases install the same one.
+/** @param {{ version: string | null, hash: string | null } | null} linux */
+export function nameLinux(linux) {
+  return [linux?.version, linux?.hash].filter(Boolean).join(' · ') || (linux ? 'Unnamed' : 'None');
+}
+
+/** @typedef {{ version: string | null, hash: string | null, size: number | null, url: string | null }} Linux */
+
+// What the card of a database alone says of its Linux.
+/** @param {Linux} linux */
+export function linuxFields({ version, hash, size, url }) {
+  return [
+    { label: 'Version', value: version ?? 'Missing' },
+    { label: 'Size', value: size === null ? 'Missing' : `${formatBytes(size)} (${size.toLocaleString()} bytes)` },
+    { label: HASH_LABEL, value: hash ?? 'Missing', kind: hash ? 'code' : undefined },
+    { label: 'Download URL', value: url ?? 'Missing', kind: 'url' },
+  ];
+}
+
+// The same for one of several combined databases, whose narrow card has no room for a hash and a long
+// URL: they wait for Detailed. Nothing for a database that installs no Linux.
+/** @param {Linux | null} linux @param {boolean} detailed */
+export function combinedLinuxFields(linux, detailed) {
+  if (!linux) {
+    return [];
+  }
+
+  const [version, , hash, url] = linuxFields(linux);
+  const summary = linux.size === null ? version.value : `${version.value} · ${formatBytes(linux.size)}`;
+  return [
+    { label: 'Linux', value: summary },
+    ...(detailed ? [hash, url].map((field) => ({ ...field, label: `Linux ${field.label}` })) : []),
+  ];
 }
 
 // The line that says a source was not read from its own URL: through the release mirror, or from the

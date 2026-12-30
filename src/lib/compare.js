@@ -8,7 +8,7 @@ import {
 } from './database.js';
 import { normalizeFilterPromptValue, resolveEffectiveDefaultFilter } from './filterDefaults.js';
 import { UNSET_FILTER, addIncomingDatabaseFilters } from './combinedFilters.js';
-import { formatCounts, readThroughFields } from './utils.js';
+import { formatCounts, nameLinux, readThroughFields } from './utils.js';
 
 // Compares databases: their filtered trees are merged into one, where each file, folder and archive
 // says which databases have it and what differs between them. Two databases show as a diff does, the
@@ -684,8 +684,7 @@ export function compareOverviews(inspections, { detailed }) {
   const tagNames = inspections.map(({ overview }) => new Set(overview.tagDictionary.map(({ name }) => normalizeTagName(name))));
   const differs = (valueOf) => inspections.some((inspection, index) => valueOf(inspection, index) !== valueOf(inspections[0], 0));
   const listed = ({ overview }) => (overview.importedDatabases.length ? overview.importedDatabases.map(String) : ['None']);
-  // The Linux system a database updates MiSTer to: its version, and the hash of its file.
-  const linuxOf = ({ overview: { linux } }) => [linux?.version, linux?.hash].filter(Boolean).join(' · ') || (linux ? 'Unnamed' : 'None');
+  const linuxOf = ({ overview }) => nameLinux(overview.linux);
   const linuxShown = detailed || inspections.some(({ overview }) => overview.linux);
   const option = (field, isDifferent) => (detailed || isDifferent ? [{ ...field, differs: isDifferent }] : []);
 

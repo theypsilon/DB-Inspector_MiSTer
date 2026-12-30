@@ -203,6 +203,23 @@ test('database with default_options.filter includes the defaultFilter in the ove
   assert.equal(result.inspection.overview.defaultFilter, '!cheats');
 });
 
+test('the Linux a database installs is read part by part, and what is missing or makes no sense is left out', async () => {
+  const linuxOf = async (linux) => (await loadDatabaseSourceFile(makeJsonFile(makeMinimalDb({ linux })))).inspection.overview.linux;
+  const release = { version: '261203', hash: '1f7bf2a4ae7bfed1b51085efa8bf784e', size: 135177725, url: 'https://example.com/linux_release_20261203.7z' };
+  const nothing = { version: null, hash: null, size: null, url: null };
+
+  assert.deepEqual(await linuxOf(release), release);
+  assert.deepEqual(await linuxOf({ ...release, version: 261203, note: 'not a part of it' }), release);
+  assert.deepEqual(await linuxOf({ version: '261203' }), { ...nothing, version: '261203' });
+  assert.deepEqual(await linuxOf({ version: { number: 1 }, hash: ['aa'], size: 'big', url: 7 }), nothing);
+  assert.deepEqual(await linuxOf({ version: '', hash: '', size: null, url: '' }), nothing);
+  assert.deepEqual(await linuxOf({}), nothing);
+  // Most databases install none.
+  assert.equal(await linuxOf(undefined), null);
+  assert.equal(await linuxOf(null), null);
+  assert.equal(await linuxOf('261203'), null);
+});
+
 test('INI with no [mister] section still parses entries and has empty defaultFilter', async () => {
   const ini = [
     '[alpha_db]',

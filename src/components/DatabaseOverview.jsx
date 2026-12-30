@@ -5,10 +5,10 @@ import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import { breakableId } from './ui/breakableId.jsx';
 import useMediaQuery from '../hooks/useMediaQuery.js';
-import { NARROW_SCREEN_QUERY, readThroughFields } from '../lib/utils.js';
+import { NARROW_SCREEN_QUERY, linuxFields, readThroughFields } from '../lib/utils.js';
 
 /**
- * The loaded database: its identity, source, counts and options, with the Detailed toggle, the
+ * The loaded database: its identity, source, counts, Linux and options, with the Detailed toggle, the
  * Install button, Compare with…, which goes to Compare to choose what to compare it with, and Clear,
  * which goes back to the start page.
  * @param {{
@@ -24,7 +24,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
   // On a narrow screen the title has the line to itself, and a long db_id breaks after its _ and /.
   // Beside the cards and the buttons it has no such breaks: they are what makes room.
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
-  const { dbId } = inspection.overview;
+  const { dbId, linux } = inspection.overview;
 
   return (
     <section id="section-database" className="panel overview-panel">
@@ -101,6 +101,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
             },
           ]}
         />
+        {linux ? <MetadataCard title="Linux" fields={linuxFields(linux)} /> : null}
         {detailed ? (
           <MetadataCard
             title="Options"

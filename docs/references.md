@@ -52,7 +52,7 @@ These are not vendored as docs in the repo, but the app explicitly depends on th
   - Used at runtime to build the known-database catalog by parsing `databases.py`.
 - Real MiSTer Downloader database conventions
   - Reflected in `src/lib/database.js` support for:
-    - `db_id`, `timestamp`, `files`, `folders`, `archives`
+    - `db_id`, `timestamp`, `files`, `folders`, `archives`, `linux`
     - `tag_dictionary` and legacy `tags_dictionary`
     - `summary_inline` and `summary_file`
     - legacy ZIP/archive variants and path validation rules
@@ -62,6 +62,9 @@ These are not vendored as docs in the repo, but the app explicitly depends on th
 - Downloader's database checks
   - `https://github.com/MiSTer-devel/Downloader_MiSTer/blob/main/src/downloader/db_entity.py`
   - What Downloader accepts as a database (`isDownloaderDatabase`), used to pick the databases out of uploaded folders. Downloader also lowercases `db_id`; the inspector compares `db_id`s exactly.
+- Downloader's Linux update
+  - `https://github.com/MiSTer-devel/Downloader_MiSTer/blob/main/src/downloader/linux_updater.py`
+  - The parts of a database's `linux`, and why combined databases that bring more than one get a warning: only the first in `downloader.ini` is installed.
 - `Distribution_MiSTer`-style data
   - The parser and path validation rules are clearly designed around real MiSTer distribution databases.
 - gh-proxy.com

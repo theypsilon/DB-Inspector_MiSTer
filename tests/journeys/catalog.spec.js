@@ -60,6 +60,7 @@ test.beforeEach(async ({ page }) => {
       tag_dictionary: { arcade: 0, console: 1 },
       files: { [`cores/${dbId.replaceAll('/', '_')}.rbf`]: { size: 1, hash: dbId, tags: [0] }, 'cores/console.rbf': { size: 2, hash: dbId, tags: [1] } },
       folders: {},
+      linux: buildLinux('MiSTer-devel/Distribution_MiSTer', 'a'),
     });
     const zipped = url.endsWith('.zip');
     await page.route(url, (route) =>
@@ -433,9 +434,10 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
 
   const issues = page.locator('#section-issues .issue');
   const issueAbout = async (path) => (await issues.evaluateAll(readIssueLines)).find(({ about }) => about === path);
+  const expectNothingInside = (boxes) => expect.poll(() => page.locator(boxes).evaluateAll(findWiderThanTheirBox)).toEqual([]);
   const expectNothingWider = async (boxes) => {
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
-    await expect.poll(() => page.locator(boxes).evaluateAll(findWiderThanTheirBox)).toEqual([]);
+    await expectNothingInside(boxes);
   };
 
   const title = page.getByRole('heading', { name: dbId, exact: true });
@@ -454,11 +456,11 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await issueAbout(longPath)).toMatchObject({ besideLevel: true, messageBeside: true, messageWidth: 224 });
   });
 
-  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own', async () => {
+  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own; and the hash and the URL of its Linux break inside their card', async () => {
     // 300px stands for larger text on the narrowest phone.
     for (const width of [720, 300, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect.poll(() => issues.evaluateAll(findWiderThanTheirBox)).toEqual([]);
+      await expectNothingInside('#section-issues .issue, #section-database .metadata-card');
       expect(await issueAbout(longPath)).toMatchObject({ messageBeside: false, messageFillsLine: true });
       expect(await issueAbout(shortPath)).toMatchObject({ messageBeside: false, messageFillsLine: true, aboutRows: 1 });
     }
@@ -490,6 +492,12 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect((await issues.evaluateAll(readIssueLines)).filter(({ messageWidth }) => messageWidth < 224)).toEqual([]);
     await page.setViewportSize({ width: 1024, height: 800 });
     expect(await issueAbout(shortPath)).toMatchObject({ besideLevel: true, messageBeside: true });
+  });
+
+  await test.step('on a phone, the warning about the Linux both install, with their hashes, stays inside its issue', async () => {
+    await expect(issues.filter({ hasText: '2 databases install Linux' })).toContainText(`${dbId} (261203 · ${'b'.repeat(32)})`);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expectNothingWider('#section-issues .issue, .combined-database-card .metadata-list');
   });
 });
 
@@ -718,7 +726,13 @@ function buildVersion(dbId, version) {
     },
     folders: { _Arcade: { tags: ['arcade'] }, [shared]: {}, [`_Arcade/${version}`]: {} },
     archives: { an_archive_with_quite_a_long_id: archive('an_archive_with_quite_a_long_id', newer ? 'v2.0' : 'v1.0'), [`archive_only_in_the_${version}_version`]: archive(version, 'v1.0') },
+    linux: buildLinux(dbId, newer ? 'b' : 'c'),
   };
+}
+
+// The Linux a database installs, with a hash that has nowhere to break and a URL as long as real ones.
+function buildLinux(repository, letter) {
+  return { version: '261203', hash: letter.repeat(32), size: 135177725, url: `https://github.com/${repository}/releases/download/all_releases/linux_release_20261203.7z` };
 }
 
 // Runs in the page, on a focused input in a dialog: whether its focus ring shows, how it is drawn,

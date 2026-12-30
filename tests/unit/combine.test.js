@@ -201,6 +201,38 @@ test('issues name their database, and each collided path counts once for the siz
   );
 });
 
+test('when more than one database installs Linux, a warning says which, each with its version, and that Downloader installs only one', async () => {
+  const installing = (dbId, version, hash, extra = {}) => ({ ...database(dbId, extra), linux: { version, hash, size: 1, url: `https://example.com/${dbId}.7z` } });
+  const warnings = async (...databases) => {
+    const { issues } = combineDatabaseViews(await Promise.all(databases.map((db) => view(db))));
+    return issues.filter(({ context }) => context === 'linux').map(({ level, message }) => [level, message]);
+  };
+  const said = (databases) => [['warning', `${databases}. Downloader installs only one, from the database that comes first in downloader.ini, and ignores the rest.`]];
+
+  assert.deepEqual(await warnings(installing('alpha', '261203', 'aa'), installing('beta', '250402', 'bb')), said('2 databases install Linux: alpha (261203), beta (250402)'));
+  // The same one in both is still installed once, and a hash is the same in capitals.
+  assert.deepEqual(await warnings(installing('alpha', '261203', 'aa'), installing('beta', '261203', 'AA')), said('2 databases install Linux: alpha (261203), beta (261203)'));
+  // Two that are not the same but have the same version are told apart by their hashes, and only those two.
+  assert.deepEqual(
+    await warnings(installing('alpha', '261203', 'aa'), installing('beta', '250402', 'cc'), installing('gamma', '261203', 'bb')),
+    said('3 databases install Linux: alpha (261203 · aa), beta (250402), gamma (261203 · bb)'),
+  );
+  assert.deepEqual(await warnings(installing('alpha', '261203', 'aa'), { ...database('beta'), linux: {} }), said('2 databases install Linux: alpha (261203), beta (no version)'));
+
+  // One alone is what Downloader expects.
+  assert.deepEqual(await warnings(installing('alpha', '261203', 'aa'), database('beta')), []);
+  assert.deepEqual(await warnings(database('alpha'), { ...database('beta'), linux: null }), []);
+});
+
+test('the warning about Linux comes after the one about collisions and before each database’s issues, whatever their filters leave', async () => {
+  const content = { tag_dictionary: { arcade: 0 }, files: { 'x.rbf': { size: 1, hash: 'x', tags: [0] } } };
+  const databases = ['alpha', 'beta'].map((dbId) => ({ ...database(dbId, content), timestamp: 'soon', linux: { version: '261203' } }));
+  const contexts = async (filter) => combineDatabaseViews(await Promise.all(databases.map((db) => view(db, filter)))).issues.map(({ context, dbId }) => dbId ?? context);
+
+  assert.deepEqual(await contexts(''), ['collisions', 'linux', 'alpha', 'beta']);
+  assert.deepEqual(await contexts('!arcade'), ['linux', 'alpha', 'beta']);
+});
+
 test('counting the files of combined databases gives what combining them counts, without combining them', async () => {
   const archive = (id, files) => ({
     [id]: {

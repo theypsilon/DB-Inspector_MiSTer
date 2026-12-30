@@ -1,4 +1,5 @@
 import { buildTreeFromRecords } from './database.js';
+import { nameLinux } from './utils.js';
 
 // Combines the filtered views of several databases into one view. Their files, folders and
 // archives are shown side by side, except for collisions: paths that more than one database would
@@ -96,6 +97,7 @@ export function combineDatabaseViews(entries) {
 
   const issues = [
     ...(collisions.length ? [buildCollisionIssue(collisions)] : []),
+    ...buildLinuxIssues(entries),
     ...entries.flatMap(({ dbId, view }) =>
       view.issues.map((issue) => ({ ...issue, id: `${dbId}:${issue.id}`, dbId })),
     ),
@@ -222,6 +224,32 @@ function buildCollisionIssue(collisions) {
       `${pathCount} claimed by more than one database${identical}: ${dbIds.join(', ')}. ` +
       'They are listed under Path collisions instead of the other sections.',
   };
+}
+
+// Downloader updates Linux from a single database: of those that install one, the first in
+// downloader.ini. The version says which each installs, with its hash when another database has a
+// different one of that version.
+function buildLinuxIssues(entries) {
+  const installing = entries.filter(({ view }) => view.overview.linux).map(({ dbId, view }) => ({ dbId, linux: view.overview.linux }));
+  if (installing.length < 2) {
+    return [];
+  }
+
+  const isSame = (left, right) => nameLinux(left).toLowerCase() === nameLinux(right).toLowerCase();
+  const names = installing.map(({ dbId, linux }) => {
+    const needsHash = installing.some((other) => other.linux.version === linux.version && !isSame(other.linux, linux));
+    return `${dbId} (${needsHash ? nameLinux(linux) : linux.version ?? 'no version'})`;
+  });
+  return [
+    {
+      id: 'linux',
+      level: 'warning',
+      context: 'linux',
+      message:
+        `${installing.length} databases install Linux: ${names.join(', ')}. ` +
+        'Downloader installs only one, from the database that comes first in downloader.ini, and ignores the rest.',
+    },
+  ];
 }
 
 function buildCollisionSizeRecord(collision) {

@@ -4,7 +4,7 @@ import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import MetadataList from './ui/MetadataList.jsx';
 import { breakableId } from './ui/breakableId.jsx';
-import { COMBINED_DATABASES_IN_FULL_MAX, formatCounts, readThroughFields } from '../lib/utils.js';
+import { COMBINED_DATABASES_IN_FULL_MAX, combinedLinuxFields, formatCounts, readThroughFields } from '../lib/utils.js';
 
 // Up to COMBINED_DATABASES_IN_FULL_MAX combined databases show as cards. More show as a compact
 // list in columns, a row each that opens on its own, in a section that collapses. A row shows only
@@ -19,6 +19,7 @@ function databaseFields(inspection, detailed) {
     { label: 'Loaded from', value: inspection.source.sourceLabel, kind: 'url' },
     ...readThroughFields(inspection.source),
     { label: 'Counts', value: formatCounts(inspection.overview.counts) },
+    ...combinedLinuxFields(inspection.overview.linux, detailed),
     ...(detailed
       ? [
           { label: 'base_files_url', value: inspection.overview.baseFilesUrl || 'None', kind: 'url' },
