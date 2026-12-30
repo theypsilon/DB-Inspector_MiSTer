@@ -3,11 +3,13 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import TreeSection from '../../src/components/tree/TreeSection.jsx';
-import { compared, text } from './support.js';
+import { holdPage } from '../../src/lib/pageScroll.js';
+import { compared, stubScroll, text, unstubScroll } from './support.js';
 
 // A tree list: the bars of runs of entries only the same compared databases have, and compressing them;
-// and the jumps to rows, those inside a compressed run included. jsdom has no layout: where jumps land, and
-// where compressing a run from the middle of it leaves the page, are checked in a browser (large-tree.spec.js).
+// the jumps to rows, those inside a compressed run included; and the list under a dialog. jsdom has no
+// layout: where jumps land, and where compressing a run from the middle of it leaves the page, are checked
+// in a browser (large-tree.spec.js).
 
 const listed = (count, name) => Array.from({ length: count }, (_, index) => name(String(index).padStart(2, '0')));
 const database = (dbId, paths, extra = {}) => ({
@@ -23,10 +25,20 @@ const database = (dbId, paths, extra = {}) => ({
 const CORES = listed(10, (number) => `cores/core_${number}.rbf`);
 const BOTH = ['cores/last.rbf', 'readme.txt'];
 
+// What a dialog does to the page behind it.
+let release = null;
+const openDialog = () => { release = holdPage(); };
+function closeDialog() {
+  release?.();
+  release = null;
+}
+
 afterEach(() => {
+  closeDialog();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  unstubScroll();
 });
 
 function Section(props) {
@@ -151,7 +163,10 @@ describe('a run of entries that only the same databases have', () => {
     expect(list()).toEqual(['cores', 'last.rbf', 'readme.txt']);
   });
 
-  test('from the middle of it, a button compresses it, and draws the list where that leaves the page in the same go', async () => {
+  test.each([
+    ['', () => {}],
+    [', which a dialog may hold', () => { openDialog(); vi.stubGlobal('scrollY', 0); }],
+  ])('from the middle of it, a button compresses it, and draws the list where that leaves the page%s, in the same go', async (_held, cover) => {
     // The run starts far below what the list always draws, its first rows.
     const both = [...listed(99, (number) => `a_shared_${number}.rbf`), ...listed(99, (number) => `z_shared_${number}.rbf`)];
     const { filesIndex } = await compared([database('old_db', [...listed(99, (number) => `only_${number}.rbf`), ...both]), database('new_db', both)]);
@@ -171,6 +186,7 @@ describe('a run of entries that only the same databases have', () => {
     expect(button().title).toBe('99 files only in old_db');
     expect(button().style.getPropertyValue('--diff')).toBe('var(--side-a)');
 
+    cover();
     act(() => button().click());
     const at = list().indexOf(whole);
     expect(list().slice(at - 1, at + 2)).toEqual(['a_shared_98.rbf', whole, 'z_shared_00.rbf']);
@@ -202,13 +218,53 @@ describe('a run of entries that only the same databases have', () => {
   });
 });
 
+describe('far down a list', () => {
+  const files = listed(300, (number) => `cores/core_${number}.rbf`);
+
+  test('a dialog leaves the rows behind it as they are, and the page where it was once it closes', async () => {
+    const { filesIndex } = await compared([database('old_db', files), database('new_db', files)]);
+    stubScroll();
+    layOutList();
+    const moves = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    vi.useFakeTimers();
+    const drawFrame = holdFrames();
+    const shown = () => [document.querySelector('.tree-root').style.height, ...list()];
+    // What the page shows once it has scrolled, in each frame until it is still.
+    const framesAfter = async (scroll) => {
+      scroll();
+      window.dispatchEvent(new Event('scroll'));
+      const frames = [];
+      for (let frame = 0; frame < 5; frame += 1) {
+        await drawFrame();
+        frames.push(shown());
+        await act(() => vi.advanceTimersByTimeAsync(200));
+      }
+      return frames;
+    };
+    render(<Section index={filesIndex} />);
+    await framesAfter(() => window.scrollTo(0, 5000));
+    const before = shown();
+    // Its first rows, always drawn, and those near the screen.
+    expect(['core_00.rbf', 'core_12.rbf', 'core_17.rbf', 'core_29.rbf'].map((name) => before.includes(name))).toEqual([true, false, true, false]);
+    moves.mockClear();
+
+    const allTheSame = Array.from({ length: 5 }, () => before);
+    expect(await framesAfter(openDialog)).toEqual(allTheSame);
+    expect(window.scrollY).toBe(0);
+    expect(await framesAfter(closeDialog)).toEqual(allTheSame);
+    expect(moves).not.toHaveBeenCalled();
+    expect(window.scrollY).toBe(5000);
+  });
+});
+
 // jsdom's boxes are empty, so the rows' are given: 40px each, at `top` on the screen.
 const boxOf = (top) => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top });
 
-// The same for the rows, below the screen, of a list that starts at the top of the page.
+// The same for the rows, below the screen, of a list that starts at the top of the page, which its body
+// carries up while a dialog holds it.
 const layOutList = () =>
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function getBoundingClientRect() {
-    return boxOf(this.classList.contains('tree-root') ? -window.scrollY : 1000);
+    return boxOf(this.classList.contains('tree-root') ? (Number.parseFloat(document.body.style.top) || 0) - window.scrollY : 1000);
   });
 
 function scrollPageTo(top) {
@@ -393,6 +449,50 @@ describe('a jump to a row', () => {
     }
     await measureAt(50_000);
     expect(moves).toHaveBeenCalled();
+  });
+
+  test('under a dialog, a list is drawn where the page is, rows measured there leave it where it is, and a jump is where it is left', async () => {
+    const files = listed(300, (number) => `cores/core_${number}.rbf`);
+    const { filesIndex } = await compared([database('old_db', files), database('new_db', files)]);
+    stubScroll();
+    layOutList();
+    vi.useFakeTimers();
+    const drawFrame = holdFrames();
+    const settle = async () => {
+      for (let frame = 0; frame < 5; frame += 1) {
+        await drawFrame();
+        await advance(200);
+      }
+    };
+    // Where the rows are on the screen, from their places in the list.
+    const places = () =>
+      [...document.querySelectorAll('.tree-root .tree-entry')].map((row) => [text(row.querySelector('h3')), Number.parseFloat(row.style.top) + Number.parseFloat(document.body.style.top)]);
+
+    window.scrollTo(0, 5000);
+    openDialog();
+    const { rerender } = render(<Section index={filesIndex} />);
+    // At once, before a frame.
+    expect(list()).toContain('core_170.rbf');
+    closeDialog();
+
+    // The dialog opens once the page has drawn the rows it scrolled to, and before it measures them.
+    window.scrollTo(0, 9000);
+    window.dispatchEvent(new Event('scroll'));
+    await drawFrame();
+    openDialog();
+    const firstOnScreen = places().findLast(([, top]) => top <= 0);
+    await settle();
+    // Those above the screen are 40px, and were estimated at more.
+    expect(document.body.style.top).not.toBe('-9000px');
+    expect(places()).toContainEqual(firstOnScreen);
+
+    rerender(<Section index={filesIndex} searchMatch={match(filesIndex, 'core_90.rbf', 1)} />);
+    await settle();
+    expect(list()).not.toContain('core_90.rbf');
+    closeDialog();
+    window.dispatchEvent(new Event('scroll'));
+    await drawFrame();
+    expect(list()).toContain('core_90.rbf');
   });
 
   test('rows measured once the page has scrolled past them, but not drawn yet, keep it where it is', async () => {

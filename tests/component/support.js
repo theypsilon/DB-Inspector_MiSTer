@@ -70,6 +70,26 @@ export async function addToCompare(user, chooser, url) {
   await user.click(within(chooser).getByRole('button', { name: 'Add' }));
 }
 
+// A page that scrolls as a browser's does: while a dialog holds it, its body is fixed, which leaves
+// nothing to scroll.
+const plainScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+export function stubScroll() {
+  let top = 0;
+  const settle = () => {
+    if (document.body.style.position === 'fixed') top = 0;
+    return top;
+  };
+  Object.defineProperty(window, 'scrollY', { configurable: true, get: settle });
+  vi.spyOn(window, 'scrollTo').mockImplementation((_left, next) => {
+    top = next;
+    settle();
+  });
+}
+
+export function unstubScroll() {
+  Object.defineProperty(window, 'scrollY', plainScrollY);
+}
+
 // Answers the page's requests from `routes`, by URL, each an answer or a promise of one; anything else
 // fails to fetch.
 export function serve(routes) {

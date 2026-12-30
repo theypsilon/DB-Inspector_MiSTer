@@ -19,6 +19,16 @@ export function scrollPage(top) {
   document.body.style.top = `-${top}px`;
 }
 
+/** Scrolls the page by `distance`, also while a dialog holds it. @param {number} distance */
+export function scrollPageBy(distance) {
+  if (heldAt === null) {
+    window.scrollBy(0, distance);
+    return;
+  }
+
+  scrollPage(heldAt + distance);
+}
+
 /** Holds the page where it is, and returns the function that lets go of it. */
 export function holdPage() {
   const { style } = document.body;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { holdPage, readPageScroll, scrollPage } from '../../src/lib/pageScroll.js';
+import { holdPage, readPageScroll, scrollPage, scrollPageBy } from '../../src/lib/pageScroll.js';
 
 // A page that scrolls as a browser's does: once its body is fixed, there is nothing to scroll.
 let style;
@@ -17,6 +17,9 @@ beforeEach(() => {
     },
     scrollTo(_left, top) {
       scrolled = style.position === 'fixed' ? 0 : top;
+    },
+    scrollBy(_left, distance) {
+      this.scrollTo(0, scrolled + distance);
     },
   };
 });
@@ -43,8 +46,12 @@ test('a page scrolled while a dialog holds it is there once the dialog closes', 
   assert.deepEqual([style.top, readPageScroll()], ['-900px', 900]);
   release();
   assert.deepEqual([window.scrollY, style.top], [900, '']);
-  // The next dialog holds it from there.
+  // The next dialog holds it from there. Rows measured above the screen move it, held or not.
+  scrollPageBy(-21);
   const again = holdPage();
-  assert.equal(readPageScroll(), 900);
+  assert.equal(readPageScroll(), 879);
+  scrollPageBy(40);
+  assert.deepEqual([style.top, readPageScroll()], ['-919px', 919]);
   again();
+  assert.equal(window.scrollY, 919);
 });

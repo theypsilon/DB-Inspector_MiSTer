@@ -11,6 +11,7 @@ import {
   shouldDeferRowMeasurement,
   updateVirtualRowLayout,
 } from '../../lib/treeLayout.js';
+import { readPageScroll, scrollPage, scrollPageBy } from '../../lib/pageScroll.js';
 import { isTouchDevice, runAfterNextPaint } from '../../lib/utils.js';
 import { recallTree, rememberTree } from './treeMemory.js';
 
@@ -144,22 +145,22 @@ export function useVirtualRowWindow({
         currentMeasuredHeights,
         nextMeasuredHeights,
         // Where the page is now, which a jump may have scrolled far from where it was last drawn.
-        viewportTop: Math.max(0, window.scrollY - containerTop),
+        viewportTop: Math.max(0, readPageScroll() - containerTop),
         currentLayout: virtualLayoutRef.current,
       });
     }
 
     measuredHeightsRef.current = nextMeasuredHeights;
     rememberTree(index, { measuredHeights: nextMeasuredHeights });
-    const scrollYBefore = typeof window !== 'undefined' ? window.scrollY : 0;
+    const scrollYBefore = typeof window !== 'undefined' ? readPageScroll() : 0;
     flushSync(() => {
       setMeasuredHeights(nextMeasuredHeights);
     });
 
     if (typeof window !== 'undefined') {
-      const remainingDelta = getRemainingScrollAnchorDelta({ delta: scrollAnchorDelta, scrollYBefore, scrollYAfter: window.scrollY });
+      const remainingDelta = getRemainingScrollAnchorDelta({ delta: scrollAnchorDelta, scrollYBefore, scrollYAfter: readPageScroll() });
       if (shouldApplyScrollAnchor(remainingDelta, { touchDevice: isTouchDevice, suppressed: holdingJumpRef.current !== null })) {
-        window.scrollBy(0, remainingDelta);
+        scrollPageBy(remainingDelta);
       }
     }
     // Not read here, `viewport.scrollY` makes this and the rows' `onHeightChange` new as the page
@@ -254,7 +255,7 @@ export function useVirtualRowWindow({
       return;
     }
 
-    const nextTop = Math.round(element.getBoundingClientRect().top + window.scrollY);
+    const nextTop = Math.round(element.getBoundingClientRect().top + readPageScroll());
     setContainerTop((current) => (current === nextTop ? current : nextTop));
   }, [containerRef, index, setContainerTop, viewport.layoutVersion]);
 
@@ -267,8 +268,8 @@ export function scrollToRowOffset({ containerRef, containerTop, virtualLayoutRef
   const { offsets, rowIndexById } = virtualLayoutRef.current;
   const offset = offsets[rowIndexById.get(rowId)];
   if (offset != null) {
-    const top = containerRef.current ? Math.round(containerRef.current.getBoundingClientRect().top + window.scrollY) : containerTop;
-    window.scrollTo(0, getRowJumpScrollTop({ containerTop: top, offset, viewportHeight: window.innerHeight }));
+    const top = containerRef.current ? Math.round(containerRef.current.getBoundingClientRect().top + readPageScroll()) : containerTop;
+    scrollPage(getRowJumpScrollTop({ containerTop: top, offset, viewportHeight: window.innerHeight }));
   }
 }
 

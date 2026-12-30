@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { catalogRoutes, database, openPage } from './open-page.jsx';
-import { addToCompare, fetchFromUrl, text } from './support.js';
+import { addToCompare, fetchFromUrl, stubScroll, text, unstubScroll } from './support.js';
 
 // The two tools on the whole page: the switch between them, and that each comes back as it was left.
 // What each loads, and its links, are in the unit flows (tests/unit/flows/tools.test.js).
@@ -44,22 +44,6 @@ async function go(delta) {
   });
 }
 
-// A page that scrolls as a browser's does: while a dialog holds it, its body is fixed, which leaves
-// nothing to scroll.
-const plainScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
-function stubScroll() {
-  let top = 0;
-  const settle = () => {
-    if (document.body.style.position === 'fixed') top = 0;
-    return top;
-  };
-  Object.defineProperty(window, 'scrollY', { configurable: true, get: settle });
-  vi.spyOn(window, 'scrollTo').mockImplementation((_left, next) => {
-    top = next;
-    settle();
-  });
-}
-
 beforeEach(() => {
   window.sessionStorage.clear();
 });
@@ -67,7 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  Object.defineProperty(window, 'scrollY', plainScrollY);
+  unstubScroll();
   window.history.replaceState(null, '', '/');
 });
 
