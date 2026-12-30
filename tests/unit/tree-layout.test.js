@@ -213,7 +213,7 @@ test('the list places a row with the height measured on the screen it is on, and
   assert.equal(delta('wide'), 0);
 });
 
-test('a row right at the top of the screen, where a jump puts it, stays there when the row above it is measured', async () => {
+test('a row right at the top of the screen, where a jump puts it, stays there when the row above it is measured, and so does what is after the list', async () => {
   const index = await filesystemIndex({ 'games/a.rbf': {}, 'games/b.rbf': {}, 'games/c.rbf': {} }, { games: {} });
   const rowIds = collectVisibleRowIds(index.rootIds, index.rowsById, new Set());
   const source = { rowIds, rowsById: index.rowsById, collapsedIds: new Set(), detailOverrides: new Map(), defaultDetailed: false };
@@ -232,6 +232,13 @@ test('a row right at the top of the screen, where a jump puts it, stays there wh
   assert.equal(delta(first, top - 1), 0);
   // A row on the screen, or below it, moves nothing above.
   assert.equal(delta(second, top), 0);
+
+  // Past the end of the list, everything that changes in it is above the screen, its last row too.
+  const last = rowIds.at(-1);
+  assert.equal(delta(last, layout.totalHeight - 1), 0);
+  assert.equal(delta(last, layout.totalHeight), change);
+  assert.equal(delta(last, layout.totalHeight + 900), change);
+  assert.equal(delta(first, layout.totalHeight + 900), change);
 });
 
 // What the page reads of a layout.

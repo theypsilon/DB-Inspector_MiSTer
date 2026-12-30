@@ -338,10 +338,12 @@ export function getViewportAnchorOffsetDelta({ currentLayout, nextLayout, viewpo
 
   // The first row with any of it on the screen: the one above ends where it starts when a jump put it
   // right at the top.
-  const anchorIndex = Math.min(
-    currentLayout.rowIds.length - 1,
-    upperBound(currentLayout.bottoms, viewportTop),
-  );
+  const anchorIndex = upperBound(currentLayout.bottoms, viewportTop);
+  if (anchorIndex === currentLayout.rowIds.length) {
+    // The screen is past the list, and what it shows moves with the list's end.
+    return nextLayout.totalHeight - currentLayout.totalHeight;
+  }
+
   const anchorRowId = currentLayout.rowIds[anchorIndex];
   const nextAnchorIndex = nextLayout.rowIndexById.get(anchorRowId);
 

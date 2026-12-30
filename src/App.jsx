@@ -13,6 +13,7 @@ import { buildExplorerTree } from './lib/explorer.js';
 import { INSTALL_ALL_ANCHOR, sessionInstallFilters, splitInstallableDatabases } from './lib/downloaderIni.js';
 import { MAX_COMPARED_DATABASES } from './lib/compare.js';
 import { holdPage } from './lib/pageScroll.js';
+import { jumpToSection } from './lib/sectionJump.js';
 import { haveDistinctDbIds } from './lib/combinedFilters.js';
 import {
   DEFAULT_CLUSTER_SIZE_BYTES,
@@ -315,10 +316,7 @@ export default function App() {
           target.open = true;
         }
 
-        target.scrollIntoView({ block: 'start' });
-        window.setTimeout(() => {
-          target.scrollIntoView({ block: 'start' });
-        }, 300);
+        jumpToSection(target);
       });
     }
   });

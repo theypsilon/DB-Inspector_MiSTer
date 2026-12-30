@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { startRowJump } from '../../src/lib/rowJump.js';
+import { endJump, startRowJump } from '../../src/lib/rowJump.js';
 
 test('one jump to a row at a time: the next one ends it, from any section of the page, and knows it was still settling', () => {
   const [files, archives] = [{ current: null }, { current: null }];
@@ -26,5 +26,10 @@ test('one jump to a row at a time: the next one ends it, from any section of the
   // With nothing left to settle, there is nothing to interrupt.
   const last = startRowJump(files);
   assert.equal(last.interrupts, false);
-  last.end();
+  // The page going elsewhere ends it as well.
+  last.hold();
+  endJump();
+  assert.deepEqual([last.ended, files.current], [true, null]);
+  assert.equal(startRowJump(files).interrupts, false);
+  endJump();
 });

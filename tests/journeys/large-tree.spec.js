@@ -7,7 +7,8 @@ import { expect, test } from '@playwright/test';
 // runs only one of them has, are painted in the databases' colors, and keep to all of that too; a run
 // compressed from the middle of it leaves its bar on the screen. The explorer renders only the entries
 // near view of a large folder too, and folds its path on a phone. A tool that comes back to the page has
-// its rows where they were, from its first frame.
+// its rows where they were, from its first frame, and so does the page behind a dialog. A link to a section,
+// and the button to its top, land on it.
 
 const FILE_COUNT = 600;
 const ARCHIVE_COUNT = 220;
@@ -335,6 +336,48 @@ test('the inspector comes back far down a large list just as it was left, from t
   });
 });
 
+test('the top of a section is where its button and a link to it leave the page, and a dialog far down a list leaves it as it was', async ({ page }) => {
+  const database = buildLargeDatabase();
+  database.files['games/folder_09/picture.png'] = { size: 1, hash: 'picture' };
+  await page.route('https://example.com/**', (route) => route.abort());
+  const archives = page.locator('#section-archives');
+
+  await test.step('its button, from the middle of its list, with the rows above the section not measured yet', async () => {
+    await page.goto('/');
+    await upload(page, 'large.json', database);
+    await expect(archives).toBeAttached();
+    // Straight there, past the end of the files.
+    await scrollListBy(page, '.archive-list', 6000);
+    await topAtRest(archives);
+    await archives.getByRole('button', { name: 'Scroll to top of section' }).click();
+    await expect.poll(() => topAtRest(archives)).toBeCloseTo(0, 0);
+  });
+
+  await test.step('a dialog leaves the rows behind it, and the page once it closes, in the same place in every frame', async () => {
+    const id = 'row-database:file:games/folder_09/picture.png';
+    const row = page.locator(`[id="${id}"]`);
+    // Two thirds down the list, after ten of its fifteen folders.
+    await scrollListBy(page, '.tree-root', await page.locator('.tree-root').evaluate((list) => (list.offsetHeight * 2) / 3));
+    await scrollUntilSteady(row, 300);
+    await watchRow(page, id);
+    await row.getByRole('button', { name: 'VIEW' }).click();
+    const viewer = page.getByRole('dialog', { name: 'picture.png' });
+    await expect(viewer).toBeVisible();
+    await afterTwoFrames(page);
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    expect(await page.evaluate(() => window.stopWatching())).toEqual([300]);
+  });
+
+  await test.step('a link to it, once everything above it is measured', async () => {
+    await page.goto('about:blank');
+    await page.goto('/#at=archives');
+    await upload(page, 'large.json', database);
+    await expect(archives).toBeAttached();
+    await expect.poll(() => topAtRest(archives)).toBeCloseTo(0, 0);
+  });
+});
+
 test('the explorer of a large database renders only the entries near view, and its filter terms only those on screen', async ({ page }) => {
   await test.step('the explorer renders only the entries near view of a large folder, as icons and as a list, and reaches the last', async () => {
     // The page's time runs as usual until a step stops it.
@@ -636,7 +679,7 @@ function topAtRest(locator) {
 }
 
 // Keeps where a row's top is on the screen in every frame that shows its list, from now on, until
-// `stopWatching` finds it has held still for ten frames, and returns the places it had: null for a frame
+// `stopWatching` sees it hold still for ten more frames, and returns the places it had: null for a frame
 // without it.
 function watchRow(page, id) {
   return page.evaluate((rowId) => {
@@ -651,7 +694,8 @@ function watchRow(page, id) {
     };
     requestAnimationFrame(step);
     window.stopWatching = async () => {
-      const steady = () => places.length >= 10 && new Set(places.slice(-10)).size === 1;
+      const seen = places.length;
+      const steady = () => places.length >= seen + 10 && new Set(places.slice(-10)).size === 1;
       while (!steady()) await new Promise((resolve) => requestAnimationFrame(resolve));
       watching = false;
       return [...new Set(places)];

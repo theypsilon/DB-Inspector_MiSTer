@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { readPageScroll, scrollPage } from '../lib/pageScroll.js';
+import { endJump } from '../lib/rowJump.js';
 
 // Where the page is in a tool: how far it is scrolled, and the lists with a scrollbar of their own, and
 // which of its sections are open.
@@ -57,8 +58,10 @@ export default function useToolPlaces(model, { tool, arrivals }) {
     const before = shownRef.current;
     shownRef.current = { tool, arrivals };
     if (arrivals !== before.arrivals) {
+      endJump();
       scrollPage(0);
     } else if (tool !== before.tool) {
+      endJump();
       returnTo(placesRef.current[tool] ?? { scrollY: 0, listTops: [], sectionsOpen: [] });
     }
   });

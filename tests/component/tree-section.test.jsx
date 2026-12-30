@@ -7,9 +7,9 @@ import { holdPage } from '../../src/lib/pageScroll.js';
 import { compared, stubScroll, text, unstubScroll } from './support.js';
 
 // A tree list: the bars of runs of entries only the same compared databases have, and compressing them;
-// the jumps to rows, those inside a compressed run included; and the list under a dialog. jsdom has no
-// layout: where jumps land, and where compressing a run from the middle of it leaves the page, are checked
-// in a browser (large-tree.spec.js).
+// the jumps to rows, those inside a compressed run included; and the list under a dialog, and the button to
+// its top. jsdom has no layout: where jumps land, and where compressing a run from the middle of it leaves
+// the page, are checked in a browser (large-tree.spec.js).
 
 const listed = (count, name) => Array.from({ length: count }, (_, index) => name(String(index).padStart(2, '0')));
 const database = (dbId, paths, extra = {}) => ({
@@ -254,6 +254,31 @@ describe('far down a list', () => {
     expect(await framesAfter(closeDialog)).toEqual(allTheSame);
     expect(moves).not.toHaveBeenCalled();
     expect(window.scrollY).toBe(5000);
+  });
+
+  test('the button to the top of its section goes there, and again as what is above it is measured', async () => {
+    const { filesIndex } = await compared([database('old_db', files), database('new_db', files)]);
+    let top = -5000;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function getBoundingClientRect() {
+      return this.id === 'section-files' ? { ...boxOf(top), height: 9000 } : boxOf(1000);
+    });
+    const scrolledTo = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function scrollIntoView() {
+      scrolledTo.push(this.id);
+      top = 0;
+    });
+    vi.useFakeTimers();
+    render(<Section index={filesIndex} />);
+    act(() => screen.getByRole('button', { name: 'Scroll to top of section' }).click());
+    expect(scrolledTo).toEqual(['section-files']);
+    top = -21;
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect([scrolledTo, top]).toEqual([['section-files', 'section-files'], 0]);
+    // Once it is still, the page is left alone.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    top = -21;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(scrolledTo).toHaveLength(2);
   });
 });
 

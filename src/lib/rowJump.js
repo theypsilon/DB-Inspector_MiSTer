@@ -1,6 +1,7 @@
-// Jumps to rows, one at a time. After it scrolls, a jump corrects the page's position for a while, as
-// the rows around its own are measured. The next one ends it, in whichever section of the page it was,
-// since its corrections would take the page back, and has the page settle on its own row instead.
+// Jumps to rows, and to sections (sectionJump.js), one at a time. After it scrolls, a jump corrects the
+// page's position for a while, as the rows around its own are measured. The next one ends it, in
+// whichever section of the page it was, since its corrections would take the page back, and has the page
+// settle on its own row instead.
 
 /**
  * @typedef {object} RowJump
@@ -37,4 +38,9 @@ export function startRowJump(holdingRef) {
   };
   latest = jump;
   return jump;
+}
+
+/** Ends the jump under way, if any: the page goes somewhere else. */
+export function endJump() {
+  latest?.end();
 }

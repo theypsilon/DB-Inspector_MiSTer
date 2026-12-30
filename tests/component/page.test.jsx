@@ -493,6 +493,23 @@ describe('the page and the app model', () => {
     await waitFor(() => expect(scrolledTo).toContain('row-archive[alpha]:cheats'));
   });
 
+  test('a link to a section opens the page on it, and keeps it there as what is above it settles', async () => {
+    const url = 'https://example.com/section-link.json';
+    let top = 900;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function getBoundingClientRect() {
+      const at = this.id === 'section-issues' ? top : 0;
+      return { top: at, bottom: at + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: at };
+    });
+    const scrolledTo = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function scrollIntoView() {
+      scrolledTo.push(this.id);
+    });
+    openPage(`/#db=${url}&at=issues`, { [url]: { body: database('section_link_db') } });
+    await waitFor(() => expect(scrolledTo).toEqual(['section-issues']));
+    top = 1400;
+    await waitFor(() => expect(scrolledTo).toEqual(['section-issues', 'section-issues']));
+  });
+
   test('a row shows the tags that fit its line, from the list’s hidden sample row, and fits them again when the list’s width changes', async () => {
     // jsdom has no layout, so the sample row's boxes are given as a browser lays them out: a tag of
     // four characters is 10 + 4 * 8 = 42px wide, 5px from the next, and "+3" 10 + 2 * 9 = 28px.

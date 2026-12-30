@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import useToolPlaces from '../../src/hooks/useToolPlaces.js';
+import { startRowJump } from '../../src/lib/rowJump.js';
 import { catalogRoutes, database, openPage } from './open-page.jsx';
 import { addToCompare, fetchFromUrl, stubScroll, text, unstubScroll } from './support.js';
 
@@ -192,6 +194,22 @@ describe('a tool comes back as it was left', () => {
     await user.click(screen.getByRole('button', { name: 'Compare' }));
     expect(await comparison()).toBeTruthy();
     expect(window.scrollY).toBe(0);
+  });
+
+  test('and nothing that was still moving the page moves it there', () => {
+    const model = { subscribe: () => () => {}, getState: () => ({ tool: 'inspect' }) };
+    const Places = ({ tool: shown, arrivals }) => {
+      useToolPlaces(model, { tool: shown, arrivals });
+      return null;
+    };
+    const { rerender } = render(<Places tool="inspect" arrivals={0} />);
+    // The same again, something new in it, the other tool, and something new in that.
+    const ends = [['inspect', 0], ['inspect', 1], ['compare', 1], ['compare', 2]].map(([shown, arrivals]) => {
+      const jump = startRowJump({ current: null });
+      rerender(<Places tool={shown} arrivals={arrivals} />);
+      return jump.ended;
+    });
+    expect(ends).toEqual([false, true, true, true]);
   });
 
   test('or at its top, when the page has not shown it yet', async () => {

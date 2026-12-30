@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { jumpToSection } from '../../lib/sectionJump.js';
 
 function ScrollToSectionTopButton({ anchor }) {
   const [visible, setVisible] = useState(false);
@@ -31,7 +32,10 @@ function ScrollToSectionTopButton({ anchor }) {
         className="scroll-to-section-top"
         aria-label="Scroll to top of section"
         onClick={() => {
-          document.getElementById(`section-${anchor}`)?.scrollIntoView({ block: 'start' });
+          const section = document.getElementById(`section-${anchor}`);
+          if (section) {
+            jumpToSection(section);
+          }
         }}
       >
         <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor">
