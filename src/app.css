@@ -1414,7 +1414,8 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 
 /* Responsive */
 /* Combined databases */
-.db-chip { display: inline-flex; align-items: center; flex-shrink: 0; margin: 0; padding: 0.18rem 0.55rem; border-radius: var(--radius-chip); background: var(--db); box-shadow: inset 0 0 0 1px var(--db-line); color: var(--on-db); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; font-weight: 700; letter-spacing: 0; white-space: nowrap; }
+/* A db_id's ends are fully round on one line. On several, rounder ends than these would cut into its text. */
+.db-chip { display: inline-flex; align-items: center; flex-shrink: 0; margin: 0; padding: 0.18rem 0.55rem; border-radius: min(var(--radius-chip), 0.9rem); background: var(--db); box-shadow: inset 0 0 0 1px var(--db-line); color: var(--on-db); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; font-weight: 700; letter-spacing: 0; white-space: nowrap; }
 /* A name that can break (breakableId) is one text: Firefox would lay its parts out in columns in a flex box. */
 .db-chip:has(> wbr) { display: block; }
 .collision-badge { color: var(--on-path); background: var(--path); }
@@ -1528,7 +1529,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 /* Its mark and Remove stay beside its name, which wraps between them. */
 .comparison-card-heading { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.7rem; }
 .comparison-card-name { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; min-width: 0; }
-.comparison-card-name .db-chip { flex-shrink: 1; min-width: 0; border-radius: min(var(--radius-chip), 0.9rem); white-space: normal; overflow-wrap: anywhere; }
+.comparison-card-name .db-chip { flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .comparison-card-name .github-repo-link { margin-top: 0; }
 .comparison-card-heading .comparison-remove { align-self: start; }
 .comparison-verdict { font-weight: 700; }
@@ -1580,7 +1581,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .compare-place { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; padding: 0.7rem 0.8rem 0.7rem 1rem; border: 1px solid var(--card-line); border-radius: var(--radius-md); background: var(--card); box-shadow: inset 4px 0 0 var(--diff, transparent); overflow: hidden; }
 .compare-place-empty { border-style: dashed; background: none; color: var(--muted); }
 .compare-place-database { display: grid; flex: 1 1 0; justify-items: start; gap: 0.35rem; min-width: 0; }
-.compare-place-database .db-chip { flex-shrink: 1; min-width: 0; max-width: 100%; border-radius: min(var(--radius-chip), 0.9rem); white-space: normal; overflow-wrap: anywhere; }
+.compare-place-database .db-chip { flex-shrink: 1; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .compare-place-from { min-width: 0; color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
 .compare-place .comparison-remove { align-self: start; }
 .compare-ways { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; gap: 0.75rem; }

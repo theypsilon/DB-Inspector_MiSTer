@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
-// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; how
+// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared, nor
+// the db_id past its label's round corners; how
 // Compare's page lays out what is chosen and the catalog, with its button always on the screen, and how
 // four compared databases are laid out and colored; nothing wider than any screen with a long title or
 // repository, or an issue about a long path, whose message keeps its room; the catalog's tooltip and focus ring;
@@ -501,10 +502,11 @@ test('a db_id, a repository and a path with nowhere to break leave the page no w
     expect(await issueAbout(shortPath)).toMatchObject({ besideLevel: true, messageBeside: true });
   });
 
-  await test.step('on a phone, the warning about the Linux both install, with their hashes, stays inside its issue, and what the cards say in them', async () => {
+  await test.step('on a phone, the warning about the Linux both install, with their hashes, stays inside its issue, what the cards say in them, and the db_id in its label', async () => {
     await expect(issues.filter({ hasText: '2 databases install Linux' })).toContainText(`${dbId} (261203 · ${'b'.repeat(32)})`);
     await page.setViewportSize({ width: 320, height: 800 });
     await expectNothingWider('#section-issues .issue, .combined-database-card');
+    expect(await page.locator('.db-chip').evaluateAll(findTextPastCorners)).toEqual([]);
   });
 
   await test.step('and what the rows of the compact list say, in them', async () => {
@@ -514,6 +516,7 @@ test('a db_id, a repository and a path with nowhere to break leave the page no w
     await row.locator('summary').click();
     await expect(row.getByRole('link', { name: repository, exact: true })).toBeVisible();
     await expectNothingWider('.combined-database-row');
+    expect(await page.locator('.db-chip').evaluateAll(findTextPastCorners)).toEqual([]);
   });
 });
 
@@ -630,6 +633,22 @@ function findWiderThanTheirBox(boxes) {
       })
       .map((element) => `<${element.localName} class="${element.getAttribute('class') ?? ''}"> ${element.textContent.slice(0, 60)}`);
   });
+}
+
+// Runs in the page, on labels: those whose text, on any of its lines, reaches past their round corners.
+function findTextPastCorners(labels) {
+  return labels
+    .filter((label) => {
+      const { left, right, top, bottom, height } = label.getBoundingClientRect();
+      const radius = Math.min(parseFloat(getComputedStyle(label).borderTopLeftRadius), height / 2);
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return [...range.getClientRects()].some((line) => {
+        const [across, down] = [radius - Math.min(line.left - left, right - line.right), radius - Math.min(line.top - top, bottom - line.bottom)];
+        return line.width > 0 && across > 0 && down > 0 && Math.hypot(across, down) > radius;
+      });
+    })
+    .map((label) => label.textContent);
 }
 
 // Runs in the page: the names that can break (breakableId) inside a flex box, whose parts Firefox lays
