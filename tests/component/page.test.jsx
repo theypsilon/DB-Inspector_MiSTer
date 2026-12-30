@@ -292,6 +292,27 @@ describe('the page and the app model', () => {
     await waitFor(() => expect(comparedRows()).toContain('+ added.rbf'), { timeout: 3000 });
   });
 
+  test('a link to a file in a run that only one database has expands that run alone, and a new FILTER compresses it again', async () => {
+    const builds = (folder) => Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`${folder}/build_${index}.rbf`, { size: 1, hash: `${folder}${index}`, tags: [1] }]));
+    // Rows are below the window, so the page scrolls to the linked one.
+    const scrolledTo = [];
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 5000, bottom: 5040, left: 0, right: 0, width: 0, height: 40, x: 0, y: 5000 });
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function scrollIntoView() {
+      scrolledTo.push(this.id);
+    });
+    const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare&at=files:_Old/build_7.rbf`, {
+      [OLD_URL]: { body: database('versions_db', { files: { ...VERSIONS[0].files, ...builds('_Old') } }) },
+      [NEW_URL]: { body: database('versions_db', { files: { ...VERSIONS[1].files, ...builds('_New') } }) },
+    });
+    // The first rows, a run's bar as what it does.
+    const rows = () => [...document.querySelectorAll('#section-files .tree-entry')].slice(0, 5).map((row) => text(row.querySelector('h3, .tree-run-action')));
+    await waitFor(() => expect(rows()).toEqual(['_New', 'Expand', '_Old', 'Compress', 'build_0.rbf']));
+    await waitFor(() => expect(scrolledTo).toContain('row-database:file:_Old/build_7.rbf'));
+
+    await user.type(screen.getByLabelText('FILTER'), '!essential');
+    await waitFor(() => expect(rows()).toEqual(['_New', 'Expand', '_Old', 'Expand', 'cores']), { timeout: 3000 });
+  });
+
   test('a section of a comparison with nothing to show says why', async () => {
     const [one, two] = ['https://example.com/one.json', 'https://example.com/two.json'];
     const same = { base_files_url: 'https://example.com/files/', files: { '../outside.rbf': { size: 1, hash: 'o', tags: [1] } }, folders: {} };
@@ -320,7 +341,7 @@ describe('the page and the app model', () => {
     await user.click(row.querySelector('h3'));
     expect(tags()).toEqual([]);
     screenSize.resize('narrow');
-    expect(tags()).toEqual(['+ arcade', 'essential']);
+    expect(tags()).toEqual(['+ arcade']);
   });
 
   test('a comparison has the databases’ FILTER and terms, but no size estimate, explorer or install dialog of its own', async () => {

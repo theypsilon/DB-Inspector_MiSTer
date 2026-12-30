@@ -180,7 +180,7 @@ test('every property of a file is compared, and lists in any order', async () =>
   assert.equal(nodeAt(comparison, 'y.rbf').comparison.status, 'same');
 });
 
-test('tags are compared by name, whatever their numbers, and those that differ come first', async () => {
+test('tags are compared by name, whatever their numbers; those that differ come first, and on their own beside the other differences', async () => {
   const comparison = await compare([
     database('old', {
       tag_dictionary: { arcade: 0, console: 1, cheats: 2 },
@@ -198,10 +198,11 @@ test('tags are compared by name, whatever their numbers, and those that differ c
   assert.deepEqual(tagsOf(nodeAt(comparison, 'same.rbf')), ['arcade', 'console']);
   const changed = nodeAt(comparison, 'x.rbf');
   assert.equal(changed.comparison.status, 'changed');
-  assert.equal(changed.comparison.tagsDiffer, true);
   assert.deepEqual(differencesOf(changed), []);
   assert.deepEqual(tagsOf(changed), ['− cheats', '+ beta', 'arcade', 'console']);
   assert.deepEqual(tagsOf(nodeAt(comparison, 'cores')), ['+ cheats', 'console']);
+  const differingTagsOf = (path) => tagsOf({ primaryFields: nodeAt(comparison, path).comparison.tagDifferences });
+  assert.deepEqual(['same.rbf', 'x.rbf', 'cores'].map(differingTagsOf), [[], ['− cheats', '+ beta'], ['+ cheats']]);
   // The tooltip's number is each database's.
   const [cheats, , arcade] = changed.primaryFields[0].value;
   assert.equal(cheats.rawLabel, '2');

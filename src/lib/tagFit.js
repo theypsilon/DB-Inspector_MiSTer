@@ -59,7 +59,7 @@ export function fitTagCount(tags, metrics, depth) {
   }
 
   const room = metrics.lineWidth - depth * metrics.indentStep - TAG_FIT_MARGIN_PX;
-  const widths = tags.map((tag) => metrics.chipWidth + textUnits(`${tagMark(tag)}${compactTagName(tag)}`) * metrics.charWidth);
+  const widths = tags.map((tag) => metrics.chipWidth + textUnits(compactTagName(tag)) * metrics.charWidth);
   const allWidth = widths.reduce((total, width, index) => total + (index ? metrics.gap : 0) + width, 0);
   if (allWidth <= room) {
     return tags.length;

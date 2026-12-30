@@ -80,8 +80,10 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
   const { downloadUrl, openUrl, viewUrl } = getRowFileLinks(row);
   const bodyCollapsed = isFile && collapsed;
   // Details show every tag; otherwise a row shows those that fit on its line, unless they were
-  // asked for or the find-in-page match is in one of them.
+  // asked for or the find-in-page match is in one of them. A compared row shows all those that differ
+  // instead, and the rest wait for its details, as everything that does not differ.
   const tagView = detailsVisible ? 'all' : tagsExpanded ? 'expanded' : tagsRevealed ? 'all' : 'compact';
+  const onlyTagDifferences = Boolean(comparison) && tagView === 'compact';
   const hasVisibleChildren = childIds.length > 0 && !collapsed;
   const containerClassName = [
     'tree-entry',
@@ -277,7 +279,12 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
             </span>
           </div>
           {!bodyCollapsed && !tagsHidden ? (
-            <PrimaryFieldRow fields={primaryFields} tagView={tagView} tagsShown={tagsShown} onToggleTags={() => onToggleTags?.(row.id)} />
+            <PrimaryFieldRow
+              fields={onlyTagDifferences ? comparison.tagDifferences : primaryFields}
+              tagView={tagView}
+              tagsShown={onlyTagDifferences ? Infinity : tagsShown}
+              onToggleTags={() => onToggleTags?.(row.id)}
+            />
           ) : null}
           {bodyCollapsed ? null : <MetadataList fields={shownFields} />}
           {issues.length ? (

@@ -400,19 +400,31 @@ test('a row is drawn over its place in the list with its lines and corners, or a
   assert.deepEqual([alone['--tree-row-top-line'], alone['--tree-row-bottom-line']], ['1px', '1px']);
 });
 
-// A compared row, with what differs in it: how many versions each differing field has.
+// A compared row, with what differs in it: how many versions each differing field has, and its tags.
 const compared = (kind, versionCounts, { tagsDiffer = false } = {}) => {
-  const comparison = { differences: versionCounts.map((count) => ({ versions: Array(count).fill({}) })), tagsDiffer };
+  const comparison = { differences: versionCounts.map((count) => ({ versions: Array(count).fill({}) })), tagDifferences: tagsDiffer ? [{ kind: 'tags' }] : [] };
   return kind === 'archive'
     ? { id: 'archive:x', type: 'archive', childIds: ['x'], archive: { issues: [], comparison } }
     : { id: 'node:x', type: 'node', childIds: [], node: { kind, comparison } };
 };
 
-test('a compared row whose tags differ keeps them on its line on a narrow screen, but on a phone they wait for its details', () => {
-  const hidden = (tagsDiffer, state = {}) =>
-    rowTagsHidden(compared('file', [], { tagsDiffer }), { narrow: true, detailsVisible: false, tagsExpanded: false, ...state });
-  assert.deepEqual([hidden(false), hidden(true)], [true, false]);
-  assert.deepEqual([hidden(false, { phone: true }), hidden(true, { phone: true })], [true, true]);
+test('a compared file keeps its line on a narrow screen, for the tags that differ, but on a phone they wait for its details', () => {
+  const hidden = (state) => rowTagsHidden(compared('file', [], { tagsDiffer: true }), { narrow: true, detailsVisible: false, tagsExpanded: false, ...state });
+  assert.deepEqual([hidden(), hidden({ phone: true }), hidden({ phone: true, detailsVisible: true })], [false, true, false]);
+});
+
+test('a compared row is estimated with a line of tags only when some differ, or its details show them all', () => {
+  const estimates = (kind, state = {}) =>
+    [true, false].map((tagsDiffer) => estimateRowHeight(compared(kind, [], { tagsDiffer }), { collapsed: false, detailsVisible: false, ...state }));
+  // A row measures 101px with that line and 61px without, and on a phone a folder 89px and 49px.
+  assert.deepEqual([estimates('file'), estimates('folder')], [[123, 74], [104, 63]]);
+  assert.deepEqual([estimates('file', { screen: 'phone' }), estimates('folder', { screen: 'phone' })], [[60, 60], [92, 51]]);
+  // On a narrow screen a file is estimated without it, compared or not.
+  assert.deepEqual(estimates('file', { screen: 'narrow' }), [123, 123]);
+  for (const screen of ['wide', 'narrow', 'phone']) {
+    const [differing, alike] = estimates('file', { screen, detailsVisible: true });
+    assert.equal(alike, differing, screen);
+  }
 });
 
 test('a compared row is estimated with what differs in it: two fields a line on a wide screen, one on a narrower one', () => {

@@ -2,10 +2,12 @@ import { joinNames } from './compare.js';
 import { lowerBound } from './treeLayout.js';
 
 // Runs of compared entries: many in a row that only the same databases have, such as the folders one of
-// them added. A bar in the list goes before each run, says what it holds, and compresses it into the bar.
+// them added. A bar in the list goes before each run and says what it holds; the run starts compressed into
+// it, and the folders inside it closed, so that each level shows on its own.
 
-// How many rows a run takes at least, with everything inside its entries.
-const RUN_MIN_ROWS = 10;
+// How many rows a run takes at least, with everything inside its entries. A folder that takes as many starts
+// closed.
+const RUN_MIN_ROWS = 4;
 
 const COUNTED = [
   ['archives', 'archive'],
@@ -32,12 +34,17 @@ const COUNTED = [
 /**
  * The runs of a row index (see treeIndex.js): consecutive entries of a folder, two or more, that only the
  * same databases have, like everything inside them. An entry is in one run at most, the outermost.
+ * With them, the rows the list starts with closed: the runs, the folders and archives inside them, at every
+ * level, and any folder or archive that is alone but as long as a run, unless it has a run inside, whose bar
+ * already stands for the rest.
  * @param {{ rootIds: string[], rowsById: Map<string, any> }} index
- * @returns {TreeRuns | null} null without any, as in databases that are not compared
+ * @returns {{ runs: TreeRuns | null, closedAtFirst: Set<string> }} `runs`: null without any, as in databases
+ *   that are not compared
  */
 export function findTreeRuns({ rootIds, rowsById }) {
   /** @type {TreeRuns} */
   const runs = { byId: new Map(), byEntry: new Map() };
+  const closedAtFirst = new Set();
 
   const countRows = (rowIds, counts = { archives: 0, folders: 0, files: 0 }) => {
     for (const rowId of rowIds) {
@@ -48,8 +55,20 @@ export function findTreeRuns({ rootIds, rowsById }) {
     return counts;
   };
 
+  const closeFolders = (rowIds) => {
+    for (const rowId of rowIds) {
+      const { childIds } = rowsById.get(rowId);
+      if (childIds.length) {
+        closedAtFirst.add(rowId);
+        closeFolders(childIds);
+      }
+    }
+  };
+
+  // Returns whether any run is among these entries of a folder, or inside them.
   const visit = (siblingIds) => {
     const groups = siblingIds.map((rowId) => findOnlyGroup(rowsById.get(rowId)));
+    let anyRun = false;
     for (let start = 0, end; start < siblingIds.length; start = end) {
       end = start + 1;
       while (groups[start] && groups[end] === groups[start]) {
@@ -57,9 +76,14 @@ export function findTreeRuns({ rootIds, rowsById }) {
       }
 
       const entryIds = siblingIds.slice(start, end);
-      const counts = entryIds.length > 1 ? countRows(entryIds) : null;
-      if (!counts || counts.archives + counts.folders + counts.files < RUN_MIN_ROWS) {
-        entryIds.forEach((rowId) => visit(rowsById.get(rowId).childIds));
+      const counts = groups[start] ? countRows(entryIds) : null;
+      const isLong = Boolean(counts) && counts.archives + counts.folders + counts.files >= RUN_MIN_ROWS;
+      if (!isLong || entryIds.length === 1) {
+        const runInside = entryIds.map((rowId) => visit(rowsById.get(rowId).childIds)).includes(true);
+        if (isLong && !runInside) {
+          closeFolders(entryIds);
+        }
+        anyRun ||= runInside;
         continue;
       }
 
@@ -69,11 +93,15 @@ export function findTreeRuns({ rootIds, rowsById }) {
       const run = { id, type: 'run', entryIds, group: groups[start], counts, parentId, depth, childIds: [], endsLevel: end === siblingIds.length };
       runs.byId.set(id, run);
       entryIds.forEach((rowId) => runs.byEntry.set(rowId, run));
+      closedAtFirst.add(id);
+      closeFolders(entryIds);
+      anyRun = true;
     }
+    return anyRun;
   };
 
   visit(rootIds);
-  return runs.byId.size ? runs : null;
+  return { runs: runs.byId.size ? runs : null, closedAtFirst };
 }
 
 // The databases that have an entry and everything inside it, when others do not have any of it.
@@ -87,7 +115,7 @@ function findOnlyGroup(row) {
   return !inside || inside.partial.every((part) => part.group === group) ? group : null;
 }
 
-/** What a run holds: "164 folders and 492 files". @param {TreeRun} run */
+/** What a run holds: "123 folders and 369 files". @param {TreeRun} run */
 export function countRun({ counts }) {
   return joinNames(
     COUNTED.filter(([kind]) => counts[kind]).map(([kind, noun]) => `${counts[kind].toLocaleString()} ${noun}${counts[kind] === 1 ? '' : 's'}`),

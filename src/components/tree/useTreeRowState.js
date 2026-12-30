@@ -10,9 +10,10 @@ import {
 } from '../../lib/treeIndex.js';
 
 // Which rows are collapsed, show details or show all their tags, the rows that are visible as a
-// result, and the handlers that change them.
+// result, and the handlers that change them. Folders and archives start open, but for those of compared
+// databases that the index says start closed, with the runs compressed into their bars.
 export default function useTreeRowState(index, detailed) {
-  const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+  const [collapsedIds, setCollapsedIds] = useState(/** @type {Set<string>} */ (index.closedAtFirst));
   const [detailOverrides, setDetailOverrides] = useState(() => new Map());
   const [expandedTagIds, setExpandedTagIds] = useState(() => new Set());
   const visibleRowIds = useMemo(
@@ -26,10 +27,10 @@ export default function useTreeRowState(index, detailed) {
     });
   }, []);
 
-  // Closes every folder and archive; a compressed run stays as it is.
+  // Closes every folder and archive, and compresses every run.
   const handleCollapseAll = useCallback(() => {
     startTransition(() => {
-      setCollapsedIds((current) => new Set([...findCollapsibleRowIds(index), ...[...current].filter((id) => index.runs?.byId.has(id))]));
+      setCollapsedIds(new Set([...findCollapsibleRowIds(index), ...(index.runs?.byId.keys() ?? [])]));
     });
   }, [index]);
 

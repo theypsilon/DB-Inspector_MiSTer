@@ -207,7 +207,16 @@ test('the rows of compared databases are painted in their colors, keep touching 
   await page.getByRole('button', { name: 'Only differences toggle' }).click();
   const [changed, same, removed, added] = ['file_00001.rbf', 'file_00002.rbf', 'file_00003.rbf', 'file_00004_new.rbf'].map((name) => rowNamed(page, name));
   const run = page.locator('.tree-run', { hasText: '13 files' });
-  await scrollUntilSteady(page.locator('.tree-root'), 100);
+
+  await test.step('a run starts compressed into its bar, which touches the rows around it as any other row does', async () => {
+    await scrollUntilSteady(page.locator('.tree-root'), 100);
+    await expect(run).toBeAttached();
+    await expect(added).toHaveCount(0);
+    await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+    expect(await linesDrawnTwiceOrNot(page)).toEqual([]);
+    await page.locator('#section-files').getByRole('button', { name: 'Open all' }).click();
+    await expect(added).toBeAttached();
+  });
 
   await test.step('what only one database has is painted in its color, and what changed is not, but each version of it is', async () => {
     const [first, second, firstMark, secondMark, card] = await page.evaluate(colorsOf, ['--side-a-row', '--side-b-row', '--side-a', '--side-b', '--card-solid']);
@@ -225,7 +234,7 @@ test('the rows of compared databases are painted in their colors, keep touching 
     expect(await backgrounds(page.locator('.comparison-row-group'))).toEqual([first, second]);
   });
 
-  await test.step('rows of every kind keep touching at any width, draw each line between them once, and their tags keep to one line, marks included', async () => {
+  await test.step('rows of every kind keep touching at any width, and draw each line between them once, also as one shows all its tags with its details and only those that differ without them', async () => {
     const tagged = rowNamed(page, 'folder_00');
     for (const width of [1440, 900, 360]) {
       await page.setViewportSize({ width, height: 960 });
@@ -233,7 +242,14 @@ test('the rows of compared databases are painted in their colors, keep touching 
       await expect(run).toBeAttached();
       await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
       expect(await linesDrawnTwiceOrNot(page)).toEqual([]);
-      await expect.poll(() => tagged.locator('.tag-chip-list').evaluate((list) => new Set([...list.children].map((tag) => Math.round(tag.getBoundingClientRect().top))).size)).toBe(1);
+      // Of its eleven tags, each version has one the other does not.
+      await expect(tagged.locator('.tag-chip')).toHaveCount(2);
+      for (const [button, tags] of [['Show details', 12], ['Hide details', 2]]) {
+        await (width === 360 ? tagged.locator('h3') : tagged.getByRole('button', { name: button })).click();
+        await expect(tagged.locator('.tag-chip')).toHaveCount(tags);
+        await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+        expect(await linesDrawnTwiceOrNot(page)).toEqual([]);
+      }
     }
   });
 

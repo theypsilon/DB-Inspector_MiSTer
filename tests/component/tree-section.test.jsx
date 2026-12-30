@@ -19,7 +19,7 @@ const database = (dbId, paths, extra = {}) => ({
   folders: {},
   ...extra,
 });
-// As few as make a run, so jsdom, which measures nothing, draws the whole list.
+// Few, so jsdom, which measures nothing, draws the whole list.
 const CORES = listed(10, (number) => `cores/core_${number}.rbf`);
 const BOTH = ['cores/last.rbf', 'readme.txt'];
 
@@ -48,67 +48,107 @@ const list = () => [...document.querySelectorAll('.tree-root .tree-entry')].map(
 const bar = (name) => screen.getByRole('button', { name: new RegExp(`${name}.*(Compress|Expand)$`) });
 
 describe('a run of entries that only the same databases have', () => {
-  test('a bar before it says how many there are and whose, and all of it is the button that compresses them into it', async () => {
+  test('starts compressed into a bar that says how many there are and whose, all of it the button that shows them, and compresses them again', async () => {
     const { filesIndex, file } = await compared([database('old_db', [...CORES, ...BOTH]), database('new_db', BOTH)]);
     render(<Section index={filesIndex} />);
     const user = userEvent.setup();
     const [names, whole] = [CORES.map((path) => path.slice(6)), '[10 files only in old_db]'];
-    expect(list()).toEqual(['cores', whole, ...names, 'last.rbf', 'readme.txt']);
+    expect(list()).toEqual(['cores', whole, 'last.rbf', 'readme.txt']);
 
     // In its databases' color, with their mark, which the text says too.
     const button = bar('10 files only in old_db');
     const row = button.closest('.tree-entry');
-    expect(button.textContent).toContain('Compress');
+    expect(button.textContent).toContain('Expand');
     expect(button.title).toBe('10 files only in old_db');
     expect(row.classList.contains('tree-entry-diff')).toBe(true);
     expect(row.style.getPropertyValue('--diff-row')).toBe('var(--side-a-row)');
     expect(text(row.querySelector('.diff-mark'))).toBe('−');
-    // It is as deep as its entries, whose guide goes on past it.
+    // It is as deep as its entries, and its folder's guide goes on past it, since the folder has more after it.
     expect(row.style.getPropertyValue('--tree-depth')).toBe(String(file('core_00.rbf').depth));
     expect(row.querySelector('.tree-guide-parent').classList.contains('tree-guide-parent-continue')).toBe(true);
 
     await user.click(button);
-    expect(list()).toEqual(['cores', whole, 'last.rbf', 'readme.txt']);
-    expect(bar('10 files').textContent).toContain('Expand');
-    // Its folder has more after it.
+    expect(list()).toEqual(['cores', whole, ...names, 'last.rbf', 'readme.txt']);
+    expect(bar('10 files').textContent).toContain('Compress');
     expect(row.querySelector('.tree-guide-parent-continue')).toBeTruthy();
 
     await user.click(bar('10 files'));
-    expect(list()).toEqual(['cores', whole, ...names, 'last.rbf', 'readme.txt']);
+    expect(list()).toEqual(['cores', whole, 'last.rbf', 'readme.txt']);
   });
 
-  test('compressed at the end of its folder, the folder’s guide ends at the bar', async () => {
+  test('at the end of its folder, the folder’s guide ends at the bar until the run is expanded', async () => {
     const { filesIndex } = await compared([database('old_db', ['cores/a.rbf']), database('new_db', ['cores/a.rbf', ...CORES])]);
     render(<Section index={filesIndex} />);
     const continues = () => Boolean(bar('10 files only in new_db').closest('.tree-entry').querySelector('.tree-guide-parent-continue'));
-    expect(continues()).toBe(true);
-    await userEvent.setup().click(bar('10 files'));
     expect(continues()).toBe(false);
+    await userEvent.setup().click(bar('10 files'));
+    expect(continues()).toBe(true);
   });
 
-  test('Close all closes the folders and leaves each run as it is; Open all shows everything', async () => {
+  test('expanding one shows its folders closed, each to open on its own, and as they were left when it is expanded again', async () => {
+    const folders = listed(3, (number) => [`_New ${number}/file.rbf`, `_New ${number}/_More/other.rbf`]).flat();
+    const { filesIndex } = await compared([database('old_db', BOTH), database('new_db', [...folders, ...BOTH])]);
+    render(<Section index={filesIndex} />);
+    const user = userEvent.setup();
+    const [whole, rest] = ['[6 folders and 6 files only in new_db]', ['cores', 'last.rbf', 'readme.txt']];
+    expect(list()).toEqual([whole, ...rest]);
+    await user.click(bar('6 folders'));
+    expect(list()).toEqual([whole, '_New 00', '_New 01', '_New 02', ...rest]);
+
+    const opened = [whole, '_New 00', '_New 01', '_More', 'file.rbf', '_New 02', ...rest];
+    await user.click(within(screen.getByRole('heading', { name: '_New 01' }).closest('.tree-entry')).getByRole('button', { name: '+' }));
+    expect(list()).toEqual(opened);
+    await user.click(bar('6 folders'));
+    expect(list()).toEqual([whole, ...rest]);
+    await user.click(bar('6 folders'));
+    expect(list()).toEqual(opened);
+  });
+
+  test('a folder that only one database has starts closed when it is as long as a run', async () => {
+    const { filesIndex } = await compared([database('old_db', BOTH), database('new_db', ['_New/1.rbf', '_New/2.rbf', '_New/3.rbf', ...BOTH])]);
+    render(<Section index={filesIndex} />);
+    expect(list()).toEqual(['_New', 'cores', 'last.rbf', 'readme.txt']);
+    await userEvent.setup().click(screen.getByRole('button', { name: '+' }));
+    expect(list()).toEqual(['_New', '1.rbf', '2.rbf', '3.rbf', 'cores', 'last.rbf', 'readme.txt']);
+  });
+
+  test('Open all shows everything; Close all closes the folders and compresses the runs, inside the folders too', async () => {
     const folders = listed(3, (number) => listed(4, (file) => `_New ${number}/file_${file}.rbf`)).flat();
     const { filesIndex } = await compared([database('old_db', [...CORES, ...BOTH]), database('new_db', [...folders, ...BOTH])]);
     render(<Section index={filesIndex} />);
     const user = userEvent.setup();
-    const added = '[3 folders and 12 files only in new_db]';
-    expect(list().slice(0, 3)).toEqual([added, '_New 00', 'file_00.rbf']);
+    const [added, removed] = ['[3 folders and 12 files only in new_db]', '[10 files only in old_db]'];
+    const start = [added, 'cores', removed, 'last.rbf', 'readme.txt'];
+    expect(list()).toEqual(start);
 
-    await user.click(screen.getByRole('button', { name: 'Close all' }));
-    expect(list()).toEqual([added, '_New 00', '_New 01', '_New 02', 'cores', 'readme.txt']);
-    await user.click(bar('3 folders and 12 files'));
-    await user.click(screen.getByRole('button', { name: 'Close all' }));
-    expect(list()).toEqual([added, 'cores', 'readme.txt']);
     await user.click(screen.getByRole('button', { name: 'Open all' }));
     expect(list()).toEqual([
       added,
       ...listed(3, (number) => [`_New ${number}`, ...listed(4, (file) => `file_${file}.rbf`)]).flat(),
       'cores',
-      '[10 files only in old_db]',
+      removed,
       ...CORES.map((path) => path.slice(6)),
       'last.rbf',
       'readme.txt',
     ]);
+    await user.click(screen.getByRole('button', { name: 'Close all' }));
+    expect(list()).toEqual([added, 'cores', 'readme.txt']);
+    await user.click(screen.getByRole('button', { name: '+' }));
+    expect(list()).toEqual(start);
+    // The folders inside a run are closed too.
+    await user.click(bar('3 folders and 12 files'));
+    expect(list().slice(0, 5)).toEqual([added, '_New 00', '_New 01', '_New 02', 'cores']);
+  });
+
+  test('a list without one closes and opens its folders all the same', async () => {
+    const { filesIndex } = await compared([database('old_db', BOTH), database('new_db', BOTH)]);
+    render(<Section index={filesIndex} />);
+    const user = userEvent.setup();
+    expect(list()).toEqual(['cores', 'last.rbf', 'readme.txt']);
+    await user.click(screen.getByRole('button', { name: 'Close all' }));
+    expect(list()).toEqual(['cores', 'readme.txt']);
+    await user.click(screen.getByRole('button', { name: 'Open all' }));
+    expect(list()).toEqual(['cores', 'last.rbf', 'readme.txt']);
   });
 
   test('from the middle of it, a button compresses it, and draws the list where that leaves the page in the same go', async () => {
@@ -120,9 +160,10 @@ describe('a run of entries that only the same databases have', () => {
     const drawFrame = holdFrames();
     render(<Section index={filesIndex} />);
     const button = () => document.querySelector('.compress-run');
+    act(() => screen.getByRole('button', { name: 'Open all' }).click());
     // There is none while its bar is on the screen.
     expect(button()).toBeNull();
-    scrollPageTo(18_000);
+    scrollPageTo(11_000);
     await drawFrame();
     const whole = '[99 files only in old_db]';
     expect(list()).not.toContain(whole);
@@ -154,7 +195,7 @@ describe('a run of entries that only the same databases have', () => {
     render(<Section index={filesIndex} />);
     render(<Section index={archivesIndex} title="Archives" anchor="archives" />);
     for (const name of ['10 files only in beta and delta', '2 archives, 4 folders and 12 files only in beta and delta']) {
-      const row = screen.getByRole('button', { name: `${name} Compress` }).closest('.tree-entry');
+      const row = screen.getByRole('button', { name: `${name} Expand` }).closest('.tree-entry');
       expect(text(row.querySelector('.diff-mark'))).toBe('BD');
       expect(row.style.getPropertyValue('--diff-row')).toBe('linear-gradient(90deg, var(--side-b-row) 0% 50%, var(--side-d-row) 50% 100%)');
     }
@@ -206,10 +247,7 @@ describe('a jump to a row', () => {
     const scrolls = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(boxOf(1000));
     const { rerender } = render(<Section index={filesIndex} />);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Close all' }));
-    await user.click(bar('8 folders and 240 files'));
-    expect(list()).toEqual(['[8 folders and 240 files only in new_db]', 'cores', 'readme.txt']);
+    expect(list()).toEqual(['[8 folders and 240 files only in new_db]', 'cores', 'last.rbf', 'readme.txt']);
 
     vi.useFakeTimers();
     rerender(<Section index={filesIndex} searchMatch={match(filesIndex, 'file_06_29.rbf', 1)} />);
@@ -217,7 +255,7 @@ describe('a jump to a row', () => {
     // Its folder is the only one open.
     expect(list().slice(0, 9)).toEqual(['[8 folders and 240 files only in new_db]', ...listed(7, (number) => `_New ${number}`), 'file_06_00.rbf']);
     // Its row is not drawn yet. It is the 38th of the list, after the bar, seven folders and 29 files, and
-    // goes to the middle of the window: rows measure 40px, or are estimated at 104 and 123.
+    // goes to the middle of the window: rows measure 40px, or are estimated at 63 and 74.
     expect(document.getElementById(`row-${match(filesIndex, 'file_06_29.rbf').rowId}`)).toBeNull();
     expect(scrolls).toHaveBeenCalledTimes(1);
     expect(scrolls.mock.calls[0][1]).toBeGreaterThan(1000 + 37 * 40 - window.innerHeight / 2 - 1);
@@ -358,7 +396,7 @@ describe('a jump to a row', () => {
   });
 
   test('rows measured once the page has scrolled past them, but not drawn yet, keep it where it is', async () => {
-    const files = listed(40, (number) => `cores/core_${number}.rbf`);
+    const files = listed(60, (number) => `cores/core_${number}.rbf`);
     const { filesIndex } = await compared([database('old_db', files), database('new_db', files)]);
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(boxOf(0));
     const scrolls = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
@@ -368,12 +406,12 @@ describe('a jump to a row', () => {
     scrollPageTo(10);
     await drawFrame();
     const measured = list().length;
-    expect(measured).toBeLessThan(20);
+    expect(measured).toBeLessThan(30);
     vi.stubGlobal('scrollY', 3500);
     await drawFrame();
-    // The rows drawn at the top, the folder estimated at 104px and its files at 123, are 40px each: those
+    // The rows drawn at the top, the folder estimated at 63px and its files at 74, are 40px each: those
     // on the screen now moved up by the difference.
-    expect(scrolls.mock.calls).toEqual([[0, -(104 - 40 + (measured - 1) * (123 - 40))]]);
+    expect(scrolls.mock.calls).toEqual([[0, -(63 - 40 + (measured - 1) * (74 - 40))]]);
   });
 
   test('find-in-page highlights its text in the entries, not in the bars', async () => {

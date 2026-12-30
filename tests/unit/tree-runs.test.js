@@ -44,20 +44,22 @@ const runsOf = (index) => [...(index.runs?.byId.values() ?? [])].map(describeRun
 const list = (index, collapsedIds = NONE) => collectVisibleRowIds(index.rootIds, index.rowsById, collapsedIds, index.runs).map((rowId) => nameOf(index, rowId));
 const rowNamed = (index, name) => [...index.rowsById.values()].find((row) => (row.archive?.title ?? row.node.name) === name);
 
-test('ten rows or more in a row that only the same database has are a run, with a bar before them; what others have too, or have different, ends it', async () => {
-  const cores = listed(20, (number) => `cores/core_${number}.rbf`);
-  // The ninth is in both, the last one too, but not alike.
+test('four rows or more in a row that only the same database has are a run, with a bar before them; what others have too, or have different, ends it', async () => {
+  const cores = listed(12, (number) => `cores/core_${number}.rbf`);
+  // The fourth is in both, the ninth too, but not alike: three, four and three are left around them.
   const index = await compare([
-    { files: { ...filesAt(cores), 'cores/core_019.rbf': { hash: 'older', size: 1 } } },
-    { files: { ...filesAt(cores[8]), 'cores/core_019.rbf': { hash: 'newer', size: 1 } } },
+    { files: { ...filesAt(cores), 'cores/core_008.rbf': { hash: 'older', size: 1 } } },
+    { files: { ...filesAt(cores[3]), 'cores/core_008.rbf': { hash: 'newer', size: 1 } } },
   ]);
-  assert.deepEqual(runsOf(index), ['10 files only in one']);
-  assert.deepEqual(list(index), ['cores', ...listed(9, (number) => `core_${number}.rbf`), '[10 files only in one]', ...listed(20, (number) => `core_${number}.rbf`).slice(9)]);
+  assert.deepEqual(runsOf(index), ['4 files only in one']);
+  assert.deepEqual(list(index), ['cores', ...listed(4, (number) => `core_${number}.rbf`), '[4 files only in one]', ...listed(12, (number) => `core_${number}.rbf`).slice(4)]);
   const [run] = index.runs.byId.values();
   assert.deepEqual([run.parentId, run.depth, run.endsLevel, run.group.mark], [rowNamed(index, 'cores').id, 1, false, '−']);
 
-  // One less is no run, and neither is one entry alone, however much is inside: what is inside it is.
-  assert.deepEqual(runsOf(await compare([{ files: filesAt(cores.slice(0, 9)) }, { files: filesAt('cores/z.rbf') }])), []);
+  // What is inside folders counts, and one row less is no run.
+  assert.deepEqual(runsOf(await compare([{ files: filesAt('a/1.rbf', 'b/1.rbf') }, { files: filesAt('z.txt') }])), ['2 folders and 2 files only in one']);
+  assert.deepEqual(runsOf(await compare([{ files: filesAt('a/1.rbf', 'b.rbf') }, { files: filesAt('z.txt') }])), []);
+  // Neither is one entry alone, however much is inside: what is inside it is.
   const folder = await compare([{ files: filesAt(cores.slice(0, 12), 'top.txt') }, { files: filesAt('top.txt') }]);
   assert.deepEqual(list(folder), ['cores', '[12 files only in one]', ...listed(12, (number) => `core_${number}.rbf`), 'top.txt']);
   assert.equal([...folder.runs.byId.values()][0].endsLevel, true);
@@ -84,6 +86,12 @@ test('a run counts everything inside its folders and archives, and holds the run
   const [run] = archives.runs.byId.values();
   assert.deepEqual([runsOf(archives), run.group.mark, run.depth, run.parentId], [[`2 archives, 4 folders and ${(1201).toLocaleString()} files only in two`], '+', 0, null]);
 
+  // Its archives start closed too, and so does one alone.
+  const expanded = new Set([...archives.closedAtFirst].filter((rowId) => rowId !== run.id));
+  assert.deepEqual(list(archives, expanded).slice(1), ['a', 'b']);
+  const alone = await compare([{}, { archives: { a: archive('a', 3) } }], { build: buildArchivesIndex });
+  assert.deepEqual(list(alone, alone.closedAtFirst), ['a']);
+
   // One of each is not in the plural.
   assert.equal(countRun({ ...run, counts: { archives: 1, folders: 1, files: 1 } }), '1 archive, 1 folder and 1 file');
 });
@@ -108,6 +116,8 @@ test('with more than two databases, a run is of what the same ones have, with no
   // the ones before it are ten rows, and it has a run of its own inside.
   assert.deepEqual(runsOf(index), ['5 folders and 5 files only in one and two', '12 files only in one', '6 folders and 6 files only in one and two', '12 files only in one and two']);
   assert.deepEqual([...index.runs.byId.values()].map(({ group }) => group.mark), ['AB', 'A', 'AB', 'AB']);
+  // It starts open, to show whose each file is.
+  assert.equal(index.closedAtFirst.has(rowNamed(index, 'mixed_005').id), false);
 
   // A file that they have, but not alike, is still only theirs.
   const changed = await compare([{ files: filesAt(mixed) }, { files: { ...filesAt(mixed), 'mixed_005/file.rbf': { hash: 'newer', size: 1 } } }, others]);
@@ -133,11 +143,53 @@ test('rows that are not compared, or without a run, are listed as they are', asy
   const alike = await compare([{ files: filesAt(listed(30, (number) => `file_${number}.rbf`)) }, { files: filesAt(listed(30, (number) => `file_${number}.rbf`)) }]);
   for (const index of [single, alike]) {
     assert.equal(index.runs, null);
+    assert.equal(index.closedAtFirst.size, 0);
     // The very same rows, so nothing is looked up twice.
     assert.equal(index.listedById, index.rowsById);
     assert.deepEqual(collectVisibleRowIds(index.rootIds, index.rowsById, NONE, index.runs), index.rootIds);
     assert.equal(findRunInView({ index, layout: null, viewportTop: 500 }), null);
   }
+});
+
+test('the list starts with its runs compressed, and with the folders that only the same databases have closed: those in a run, at every level, and one alone that is as long as a run', async () => {
+  // Shared folders between them, which stay open however long, so that each is alone but the last two.
+  const both = listed(4, (number) => `both_${number}.rbf`);
+  const shared = ['b', 'd', 'f', 'h'].flatMap((folder) => both.map((name) => `${folder}/${name}`));
+  const index = await compare([
+    {
+      files: filesAt(
+        listed(3, (number) => `a_three/${number}.rbf`),
+        listed(2, (number) => `c_two/${number}.rbf`),
+        listed(4, (number) => `e_four/in/${number}.rbf`),
+        listed(2, (number) => `g_deep/er/${number}.rbf`),
+        ['i_new/sub/1.rbf', 'i_new/2.rbf', 'j_new/3.rbf'],
+        shared,
+      ),
+    },
+    { files: filesAt(shared) },
+  ]);
+  const run = '[3 folders and 3 files only in one]';
+  const upTo = [
+    // Four rows with its files; one of three stays open.
+    ...['a_three', 'b', ...both],
+    ...['c_two', '000.rbf', '001.rbf', 'd', ...both],
+    // A bar inside it stands for its files already.
+    ...['e_four', 'in', '[4 files only in one]', 'f', ...both],
+    // Four rows down to its deepest files.
+    ...['g_deep', 'h', ...both],
+  ];
+  assert.deepEqual(list(index, index.closedAtFirst), [...upTo, run]);
+  // No files: a closed one would hide its details.
+  assert.deepEqual([...index.closedAtFirst].filter((rowId) => index.rowsById.get(rowId)?.childIds.length === 0), []);
+
+  // Opened one at a time, each shows what is right inside it.
+  const opening = (...names) => {
+    const open = new Set(names.map((name) => (name === run ? [...index.runs.byId.values()].at(-1).id : rowNamed(index, name).id)));
+    return list(index, new Set([...index.closedAtFirst].filter((rowId) => !open.has(rowId))));
+  };
+  assert.deepEqual(opening(run), [...upTo, run, 'i_new', 'j_new']);
+  assert.deepEqual(opening(run, 'i_new'), [...upTo, run, 'i_new', 'sub', '2.rbf', 'j_new']);
+  assert.deepEqual(opening('g_deep').slice(upTo.indexOf('g_deep')), ['g_deep', 'er', 'h', ...both, run]);
 });
 
 test('the bars take their place in the list as rows of their own: they touch the others, share their outline, and keep the page still when measured', async () => {
@@ -168,7 +220,7 @@ test('the bars take their place in the list as rows of their own: they touch the
   assert.equal(getMeasurementScrollDelta({ ...source, currentMeasuredHeights: source.measuredHeights, nextMeasuredHeights: measuredHeights, viewportTop: layout.offsets[at + 5], currentLayout: layout }), -9);
 
   // When the bar is the first row near the screen, the folder it is in is drawn above it all the same.
-  const { items } = buildVirtualRows({ layout, rowsById: index.listedById, containerTop: 0, scrollY: layout.offsets[at] + TREE_OVERSCAN_PX + 5, viewportHeight: 100 });
+  const { items } = buildVirtualRows({ layout, rowsById: index.listedById, containerTop: 0, scrollY: layout.offsets[at] + TREE_OVERSCAN_PX + 5, viewportHeight: 60 });
   assert.deepEqual(items.slice(0, 4).map(({ rowId }) => nameOf(index, rowId)), ['a', 'cores', '[30 files only in one]', 'core_000.rbf']);
 });
 

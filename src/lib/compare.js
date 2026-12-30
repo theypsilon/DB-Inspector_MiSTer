@@ -156,13 +156,13 @@ export function createSideGroups(sides) {
  * @property {'same' | 'changed' | 'partial'} status `partial` is missing from some databases.
  * @property {SideGroup} group The databases that have it.
  * @property {DifferingField[]} differences What differs in its description, but for its tags.
- * @property {boolean} tagsDiffer Whether some of its tags are not in every database that has it: those
- *   tags hold their `group`.
+ * @property {any[]} tagDifferences Its tags that not every database that has it gives it, as a field of
+ *   their own, each with its `group`. Empty when they all give it the same.
  * @property {DifferenceTally | null} inside How what is inside a folder or an archive compares.
  */
 
 const NO_DIFFERENCES = Object.freeze([]);
-const UNCHANGED_DESCRIPTION = Object.freeze({ differences: NO_DIFFERENCES, tagsDiffer: false });
+const UNCHANGED_DESCRIPTION = Object.freeze({ differences: NO_DIFFERENCES, tagDifferences: NO_DIFFERENCES });
 
 /**
  * Merges the filtered views of the compared databases, in order ([{ dbId, view }], see
@@ -207,19 +207,19 @@ export function compareDatabaseViews(entries) {
       held.length === 1
         ? { primaryFields: first.primaryFields, details: first.details, ...UNCHANGED_DESCRIPTION }
         : mergeFields(held, mask);
-    const status = mask !== everySide ? 'partial' : description.differences.length || description.tagsDiffer ? 'changed' : 'same';
+    const status = mask !== everySide ? 'partial' : description.differences.length || description.tagDifferences.length ? 'changed' : 'same';
     return { first, mask, description, status };
   }
 
   function mergeFields(held, mask) {
-    const { fields: tagFields, differ: tagsDiffer } = mergeTags(held, mask);
+    const { tagFields, tagDifferences } = mergeTags(held, mask);
     const otherFields = held[0].entry.primaryFields.filter(({ kind }) => kind !== 'tags');
     const details = mergeDetails(held, groupOf);
     return {
       primaryFields: [...tagFields, ...otherFields],
       details,
       differences: details.filter((field) => field.versions && !field.minor),
-      tagsDiffer,
+      tagDifferences,
     };
   }
 
@@ -260,7 +260,7 @@ export function compareDatabaseViews(entries) {
 
   function mergeNode(versions) {
     const { first, mask, description, status } = mergeDescription(versions);
-    const { differences, tagsDiffer, ...fields } = description;
+    const { differences, tagDifferences, ...fields } = description;
     const isFolder = first.kind === 'folder';
     const level = isFolder ? mergeLevel(versions.map((node) => node?.children)) : null;
     totals[isFolder ? 'folders' : 'files'][status === 'changed' ? 0 : mask] += 1;
@@ -274,7 +274,7 @@ export function compareDatabaseViews(entries) {
         downloadUrl: sharedDownloadUrl(versions.filter(Boolean), differences),
         ...fields,
         ...(level ? { children: level.children } : {}),
-        comparison: { status, group: groupOf(mask), differences, tagsDiffer, inside: level ? tallyOf(level.counts) : null },
+        comparison: { status, group: groupOf(mask), differences, tagDifferences, inside: level ? tallyOf(level.counts) : null },
       },
       status,
       mask,
@@ -284,7 +284,7 @@ export function compareDatabaseViews(entries) {
 
   function mergeArchive(versions) {
     const { first, mask, description, status } = mergeDescription(versions);
-    const { differences, tagsDiffer, ...fields } = description;
+    const { differences, tagDifferences, ...fields } = description;
     const { children, counts } = mergeLevel(versions.map((archive) => archive?.tree.children));
     totals.archives[status === 'changed' ? 0 : mask] += 1;
     return {
@@ -294,7 +294,7 @@ export function compareDatabaseViews(entries) {
       ...fields,
       issues: mergeIssues(versions.map((archive) => archive?.issues), groupOf, mask),
       tree: { id: first.tree.id, children },
-      comparison: { status, group: groupOf(mask), differences, tagsDiffer, inside: tallyOf(counts) },
+      comparison: { status, group: groupOf(mask), differences, tagDifferences, inside: tallyOf(counts) },
     };
   }
 
@@ -572,8 +572,8 @@ function createTagMerger(views, sides, groupOf) {
       tag: { ...tags[0].tag, id: `tag:${id}`, rawLabel: joinTagNumbers(tags), ...(mask === presentMask ? {} : { group: groupOf(mask) }) },
     }));
     const differing = merged.filter(({ tag }) => tag.group).sort((left, right) => left.mask - right.mask);
-    const tags = [...differing, ...merged.filter(({ tag }) => !tag.group)].map(({ tag }) => tag);
-    return { fields: tags.length ? [{ label: 'Tags', value: tags, kind: 'tags' }] : [], differ: differing.length > 0 };
+    const fieldOf = (tags) => (tags.length ? [{ label: 'Tags', value: tags.map(({ tag }) => tag), kind: 'tags' }] : []);
+    return { tagFields: fieldOf([...differing, ...merged.filter(({ tag }) => !tag.group)]), tagDifferences: fieldOf(differing) };
   }
 
   // The tag's number in each tag dictionary, once when they agree.

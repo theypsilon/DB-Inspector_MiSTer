@@ -159,13 +159,7 @@ test('a row’s tags are those of its file, folder or archive entry; an archive�
   assert.deepEqual(labels(entry), ['arcade']);
 });
 
-test('a compared entry’s tag that only some databases give it takes the room of their mark too', () => {
+test('a compared entry’s tag that only some databases give it starts with their mark', () => {
   const [plain] = named('abcd');
-  const [first, second, several] = ['−', '+', 'ABC'].map((mark) => ({ ...plain, group: { mark } }));
-  assert.deepEqual([plain, first, second, several].map(tagMark), ['', '− ', '+ ', 'ABC ']);
-
-  // Two tags take 42 + 5 + 42 = 89px; each character of a mark, and the space after it, 8px more, and
-  // − twice that, as any character outside ASCII.
-  const leastRoom = (tag) => Array.from({ length: 200 }, (_, room) => room).find((room) => fitTagCount([tag, plain], lineOf(room), 0) === 2);
-  assert.deepEqual([plain, first, second, several].map(leastRoom), [89, 89 + 24, 89 + 16, 89 + 32]);
+  assert.deepEqual([plain, ...['−', '+', 'ABC'].map((mark) => ({ ...plain, group: { mark } }))].map(tagMark), ['', '− ', '+ ', 'ABC ']);
 });

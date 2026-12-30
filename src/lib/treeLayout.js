@@ -64,7 +64,7 @@ export function rowOutline(rowIds, rowsById, index) {
 }
 
 // A row's measured height depends on what it shows: open or collapsed, its details, and all its
-// tags or only the first few (`tagsExpanded`).
+// tags (`tagsExpanded`) or only the first few, or in a comparison those that differ.
 // The screens a tree lays its rows out for: 'wide', 'narrow' (NARROW_SCREEN_QUERY in utils.js:
 // headings stacked, files' tags left to their details) and 'phone' (PHONE_SCREEN_QUERY: headings
 // just the row's name until its details show). A row is measured apart on each.
@@ -90,8 +90,8 @@ function getMeasurementKeyRowId(key) {
 
 // Whether a row leaves its tags off its line: a file on a narrow screen (NARROW_SCREEN_QUERY in
 // utils.js), unless its details show, or all its tags were asked for or hold the find-in-page match.
-// Folders and archives keep theirs, and so does a compared file whose tags differ, except on a phone,
-// where its details say what differs.
+// Folders and archives keep theirs, and so does a compared file, whose line has only the tags that
+// differ, except on a phone, where its details say what differs.
 export function rowTagsHidden(row, { narrow, phone = false, detailsVisible, tagsExpanded }) {
   return Boolean(
     narrow &&
@@ -100,7 +100,7 @@ export function rowTagsHidden(row, { narrow, phone = false, detailsVisible, tags
       row.node?.kind === 'file' &&
       !detailsVisible &&
       !tagsExpanded &&
-      (phone || !row.node.comparison?.tagsDiffer),
+      (phone || !row.node.comparison),
   );
 }
 
@@ -453,11 +453,14 @@ export function estimateRowHeight(row, { collapsed, detailsVisible, screen = 'wi
     return screen === 'phone' ? 75 : 49;
   }
 
+  // A compared row has a line of tags, without its details, only when some of them differ.
+  const lacksTagLine = !detailsVisible && row.node?.comparison?.tagDifferences.length === 0;
+
   // On a phone, a file or folder without its details is its name, and a folder's line of tags
   // (measured at 49px and 89px), estimated in the proportions above: 123 to 101 for a file, 104 to
   // 101 for a folder.
   if (screen === 'phone' && row.type !== 'archive' && !detailsVisible) {
-    return row.node.kind === 'folder' ? 92 : 60;
+    return row.node.kind !== 'folder' ? 60 : lacksTagLine ? 51 : 92;
   }
 
   if (row.type === 'archive') {
@@ -481,9 +484,14 @@ export function estimateRowHeight(row, { collapsed, detailsVisible, screen = 'wi
     return 86;
   }
 
-  let estimate = (row.node.kind === 'folder' ? 104 : 123) + estimateDifferencesHeight(row.node.comparison, screen);
+  const isFolder = row.node.kind === 'folder';
+  let estimate = (isFolder ? 104 : 123) + estimateDifferencesHeight(row.node.comparison, screen);
   if (detailsVisible) {
     estimate += 125;
+  }
+  // On a narrow screen, where headings stack, a row without that line measures 104px.
+  if (lacksTagLine && screen === 'wide') {
+    estimate -= isFolder ? 41 : 49;
   }
 
   return estimate;

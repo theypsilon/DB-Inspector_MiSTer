@@ -77,6 +77,8 @@ const fieldsOf = (element) =>
     const value = item.querySelector('dd');
     return [text(item.querySelector('dt')), ...(versions.length ? versions.map((version) => `${text(version.querySelector('.diff-mark'))} ${text(version.querySelector('.diff-version-value'))}`) : [text(value)])];
   });
+// Its tags, each with the mark of those that have it when not all do.
+const tagsOf = (element) => [...element.querySelectorAll('.tag-chip')].map((chip) => chip.firstChild.textContent);
 const marksOf = (element) => within(element).queryAllByRole('img').map((mark) => [text(mark), mark.getAttribute('aria-label')]);
 // The colors something is given: which database's.
 const sideOf = (element) => element.style.getPropertyValue('--diff');
@@ -110,17 +112,46 @@ describe('the rows of compared databases', () => {
       ['Size', '− 1000 B (1,000 bytes)', '+ 2.0 KB (2,000 bytes)'],
     ]);
     expect([...element.querySelectorAll('.diff-version')].map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)', 'var(--side-a)', 'var(--side-b)']);
-    // The tags that differ come first, each with the mark and color of the database that has it, and
-    // its tooltip says so.
+    // So do its tags, of which it shows those that differ, each with the mark and color of the database that
+    // has it, and its tooltip says so.
     const chips = [...element.querySelectorAll('.tag-chip')];
-    expect(chips.map((chip) => chip.firstChild.textContent)).toEqual(['− beta', '+ stable', 'arcade']);
-    expect(chips.map((chip) => chip.classList.contains('tag-chip-diff'))).toEqual([true, true, false]);
-    expect(chips.map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)', '']);
-    expect(chips.map((chip) => chip.querySelector('.chip-tooltip')?.textContent)).toEqual([
+    expect(tagsOf(element)).toEqual(['− beta', '+ stable']);
+    expect(chips.map((chip) => chip.classList.contains('tag-chip-diff'))).toEqual([true, true]);
+    expect(chips.map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)']);
+    expect(chips.map((chip) => chip.querySelector('.chip-tooltip').textContent)).toEqual([
       'Only in Coin-OpCollection/Distribution-MiSTerFPGA (first)',
       'Only in Coin-OpCollection/Distribution-MiSTerFPGA (second)',
-      undefined,
     ]);
+  });
+
+  test('its tags show only when they differ, all that do, until its details show or the find-in-page match is in one of them', async () => {
+    const tagged = (own) =>
+      database('tags_db', {
+        files: { 'cores/alike.rbf': { hash: own[0], size: 1, tags: ['arcade', 'jt'] }, 'cores/tags.rbf': { hash: 'x', size: 1, tags: ['arcade', ...own] } },
+        folders: { cores: { tags: ['cores'] }, [`only_${own[0]}`]: { tags: ['cores'] } },
+      });
+    const { file } = await compared([tagged(['one', 'two', 'three']), tagged(['uno', 'dos', 'tres'])]);
+    const shown = (name, props) => {
+      const { element, unmount } = renderRow(file(name), props);
+      const tags = tagsOf(element);
+      const buttons = [...element.querySelectorAll('.tag-chip-toggle')].map(text);
+      unmount();
+      return [...tags, ...buttons];
+    };
+    // Whether it is a file or a folder, and all of them have it or not; not even an empty line stays.
+    for (const name of ['alike.rbf', 'cores', 'only_one']) {
+      expect(shown(name), name).toEqual([]);
+      expect(renderRow(file(name)).element.querySelector('.primary-row'), name).toBeNull();
+    }
+    const differing = ['− one', '− two', '− three', '+ uno', '+ dos', '+ tres'];
+    // However many fit on its line.
+    expect(shown('tags.rbf', { tagsShown: 2 })).toEqual(differing);
+
+    for (const all of [{ detailsVisible: true }, { tagsRevealed: true }]) {
+      expect(shown('alike.rbf', all)).toEqual(['jt', 'arcade']);
+      expect(shown('cores', all)).toEqual(['cores']);
+      expect(shown('tags.rbf', all)).toEqual([...differing, 'arcade']);
+    }
   });
 
   test('its details show everything, with each version of what differs; a URL that only changes its commit differs without colors', async () => {

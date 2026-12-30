@@ -3,6 +3,7 @@ import { findTreeRuns } from './treeRuns.js';
 // Flat row indexes for the filesystem and archive trees, plus the collapse/detail state helpers
 // that operate on them. `rowsById` holds the entries. `listedById` finds any row of the list by its
 // id: an entry, or, in compared databases, the bar over a run of them (`runs`, see treeRuns.js).
+// `closedAtFirst` holds the rows the list starts with closed: none but in compared databases.
 
 export function buildFlatNodeIndex(nodes) {
   const index = createRowIndex();
@@ -65,10 +66,11 @@ function createRowIndex() {
 }
 
 function addRuns(index) {
-  const runs = findTreeRuns(index);
+  const { runs, closedAtFirst } = findTreeRuns(index);
   return {
     ...index,
     runs,
+    closedAtFirst,
     listedById: runs ? { get: (rowId) => index.rowsById.get(rowId) ?? runs.byId.get(rowId) } : index.rowsById,
   };
 }

@@ -247,6 +247,10 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
   await test.step('the comparison: its cards, its counts, its rows and what differs in one, and its issues', async () => {
     await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
     await expectComparisonFits(page);
+    // What only one of them has starts compressed.
+    await page.locator('#section-files').getByRole('button', { name: 'Open all' }).click();
+    await expect(page.locator('#section-files .tree-run').first()).toContainText('Compress');
+    await expectComparisonFits(page);
     await page.locator('#section-files .tree-entry h3', { hasText: 'changed' }).first().click();
     await expect(page.locator('#section-files .diff-version').first()).toBeVisible();
     await expectComparisonFits(page);
