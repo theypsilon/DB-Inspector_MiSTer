@@ -8,7 +8,6 @@ import {
   addVisitedUrls,
   createCatalogEntriesFromLoadedSource,
   findCatalogDatabaseUrl,
-  mergeCatalogEntries,
   mergeCustomCatalogEntries,
 } from '../lib/catalog.js';
 import { buildComparisonLink } from '../lib/compare.js';
@@ -152,11 +151,10 @@ function initialState() {
 // the view's own.
 //
 // A user action of the inspector starts from the last committed render, its `ctx` ({ databases,
-// filterInput, combinedFilters, runtimeEntries, databaseUrl }), as the view's handlers read the
-// render that created them; back/forward navigation and shared links start from the first one,
-// INITIAL_CTX (an empty FILTER and catalog). What an action reads after it waited (the databases it
-// combines with, FILTER) comes from `refs`, which follow the renders with the effects and which
-// showing databases updates at once.
+// filterInput, combinedFilters, databaseUrl }), as the view's handlers read the render that created
+// them; back/forward navigation and shared links start from the first one, INITIAL_CTX (an empty
+// FILTER). What an action reads after it waited (the databases it combines with, FILTER) comes from
+// `refs`, which follow the renders with the effects and which showing databases updates at once.
 //
 // Loads have a mode: 'replace' shows what they open instead of the loaded databases, and 'add'
 // combines it with them. What was opened last decides what a tool shows, however long what was
@@ -170,7 +168,6 @@ export function createAppModel() {
     databases: state.databases,
     filterInput: state.filterInput,
     combinedFilters: state.combinedFilters,
-    runtimeEntries: state.runtimeCatalog.entries,
     databaseUrl: state.databaseUrl,
   });
   const listeners = new Set();
@@ -208,7 +205,7 @@ export function createAppModel() {
     whenRead,
     whenShown,
     showFromTop,
-    addToCatalog: (loadedSource) => registerSourceInCatalog(makeCtx(), loadedSource),
+    addToCatalog: registerSourceInCatalog,
     readEntry: readSelectedEntry,
     readLinked: readLinkedDatabase,
     readFile: readUploadedFile,
@@ -251,7 +248,6 @@ export function createAppModel() {
       databases: committed.databases,
       filterInput: committed.filterInput,
       combinedFilters: committed.combinedFilters,
-      runtimeEntries: committed.runtimeCatalog.entries,
       databaseUrl: committed.databaseUrl,
     };
   }
@@ -683,13 +679,10 @@ export function createAppModel() {
     return true;
   }
 
-  function registerSourceInCatalog(ctx, loadedSource) {
+  function registerSourceInCatalog(loadedSource) {
     setState((current) => ({
       customCatalogOptions: mergeCustomCatalogEntries(
-        createCatalogEntriesFromLoadedSource(
-          loadedSource,
-          mergeCatalogEntries(current.customCatalogOptions, ctx.runtimeEntries),
-        ),
+        createCatalogEntriesFromLoadedSource(loadedSource),
         current.customCatalogOptions,
       ),
     }));
@@ -794,7 +787,7 @@ export function createAppModel() {
     }
 
     for (const list of offer.lists) {
-      registerSourceInCatalog(ctx, list);
+      registerSourceInCatalog(list);
     }
     const choice = buildUploadChoice(offer);
     if (action.kind === 'one') {
@@ -831,7 +824,7 @@ export function createAppModel() {
     }
 
     if (loadedSource.kind !== 'database' && loadedSource.entries.length > 1) {
-      registerSourceInCatalog(ctx, loadedSource);
+      registerSourceInCatalog(loadedSource);
       showListChoice(loadedSource);
       return;
     }
@@ -922,7 +915,7 @@ export function createAppModel() {
     const { loaded, errors } = collectLinkedDatabases(requested, results, { distinct: true });
     setState({ loadingMessage: '', errorMessage: errors.join(' ') });
     for (const loadedSource of loaded) {
-      registerSourceInCatalog(ctx, loadedSource);
+      registerSourceInCatalog(loadedSource);
     }
 
     if (!loaded.length) {
@@ -987,7 +980,7 @@ export function createAppModel() {
     const items = [];
     for (const { entry, loadedSource } of loaded) {
       if (entry.dbIdApproximate || loadedSource.inspection.source.sourceKind === 'upload') {
-        registerSourceInCatalog(ctx, loadedSource);
+        registerSourceInCatalog(loadedSource);
       }
 
       items.push({
@@ -1139,7 +1132,7 @@ export function createAppModel() {
   ) {
     const adding = mode !== 'replace';
     if (registerInCatalog) {
-      registerSourceInCatalog(ctx, loadedSource);
+      registerSourceInCatalog(loadedSource);
     }
 
     if (loadedSource.kind === 'database' && adding) {

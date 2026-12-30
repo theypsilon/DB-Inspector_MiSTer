@@ -1,8 +1,9 @@
 import { normalizeComparableUrl } from './database.js';
 
 // Session catalog entries: custom databases loaded by URL or upload, merged over the runtime
-// catalog. Custom entries replace runtime ones by exact URL match first, and by db_id only when
-// that db_id is unique, so forks sharing a db_id stay visible.
+// catalog. Each opens what it was loaded from, so two versions of a database are two entries. Custom
+// entries replace runtime ones by exact URL match first, and by db_id only when a single entry of
+// each has it, so the versions and the forks that share a db_id stay visible.
 
 export function getLoadedSourceUrl(loadedSource) {
   if (loadedSource.kind === 'database') {
@@ -23,91 +24,82 @@ export function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
   );
 }
 
-// The session's entries for the databases of a source. `title` is the catalog's for a database it
-// knows, and `sourceTitle` says where this one comes from.
-export function createCatalogEntriesFromLoadedSource(loadedSource, existingEntries = []) {
+// The session's entries for the databases of a source, each named by where it comes from.
+export function createCatalogEntriesFromLoadedSource(loadedSource) {
   if (loadedSource.kind === 'database') {
     const dbId = loadedSource.inspection.overview.dbId || '(missing)';
     const dbUrl = getCatalogEntryUrl(loadedSource);
-    const matchDbUrls = getCatalogMatchUrls(loadedSource);
     if (!dbUrl) {
       return [];
     }
 
-    const sourceTitle = buildLoadedDatabaseCatalogTitle(loadedSource.inspection);
     return [
       {
         key: buildCustomCatalogEntryKey(dbId, dbUrl),
         dbId,
         dbIdApproximate: false,
         dbUrl,
-        matchDbUrls,
-        title: findPreservedCatalogTitle(existingEntries, dbId, matchDbUrls) || sourceTitle,
-        sourceTitle,
+        matchDbUrls: getCatalogMatchUrls(loadedSource),
+        title: buildLoadedDatabaseCatalogTitle(loadedSource.inspection),
       },
     ];
   }
 
-  return loadedSource.entries.map((entry) => {
-    const sourceTitle = buildCatalogTitleFromLocation(entry.dbUrl, entry.dbId);
-    return {
-      key: buildCustomCatalogEntryKey(entry.dbId, entry.dbUrl),
-      dbId: entry.dbId,
-      dbUrl: entry.dbUrl,
-      title: findPreservedCatalogTitle(existingEntries, entry.dbId, entry.dbUrl) || sourceTitle,
-      sourceTitle,
-    };
-  });
+  return loadedSource.entries.map((entry) => ({
+    key: buildCustomCatalogEntryKey(entry.dbId, entry.dbUrl),
+    dbId: entry.dbId,
+    dbUrl: entry.dbUrl,
+    title: buildCatalogTitleFromLocation(entry.dbUrl, entry.dbId),
+  }));
 }
 
+// The session's entries, those just loaded first. Only the same database loaded again updates its
+// entry: from the same URL, or from a file with the same name.
 export function mergeCustomCatalogEntries(nextEntries, currentEntries) {
-  return mergeCatalogEntryList(nextEntries, currentEntries);
+  const remainingEntries = [...currentEntries];
+  const mergedEntries = nextEntries.map((entry) => {
+    const sameUrlIndex = findSameUrlIndex(entry, remainingEntries);
+    const index = sameUrlIndex !== -1 ? sameUrlIndex : remainingEntries.findIndex((current) => isUploadedAgain(entry, current));
+    return index === -1 ? entry : mergeCatalogEntry(entry, remainingEntries.splice(index, 1)[0]);
+  });
+  return [...mergedEntries, ...remainingEntries];
 }
 
+// A custom entry that takes the place of the catalog's has its title there; the others come first.
 export function mergeCatalogEntries(customEntries, runtimeEntries) {
   const mergedRuntimeEntries = [...runtimeEntries];
   const unmatchedCustomEntries = [];
 
   for (const customEntry of customEntries) {
-    const matchingIndex = findCatalogOverrideIndex(customEntry, mergedRuntimeEntries);
+    const matchingIndex = findCatalogOverrideIndex(customEntry, mergedRuntimeEntries, customEntries);
     if (matchingIndex === -1) {
       unmatchedCustomEntries.push(customEntry);
       continue;
     }
 
-    mergedRuntimeEntries[matchingIndex] = mergeCatalogEntry(
-      customEntry,
-      mergedRuntimeEntries[matchingIndex],
-      { preferExistingTitle: true },
-    );
+    const runtimeEntry = mergedRuntimeEntries[matchingIndex];
+    mergedRuntimeEntries[matchingIndex] = { ...mergeCatalogEntry(customEntry, runtimeEntry), title: runtimeEntry.title };
   }
 
   return [...unmatchedCustomEntries, ...mergedRuntimeEntries];
 }
 
 // The catalog to choose versions of a database from (the chooser of Compare): all its databases, each with
-// its real db_id once it was opened, after the opened ones it does not have, named by where they come
-// from. In the merged catalog, one opened from another URL takes the place of the catalog's with its
-// db_id, which is the one to compare it with.
+// its real db_id once it was opened, after the opened ones it does not have. In the merged catalog, one
+// opened from another URL can take the place of the catalog's with its db_id, which is the one to compare
+// it with.
 export function listCatalogVersions(customEntries, runtimeEntries) {
   const urlOf = ({ dbUrl }) => normalizeComparableUrl(dbUrl) || dbUrl;
   const runtimeUrls = new Set(runtimeEntries.map(urlOf));
   const opened = new Map(customEntries.map((entry) => [urlOf(entry), entry]));
   return [
-    // By its own URL alone: a custom entry also has those of the ones it took the place of.
-    ...customEntries
-      .filter((entry) => !runtimeUrls.has(urlOf(entry)))
-      .map((entry) => ({ ...entry, title: entry.sourceTitle, matchDbUrls: [] })),
+    // By its own URL alone: a custom entry also has the one that URL led to, which may be the catalog's.
+    ...customEntries.filter((entry) => !runtimeUrls.has(urlOf(entry))).map((entry) => ({ ...entry, matchDbUrls: [] })),
     ...runtimeEntries.map((entry) => {
       const openedEntry = opened.get(urlOf(entry));
       return openedEntry ? { ...entry, dbId: openedEntry.dbId, dbIdApproximate: false } : entry;
     }),
   ];
-}
-
-export function findPreservedCatalogTitle(existingEntries, dbId, matchDbUrls) {
-  const existingEntry = findCatalogOverrideEntry({ dbId, matchDbUrls }, existingEntries);
-  return existingEntry?.title || '';
 }
 
 export function buildLoadedDatabaseCatalogTitle(inspection) {
@@ -162,50 +154,33 @@ export function getSourceUrls({ sourceLabel, sourceUrl, standInUrl }) {
     .filter(Boolean);
 }
 
-export function mergeCatalogEntryList(incomingEntries, existingEntries, { preferExistingTitle = false } = {}) {
-  const remainingEntries = [...existingEntries];
-  const mergedIncomingEntries = [];
-
-  for (const incomingEntry of incomingEntries) {
-    const matchingIndex = findCatalogOverrideIndex(incomingEntry, remainingEntries);
-    if (matchingIndex !== -1) {
-      const [existingEntry] = remainingEntries.splice(matchingIndex, 1);
-      mergedIncomingEntries.push(
-        mergeCatalogEntry(incomingEntry, existingEntry, { preferExistingTitle }),
-      );
-      continue;
-    }
-
-    mergedIncomingEntries.push(incomingEntry);
-  }
-
-  return [...mergedIncomingEntries, ...remainingEntries];
+function findSameUrlIndex(entry, entries) {
+  const urls = getCatalogComparableUrls(entry);
+  return entries.findIndex((other) => getCatalogComparableUrls(other).some((url) => urls.includes(url)));
 }
 
-export function findCatalogOverrideEntry(entry, entries) {
-  const matchingIndex = findCatalogOverrideIndex(entry, entries);
-  return matchingIndex === -1 ? null : entries[matchingIndex];
+// Whether `entry` is of the file that `current` is of, uploaded again: the browser gives it another URL
+// each time.
+function isUploadedAgain(entry, current) {
+  return (
+    [entry, current].every(({ dbUrl }) => dbUrl.startsWith('blob:')) &&
+    current.title === entry.title &&
+    normalizeCatalogDbId(current.dbId) === normalizeCatalogDbId(entry.dbId)
+  );
 }
 
-export function findCatalogOverrideIndex(entry, entries) {
-  const comparableUrls = getCatalogComparableUrls(entry);
-  if (comparableUrls.length) {
-    const exactUrlIndex = entries.findIndex((existingEntry) => {
-      const existingComparableUrls = getCatalogComparableUrls(existingEntry);
-      return existingComparableUrls.some((existingUrl) => comparableUrls.includes(existingUrl));
-    });
-    if (exactUrlIndex !== -1) {
-      return exactUrlIndex;
-    }
+// The runtime entry whose place a custom one takes, or -1.
+function findCatalogOverrideIndex(entry, runtimeEntries, customEntries) {
+  const sameUrlIndex = findSameUrlIndex(entry, runtimeEntries);
+  if (sameUrlIndex !== -1) {
+    return sameUrlIndex;
   }
 
-  const sameDbIdIndexes = entries
-    .map((existingEntry, index) =>
-      normalizeCatalogDbId(existingEntry.dbId) === normalizeCatalogDbId(entry.dbId) ? index : -1,
-    )
-    .filter((index) => index !== -1);
-
-  return sameDbIdIndexes.length === 1 ? sameDbIdIndexes[0] : -1;
+  const dbId = normalizeCatalogDbId(entry.dbId);
+  const [runtimeIndexes, customIndexes] = [runtimeEntries, customEntries].map((entries) =>
+    entries.flatMap((other, index) => (normalizeCatalogDbId(other.dbId) === dbId ? [index] : [])),
+  );
+  return runtimeIndexes.length === 1 && customIndexes.length === 1 ? runtimeIndexes[0] : -1;
 }
 
 export function normalizeCatalogDbId(dbId) {
@@ -219,14 +194,9 @@ export function findCatalogDatabaseUrl(entries, dbId) {
   return (wanted && entries.find((entry) => normalizeCatalogDbId(entry.dbId) === wanted)?.dbUrl) || '';
 }
 
-export function mergeCatalogEntry(incomingEntry, existingEntry, { preferExistingTitle = false } = {}) {
-  return {
-    ...incomingEntry,
-    matchDbUrls: [...new Set([...getCatalogComparableUrls(incomingEntry), ...getCatalogComparableUrls(existingEntry)])],
-    title:
-      (preferExistingTitle ? existingEntry?.title || incomingEntry.title : incomingEntry.title || existingEntry?.title) ||
-      '',
-  };
+// `entry` in the place of `replaced`, whose URLs find it too.
+function mergeCatalogEntry(entry, replaced) {
+  return { ...entry, matchDbUrls: [...new Set([...getCatalogComparableUrls(entry), ...getCatalogComparableUrls(replaced)])] };
 }
 
 export function getCatalogComparableUrls(entry) {

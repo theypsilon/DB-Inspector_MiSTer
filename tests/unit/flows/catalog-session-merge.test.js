@@ -127,6 +127,33 @@ test('loading a URL registered in the catalog uses the existing entry without ad
   assert.equal(optionsWith(picker, 'Alternate Distribution').length, 1);
 });
 
+test('versions of a database opened one after another open again, each from its own entry', async () => {
+  const versions = ['https://example.com/version-a.json', 'https://example.com/version-b.json'];
+  app = await openApp('/', { routes });
+
+  // The first is one the catalog has; the others are not.
+  await app.fetch(PRIMARY_DATABASE_URL);
+  for (const url of versions) {
+    await app.fetch(url);
+    await app.loadAlone();
+  }
+  assert.deepEqual(optionsWith(app.openCatalog(), '(distribution_mister)'), [
+    'example.com / version-b.json (distribution_mister)',
+    'example.com / version-a.json (distribution_mister)',
+    'Primary Distribution (distribution_mister)',
+    'Alternate Distribution (distribution_mister)',
+  ]);
+
+  for (const [title, url] of [['example.com / version-a.json', versions[0]], ['Primary Distribution', PRIMARY_DATABASE_URL], ['example.com / version-b.json', versions[1]]]) {
+    const picker = app.openCatalog();
+    picker.click(`${title} (distribution_mister)`);
+    await picker.open();
+    await app.loadAlone();
+    assert.equal(app.hash.split('&')[0], `#db=${url}`);
+    assert.deepEqual(app.openCatalog().loaded, [`${title} (distribution_mister)`]);
+  }
+});
+
 test('a fork read from the database it is a fork of, as its website cannot be read, is not taken for that one', async () => {
   const ORIGINAL_URL = 'https://raw.githubusercontent.com/MiSTer-devel/Distribution_MiSTer/main/db.json.zip';
   const FORK_URL = 'https://www.aitorgomez.net/static/mistermain/db.json.zip';

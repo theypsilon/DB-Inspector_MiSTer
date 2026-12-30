@@ -233,6 +233,45 @@ test('reloading a session entry updates it in place of adding a duplicate', () =
   assert.deepEqual(summarize(sessionEntries), ['reload: New title', 'unrelated: Unrelated']);
 });
 
+test('each version of a database opened in the session has an entry of its own, beside the catalog’s', () => {
+  const opened = (name, dbId = 'other_db') => ({ key: name, dbId, dbUrl: `https://example.com/${name}.json`, title: `example.com / ${name}.json` });
+  const openAll = (...entries) => entries.reduce((session, entry) => mergeCustomCatalogEntries([entry], session), []);
+  const urls = (entries) => entries.map(({ dbUrl, title }) => `${title}: ${dbUrl}`);
+  const own = ({ title, dbUrl }) => `${title}: ${dbUrl}`;
+  const runtime = RUNTIME_ENTRIES.map(own);
+
+  // Each opens what its title says, the last one opened first, whatever the letter case of their db_id.
+  const [older, newer] = [opened('older'), opened('newer', 'Other_DB')];
+  assert.deepEqual(urls(openAll(older, newer)), [own(newer), own(older)]);
+  assert.deepEqual(urls(mergeCatalogEntries(openAll(older, newer), RUNTIME_ENTRIES)), [own(newer), own(older), ...runtime]);
+  // One of them opened again is still one entry.
+  assert.deepEqual(urls(openAll(older, newer, older)), [own(older), own(newer)]);
+
+  // Another version does not take the place of one opened from the catalog, forks or not.
+  const [primary, , other] = RUNTIME_ENTRIES;
+  for (const [known, version] of [[other, older], [primary, opened('version', 'distribution_mister')]]) {
+    const session = openAll({ ...known, key: 'opened', title: 'example.com / its own' }, version);
+    assert.deepEqual(urls(mergeCatalogEntries(session, RUNTIME_ENTRIES)), [own(version), ...runtime]);
+  }
+});
+
+test('a file uploaded again updates its entry, and another file has one of its own', () => {
+  const upload = (key, name, dbId = 'mine') => ({ key, dbId, dbUrl: `blob:https://example.com/${key}`, title: `Uploaded: ${name}` });
+  const first = upload('1', 'db.json');
+  const again = (entry) => mergeCustomCatalogEntries([entry], [first]);
+
+  assert.deepEqual(again(upload('2', 'db.json', 'MINE')).map(({ dbUrl, matchDbUrls }) => [dbUrl, matchDbUrls]), [
+    ['blob:https://example.com/2', ['blob:https://example.com/2', 'blob:https://example.com/1']],
+  ]);
+  for (const another of [
+    upload('2', 'older.json'),
+    upload('2', 'db.json', 'another'),
+    { ...upload('2', 'db.json'), dbUrl: 'https://example.com/db.json' },
+  ]) {
+    assert.deepEqual(again(another), [another, first]);
+  }
+});
+
 test('a db_id finds the first catalog database with it, ignoring letter case', () => {
   const entries = [
     ...RUNTIME_ENTRIES,
@@ -258,19 +297,18 @@ test('the catalog to choose versions from lists each opened database by its own 
     dbIdApproximate: false,
     dbUrl,
     matchDbUrls: [dbUrl],
-    title: 'Other Database',
-    sourceTitle: `from ${dbUrl}`,
+    title: `from ${dbUrl}`,
     ...extra,
   });
   const list = (customEntries) => listCatalogVersions(customEntries, RUNTIME_ENTRIES);
   assert.deepEqual(list([]), RUNTIME_ENTRIES);
 
-  // Another version of a database of the catalog, whose title it has in the page's catalog. It took the
-  // place of the catalog's one there, and has its URL to match.
+  // Another version of a database of the catalog, whose place and title it takes in the page's catalog. Its
+  // URL led to the catalog's one, which is still listed for itself.
   const [runtimeOther] = RUNTIME_ENTRIES.filter(({ key }) => key === 'other');
   const old = custom('other_db', 'https://example.com/old.json', { matchDbUrls: ['https://example.com/old.json', runtimeOther.dbUrl] });
   assert.deepEqual(mergeCatalogEntries([old], RUNTIME_ENTRIES).map(({ dbUrl }) => dbUrl).includes(runtimeOther.dbUrl), false);
-  assert.deepEqual(list([old]), [{ ...old, title: old.sourceTitle, matchDbUrls: [] }, ...RUNTIME_ENTRIES]);
+  assert.deepEqual(list([old]), [{ ...old, matchDbUrls: [] }, ...RUNTIME_ENTRIES]);
 
   // One opened from the catalog gives its entry the real db_id, and nothing else.
   const opened = custom('real_id', runtimeOther.dbUrl.toUpperCase());

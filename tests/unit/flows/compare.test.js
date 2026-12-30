@@ -236,13 +236,18 @@ test('the databases to compare can come from files, a list or the catalog', asyn
   assert.deepEqual(app.view.cards, ['− alpha (first)', '+ alpha (second)']);
   assert.equal(app.hash, `#db=${NEW_URL}&db=${OLD_URL}&compare`);
 
-  // The catalog has every database opened so far. The one left when the other is removed waits in the
-  // chooser.
+  // The catalog has every database opened so far, each version of one too. The one left when the other is
+  // removed waits in the chooser.
   await app.press('compare.remove', 1);
   assert.deepEqual(app.chooser.places, ['− alpha', '+']);
   assert.equal(app.hash, `#db=${NEW_URL}&compare`);
   await app.press('compare.showCatalog');
-  assert.deepEqual(app.chooser.chosen, app.chooser.names.filter((name) => name.includes('new.json')));
+  assert.deepEqual(app.chooser.names.filter((name) => name.includes('(alpha)')).sort(), [
+    'Uploaded: new.json (alpha)',
+    'example.com / compare / new.json (alpha)',
+    'example.com / compare / old.json (alpha)',
+  ]);
+  assert.deepEqual(app.chooser.chosen, ['example.com / compare / new.json (alpha)']);
   await app.chooser.click('other');
   await app.chooser.compare();
   assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
@@ -688,7 +693,7 @@ test('a linked comparison says what it left out, and keeps the only database it 
   assert.ok(!app.browser.requests.some(({ url }) => url === TWO_URL));
   assert.equal(app.hash, `${four}&compare`);
   // Those it opened are in the catalog, to be chosen again.
-  assert.deepEqual(app.catalog.options.map(({ dbId }) => dbId).sort(), ['alpha', 'one', 'other']);
+  assert.deepEqual(app.catalog.options.map(({ dbUrl }) => dbUrl).sort(), [NEW_URL, OLD_URL, ONE_URL, OTHER_URL]);
   await app.openLink(`${four}&db=${TWO_URL}&db=${THREE_URL}&compare`);
   assert.equal(app.errorMessage, `Only four databases can be compared at a time, so ${TWO_URL} and ${THREE_URL} were not opened.`);
   // Nor do more go into the chooser.

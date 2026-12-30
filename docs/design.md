@@ -74,14 +74,15 @@ The app merges two catalogs:
 - runtime catalog entries from `Update_All_MiSTer`
 - session-local custom entries loaded by URL, upload, or uploaded list
 
-Custom entries override runtime entries by exact URL match first, and only fall back to `db_id` replacement when that `db_id` is unique.
+Each custom entry opens what it was loaded from, and is named by it. It takes the place of a runtime entry, and its title, by exact URL match first, and by `db_id` only when a single entry of each catalog has that `db_id`.
 
 Consequence:
 
 - A custom database can temporarily replace a known one for re-checking later in the same session.
 - Alternative forks that intentionally share the same `db_id` stay visible in the catalog unless the loaded custom entry matches one of them specifically.
+- Two versions of a database opened in the session are two entries. The second one used to update the first one's entry, which kept saying the one and opened the other. Only the same database updates its entry: opened again from its URL, or from a file with the same name.
 - Uploaded single databases are re-openable only for the current page session because they use object URLs; the app keeps each upload's file under its object URL and reads it again from there.
-- Compare's chooser (17) does not let one take the place of another: it lists the catalog's databases as the catalog has them, after those the session opened from other URLs, named by where they come from (`listCatalogVersions` in `catalog.js`). A pinned or a test version opened by its URL would otherwise hide the official one, which is what to compare it with.
+- Compare's chooser (17) does not let one take the place of another: it lists the catalog's databases as the catalog has them, after those the session opened from other URLs (`listCatalogVersions` in `catalog.js`). A pinned or a test version opened by its URL would otherwise hide the official one, which is what to compare it with.
 
 ### 5. Downloader Filter Semantics Are Replayed Client-Side
 
