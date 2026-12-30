@@ -180,30 +180,23 @@ export function nameLinux(linux) {
 
 /** @typedef {{ version: string | null, hash: string | null, size: number | null, url: string | null }} Linux */
 
-// What the card of a database alone says of its Linux.
-/** @param {Linux} linux */
-export function linuxFields({ version, hash, size, url }) {
-  return [
-    { label: 'Version', value: version ?? 'Missing' },
-    { label: 'Size', value: size === null ? 'Missing' : `${formatBytes(size)} (${size.toLocaleString()} bytes)` },
-    { label: HASH_LABEL, value: hash ?? 'Missing', kind: hash ? 'code' : undefined },
-    { label: 'Download URL', value: url ?? 'Missing', kind: 'url' },
-  ];
-}
-
-// The same for one of several combined databases, whose narrow card has no room for a hash and a long
-// URL: they wait for Detailed. Nothing for a database that installs no Linux.
-/** @param {Linux | null} linux @param {boolean} detailed */
-export function combinedLinuxFields(linux, detailed) {
+// The Linux a database installs, in one short field, and none for a database without one.
+/** @param {Linux | null} linux */
+export function linuxFields(linux) {
   if (!linux) {
     return [];
   }
 
-  const [version, , hash, url] = linuxFields(linux);
-  const summary = linux.size === null ? version.value : `${version.value} · ${formatBytes(linux.size)}`;
+  const version = linux.version ?? 'Missing';
+  return [{ label: 'Linux version', value: linux.size === null ? version : `${version} · ${formatBytes(linux.size)}` }];
+}
+
+// The file it comes in, too long for the page to say it unless Detailed is on.
+/** @param {Linux} linux */
+export function linuxFileFields({ hash, url }) {
   return [
-    { label: 'Linux', value: summary },
-    ...(detailed ? [hash, url].map((field) => ({ ...field, label: `Linux ${field.label}` })) : []),
+    { label: HASH_LABEL, value: hash ?? 'Missing', kind: hash ? 'code' : undefined },
+    { label: 'Download URL', value: url ?? 'Missing', kind: 'url' },
   ];
 }
 

@@ -5,7 +5,7 @@ import SectionAnchor from './ui/SectionAnchor.jsx';
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import { breakableId } from './ui/breakableId.jsx';
 import useMediaQuery from '../hooks/useMediaQuery.js';
-import { NARROW_SCREEN_QUERY, linuxFields, readThroughFields } from '../lib/utils.js';
+import { NARROW_SCREEN_QUERY, linuxFields, linuxFileFields, readThroughFields } from '../lib/utils.js';
 
 /**
  * The loaded database: its identity, source, counts, Linux and options, with the Detailed toggle, the
@@ -99,9 +99,9 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
               label: 'Archives',
               value: inspection.overview.counts.archives.toLocaleString(),
             },
+            ...linuxFields(linux),
           ]}
         />
-        {linux ? <MetadataCard title="Linux" fields={linuxFields(linux)} /> : null}
         {detailed ? (
           <MetadataCard
             title="Options"
@@ -124,6 +124,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
             ]}
           />
         ) : null}
+        {detailed && linux ? <MetadataCard title="Linux" fields={linuxFileFields(linux)} /> : null}
       </div>
     </section>
   );

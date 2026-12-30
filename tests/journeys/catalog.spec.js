@@ -434,10 +434,9 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
 
   const issues = page.locator('#section-issues .issue');
   const issueAbout = async (path) => (await issues.evaluateAll(readIssueLines)).find(({ about }) => about === path);
-  const expectNothingInside = (boxes) => expect.poll(() => page.locator(boxes).evaluateAll(findWiderThanTheirBox)).toEqual([]);
   const expectNothingWider = async (boxes) => {
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
-    await expectNothingInside(boxes);
+    await expect.poll(() => page.locator(boxes).evaluateAll(findWiderThanTheirBox)).toEqual([]);
   };
 
   const title = page.getByRole('heading', { name: dbId, exact: true });
@@ -456,16 +455,22 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await issueAbout(longPath)).toMatchObject({ besideLevel: true, messageBeside: true, messageWidth: 224 });
   });
 
-  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own; and the hash and the URL of its Linux break inside their card', async () => {
+  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own', async () => {
     // 300px stands for larger text on the narrowest phone.
     for (const width of [720, 300, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      await expectNothingInside('#section-issues .issue, #section-database .metadata-card');
+      await expect.poll(() => issues.evaluateAll(findWiderThanTheirBox)).toEqual([]);
       expect(await issueAbout(longPath)).toMatchObject({ messageBeside: false, messageFillsLine: true });
       expect(await issueAbout(shortPath)).toMatchObject({ messageBeside: false, messageFillsLine: true, aboutRows: 1 });
     }
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
     expect(await title.evaluate((element) => element.clientWidth === element.closest('.overview-header').clientWidth)).toBe(true);
+  });
+
+  await test.step('on a phone, with Detailed, the hash and the URL of its Linux break inside their card', async () => {
+    await page.getByRole('button', { name: 'Detailed toggle' }).click();
+    await expect(page.locator('#section-database').getByText('b'.repeat(32), { exact: true })).toBeVisible();
+    await expectNothingWider('#section-database .metadata-card');
   });
 
   await test.step('on a phone, Compare’s page keeps it within its place', async () => {

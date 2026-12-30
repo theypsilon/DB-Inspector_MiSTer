@@ -96,37 +96,37 @@ describe('the database overview', () => {
     expect(screen.getByText(`${standInUrl}, since www.example.com does not let websites read its database`)).toBeTruthy();
   });
 
-  test('the Linux a database installs has a card of its own, with a link to its file, Detailed or not', async () => {
+  test('the Linux a database installs shows with its counts, and with Detailed the hash of its file and a link to it have a card', async () => {
     const show = async (linux, detailed = false) =>
       render(<DatabaseOverview inspection={await inspect(database('mine', {}, { linux }))} detailed={detailed} onDetailedChange={() => {}} onInstall={() => {}} />);
     const cards = () => [...document.querySelectorAll('.metadata-card')];
     const titles = () => cards().map((card) => text(card.querySelector('h3')));
-    const linuxCard = () => cards()[titles().indexOf('Linux')];
+    const card = (title) => cards()[titles().indexOf(title)];
+    const counts = [['Files', '0'], ['Folders', '0'], ['Archives', '0']];
 
     const { unmount } = await show(LINUX);
-    expect(titles()).toEqual(['Source', 'Counts', 'Linux']);
-    expect(fieldsOf(linuxCard())).toEqual([
-      ['Version', '261203'],
-      ['Size', '129 MB (135,177,725 bytes)'],
-      ['MD5 HASH', LINUX.hash],
-      ['Download URL', LINUX.url],
-    ]);
-    expect(within(linuxCard()).getByRole('link').getAttribute('href')).toBe(LINUX.url);
-    expect(within(linuxCard()).getByText(LINUX.hash).localName).toBe('code');
+    expect(titles()).toEqual(['Source', 'Counts']);
+    expect(fieldsOf(card('Counts'))).toEqual([...counts, ['Linux version', '261203 · 129 MB']]);
     unmount();
 
     const detailed = await show(LINUX, true);
-    expect(titles()).toEqual(['Source', 'Counts', 'Linux', 'Options']);
+    expect(titles()).toEqual(['Source', 'Counts', 'Options', 'Linux']);
+    expect(fieldsOf(card('Counts'))).toEqual([...counts, ['Linux version', '261203 · 129 MB']]);
+    expect(fieldsOf(card('Linux'))).toEqual([['MD5 HASH', LINUX.hash], ['Download URL', LINUX.url]]);
+    expect(within(card('Linux')).getByRole('link').getAttribute('href')).toBe(LINUX.url);
+    expect(within(card('Linux')).getByText(LINUX.hash).localName).toBe('code');
     detailed.unmount();
 
     // A database is anybody's file: what its Linux lacks, or makes no sense, says so.
-    const broken = await show({ version: { number: 1 }, size: 'big', url: 7 });
-    expect(fieldsOf(linuxCard()).map(([, value]) => value)).toEqual(Array(4).fill('Missing'));
-    expect(linuxCard().querySelector('a, code')).toBeNull();
+    const broken = await show({ version: { number: 1 }, size: 'big', url: 7 }, true);
+    expect(fieldsOf(card('Counts')).at(-1)).toEqual(['Linux version', 'Missing']);
+    expect(fieldsOf(card('Linux'))).toEqual([['MD5 HASH', 'Missing'], ['Download URL', 'Missing']]);
+    expect(card('Linux').querySelector('a, code')).toBeNull();
     broken.unmount();
 
     await show(undefined, true);
     expect(titles()).toEqual(['Source', 'Counts', 'Options']);
+    expect(fieldsOf(card('Counts'))).toEqual(counts);
   });
 
   test('Clear database asks to clear it, uploaded or not', async () => {
@@ -261,7 +261,7 @@ describe('combined databases', () => {
       unmount();
       return shown;
     };
-    const summary = [['Linux', '261203 · 129 MB']];
+    const summary = [['Linux version', '261203 · 129 MB']];
     const everything = [...summary, ['Linux MD5 HASH', LINUX.hash], ['Linux Download URL', LINUX.url]];
 
     expect(await show([LINUX, undefined], false)).toEqual({ fields: [summary, []], links: [false, false] });
@@ -269,7 +269,7 @@ describe('combined databases', () => {
     // The compact list's rows open to the same.
     expect(await show([undefined, LINUX, undefined, undefined], true)).toEqual({ fields: [[], everything, [], []], links: [false, true, false, false] });
     // Without a size there is only its version to tell, or that it has none.
-    expect((await show([{ version: '261203' }, {}], false)).fields).toEqual([[['Linux', '261203']], [['Linux', 'Missing']]]);
+    expect((await show([{ version: '261203' }, {}], false)).fields).toEqual([[['Linux version', '261203']], [['Linux version', 'Missing']]]);
   });
 
   test('in the compact list, each database opens on its own, and the list collapses with the Detailed toggle at hand', async () => {
