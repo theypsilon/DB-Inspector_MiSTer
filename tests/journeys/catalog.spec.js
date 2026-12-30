@@ -3,6 +3,7 @@ import { strToU8, zipSync } from 'fflate';
 
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
 // in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; how
+// Compare's page lays out what is chosen and the catalog, with its button always on the screen, and how
 // four compared databases are laid out and colored; nothing wider than any screen with a long title,
 // or an issue about a long path, whose message keeps its room; the catalog's tooltip and focus ring;
 // and Clear loading the start page afresh, with Back opening the database again. What the catalog lists
@@ -211,7 +212,7 @@ test('on a phone, nothing on the page, in the catalog, in the filter terms or in
 });
 
 // Starts on a fresh page, so it runs beside the test above.
-test('on a phone, a comparison of two versions of a long db_id, and what leads to it, are no wider than the screen', async ({ page }) => {
+test('on a phone, Compare’s page, a comparison of two versions of a long db_id, and the questions that lead to it are no wider than the screen', async ({ page }) => {
   const dbId = 'Coin-OpCollection/Distribution-MiSTerFPGA';
   const versionUrl = (version) => `https://raw.githubusercontent.com/${dbId}/${version}/a_database_with_a_long_file_name.json.zip`;
   for (const version of ['older', 'newer']) {
@@ -219,7 +220,7 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     await page.route(versionUrl(version), (route) => route.fulfill({ status: 200, contentType: 'application/zip', body }));
   }
 
-  await test.step('the dialog that chooses what to compare: with one database, after an address that fails, and with a list and two databases', async () => {
+  await test.step('the page that chooses what to compare: with one database, after an address that fails, and with a list and two databases', async () => {
     const listUrl = `https://raw.githubusercontent.com/${dbId}/lists/a_downloader_with_a_long_file_name.ini`;
     // More databases than there is room for, so some are chosen from it.
     const listed = [[dbId, versionUrl('newer')], ['jtcores', JTCORES_URL], ['arcade_roms_db', ARCADE_URL], ['update_all_mister', UPDATE_ALL_URL]];
@@ -228,20 +229,20 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
       route.fulfill({ status: 200, contentType: 'text/plain', body: listed.map(([id, url]) => `[${id}]\ndb_url = ${url}\n`).join('\n') }),
     );
     await page.goto(`/#db=${encodeURIComponent(versionUrl('older'))}`);
-    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Compare' });
+    await page.locator('#section-database').getByRole('button', { name: 'Compare with…' }).click();
+    const chooser = page.locator('.compare-panel');
     const add = async (url) => {
-      await dialog.getByLabel('URL', { exact: true }).fill(url);
-      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await chooser.getByLabel('URL', { exact: true }).fill(url);
+      await chooser.getByRole('button', { name: 'Add', exact: true }).click();
     };
     await add(versionUrl('missing'));
-    await expect(dialog.getByRole('alert')).toContainText(versionUrl('missing'));
-    await expectCompareDialogFits(page, dialog);
+    await expect(chooser.getByRole('alert')).toContainText(versionUrl('missing'));
+    await expectChooserFits(page);
     await add(listUrl);
-    await dialog.getByRole('group', { name: 'Databases to choose from' }).getByRole('checkbox', { name: new RegExp(dbId) }).check();
-    await expect(dialog.getByRole('status')).toHaveText('Ready to compare, or add another.');
-    await expectCompareDialogFits(page, dialog);
-    await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
+    await chooser.getByRole('group', { name: 'Databases to choose from' }).getByRole('checkbox', { name: new RegExp(dbId) }).check();
+    await expect(chooser.getByRole('status')).toHaveText('Ready to compare, or add another.');
+    await expectChooserFits(page);
+    await chooser.getByRole('button', { name: 'Compare', exact: true }).click();
   });
 
   await test.step('the comparison: its cards, its counts, its rows and what differs in one, and its issues', async () => {
@@ -272,12 +273,58 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     expect(await said.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
   });
 
-  await test.step('the question before comparing one more with them', async () => {
-    await page.getByLabel('URL', { exact: true }).fill(COIN_OP_URL);
+  await test.step('the questions about another version of the database loaded in the inspector', async () => {
+    await page.getByRole('link', { name: 'Inspect', exact: true }).click();
+    await page.getByLabel('URL', { exact: true }).fill(versionUrl('newer'));
     await page.getByRole('button', { name: 'Fetch database' }).click();
-    const question = page.getByRole('dialog', { name: 'Compare with the loaded databases?' });
-    await expect(question).toBeVisible();
-    await expectDialogFits(page, question);
+    const combine = page.getByRole('dialog', { name: 'Combine with the loaded databases?' });
+    await expect(combine).toBeVisible();
+    await expectDialogFits(page, combine);
+    await combine.getByRole('button', { name: 'Combine' }).click();
+    const replace = page.getByRole('dialog', { name: 'Replace the loaded database?' });
+    await expect(replace.getByRole('button', { name: 'Compare the two' })).toBeVisible();
+    await expectDialogFits(page, replace);
+  });
+});
+
+// Starts on a fresh page, so it runs beside the others.
+test('Compare’s page has the catalog beside what is chosen on a wide screen, above it on others, and its button always on the screen', async ({ page }) => {
+  const [panel, list, compare] = [page.locator('.compare-panel'), page.locator('.compare-panel .modal-list'), page.locator('.compare-panel').getByRole('button', { name: 'Compare', exact: true })];
+  const layout = () => panel.evaluate(readChooserLayout);
+
+  await test.step('side by side, all of it fits the screen, and the catalog scrolls apart, to where it was once the page comes back to it', async () => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/#compare');
+    await expect(list.getByRole('checkbox')).toHaveCount(7);
+    for (const [width, height] of [[1280, 720], [961, 720]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(layout, `${width}x${height}`).toEqual({ beside: true, listScrolls: true, barAtBottom: false, panelOnScreen: true });
+      await expect(compare).toBeInViewport({ ratio: 1 });
+    }
+    await list.evaluate((element) => element.scrollTo(0, 150));
+    await page.getByRole('link', { name: 'Inspect', exact: true }).click();
+    await expect(list).toHaveCount(0);
+    await page.getByRole('link', { name: 'Compare', exact: true }).click();
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(150);
+  });
+
+  await test.step('one above the other, the page scrolls through the catalog, with the button at the bottom of the screen until the panel ends', async () => {
+    for (const [width, height] of [[960, 720], [1280, 600], [360, 640]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect.poll(layout, `${width}x${height}`).toEqual({ beside: false, listScrolls: false, barAtBottom: true, panelOnScreen: false });
+      await expect(compare).toBeInViewport({ ratio: 1 });
+      await panel.evaluate((element) => element.scrollIntoView({ block: 'end' }));
+      await expect.poll(async () => (await layout()).panelOnScreen === false && (await list.getByRole('checkbox').last().evaluate((box) => box.getBoundingClientRect().bottom)) < (await compare.boundingBox()).y).toBe(true);
+      await expect(compare).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  await test.step('the switch and the theme button share the line above the title, at any width', async () => {
+    for (const width of [1440, 720, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      expect(await page.evaluate(readTopLine), `${width}px`).toEqual({ onScreen: true, apart: true, aboveTitle: true });
+    }
   });
 });
 
@@ -352,32 +399,26 @@ test('four compared databases are laid out two by two until all fit on a line, e
     expect(await page.locator('.comparison-table').evaluate(findMisplacedCounts)).toEqual([]);
   });
 
-  await test.step('the question before leaving them', async () => {
-    await page.getByLabel('URL', { exact: true }).fill(COIN_OP_URL);
-    await page.getByRole('button', { name: 'Fetch database' }).click();
-    const question = page.getByRole('dialog', { name: 'Close the comparison?' });
-    await expect(question).toBeVisible();
-    await expectDialogFits(page, question);
-    await question.getByRole('button', { name: 'Cancel' }).click();
-  });
-
   await test.step('three share a line; and in the dialog, the four places go two to a line, and what cannot be added is dimmed', async () => {
     await page.getByRole('button', { name: `Remove ${dbId} (fourth)` }).click();
     await expect(cards).toHaveCount(3);
     await expectCardsOnLines(1024, [3]);
     await page.getByRole('button', { name: 'Add database' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Compare' });
+    const dialog = page.getByRole('dialog', { name: 'Add a database' });
     const option = (url) => dialog.locator('.catalog-option', { hasText: url });
     const controls = [option(fourth), option(ARCADE_URL), dialog.getByRole('button', { name: 'Choose files' })];
     const opacities = () => Promise.all(controls.map((control) => control.evaluate((element) => getComputedStyle(element).opacity)));
     expect(await opacities()).toEqual(['1', '1', '1']);
+    // The catalog scrolls apart, under what is chosen and its search.
+    expect(await dialog.locator('.modal-list').evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
     await dialog.getByLabel('URL', { exact: true }).fill(fourth);
     await dialog.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(dialog.getByRole('status')).toHaveText('Ready to compare. Four is the most: remove one to add another.');
     // The one just added can be taken out from here too.
     expect(await opacities()).toEqual(['1', '0.55', '0.55']);
     expect(await dialog.locator('.compare-place').evaluateAll(countOnEachLine)).toEqual([2, 2]);
-    await expectCompareDialogFits(page, dialog);
+    await expectDialogFits(page, dialog);
+    expect(await page.evaluate(findNamesInColumns)).toEqual([]);
   });
 });
 
@@ -425,11 +466,10 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await title.evaluate((element) => element.clientWidth === element.closest('.overview-header').clientWidth)).toBe(true);
   });
 
-  await test.step('on a phone, the dialog that compares it keeps it within its place', async () => {
-    await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Compare' });
-    await expect(dialog.getByRole('list', { name: 'Databases to compare' }).getByText(dbId, { exact: true })).toBeVisible();
-    await expect.poll(() => dialog.locator('.modal-body, .modal-footer').evaluateAll(findWiderThanTheirBox)).toEqual([]);
+  await test.step('on a phone, Compare’s page keeps it within its place', async () => {
+    await page.locator('#section-database').getByRole('button', { name: 'Compare with…' }).click();
+    await expect(page.getByRole('list', { name: 'Databases to compare' }).getByText(dbId, { exact: true })).toBeVisible();
+    await expectNothingWider('.compare-chosen, .compare-listed, .compare-bar');
   });
 
   await test.step('combined with another, an issue goes under its long db_id only when its message would be left with less than 14rem beside it', async () => {
@@ -457,7 +497,7 @@ test('Clear loads the start page afresh, and Back opens the database again', asy
   await page.goto(`/#db=${JTCORES_URL}`);
   await expect(page.getByRole('heading', { name: 'jtcores', exact: true })).toBeVisible();
 
-  await test.step('on a phone, the header of a database alone fits the screen: the Detailed toggle, Install, Compare and Clear database wrap', async () => {
+  await test.step('on a phone, the header of a database alone fits the screen: the Detailed toggle, Install, Compare with… and Clear database wrap', async () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
     await page.setViewportSize({ width: 1440, height: 960 });
@@ -503,10 +543,37 @@ async function expectDialogFits(page, dialog) {
   }
 }
 
-// The Compare dialog without its header, whose copy button has a tooltip that reaches past it.
-async function expectCompareDialogFits(page, dialog) {
-  await expectDialogFits(page, dialog.locator('.modal-body, .modal-footer'));
+// Compare's page while its databases are being chosen, at the same widths. Its header has a copy button,
+// whose tooltip reaches past it.
+async function expectChooserFits(page) {
+  await expectDialogFits(page, page.locator('.compare-chosen, .compare-listed, .compare-bar'));
+  await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
   expect(await page.evaluate(findNamesInColumns)).toEqual([]);
+}
+
+// Runs in the page, on Compare's panel: whether what is chosen and the catalog are side by side, the
+// catalog scrolls apart, the bar with the button is at the bottom of the screen, and the whole panel is
+// on it.
+function readChooserLayout(panel) {
+  const [chosen, listed, bar] = ['.compare-chosen', '.compare-listed', '.compare-bar'].map((part) => panel.querySelector(part).getBoundingClientRect());
+  const list = panel.querySelector('.modal-list');
+  const { top, bottom } = panel.getBoundingClientRect();
+  return {
+    beside: chosen.right < listed.left && Math.abs(listed.top - top) < 40,
+    listScrolls: list.scrollHeight > list.clientHeight,
+    barAtBottom: Math.abs(bar.bottom - window.innerHeight) < 1,
+    panelOnScreen: top >= 0 && bottom <= window.innerHeight,
+  };
+}
+
+// Runs in the page: whether the switch and the theme button are on the screen, apart, and above the title.
+function readTopLine() {
+  const [tools, theme, title] = ['.tool-switch', '.theme-menu-button', 'h1'].map((part) => document.querySelector(part).getBoundingClientRect());
+  return {
+    onScreen: tools.left >= 0 && theme.right <= window.innerWidth,
+    apart: tools.right < theme.left,
+    aboveTitle: Math.max(tools.bottom, theme.bottom) <= title.top,
+  };
 }
 
 // Runs in the page. Nothing when the page fits the screen; otherwise by how much it does not, and

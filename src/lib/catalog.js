@@ -12,6 +12,17 @@ export function getLoadedSourceUrl(loadedSource) {
   return loadedSource.source.sourceUrl || loadedSource.source.sourceLabel;
 }
 
+// The URLs a loaded source was reached through, to detect lists that link back to themselves.
+export function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
+  return new Set(
+    [
+      ...visitedUrls,
+      normalizeComparableUrl(requestedUrl),
+      normalizeComparableUrl(getLoadedSourceUrl(loadedSource)),
+    ].filter(Boolean),
+  );
+}
+
 // The session's entries for the databases of a source. `title` is the catalog's for a database it
 // knows, and `sourceTitle` says where this one comes from.
 export function createCatalogEntriesFromLoadedSource(loadedSource, existingEntries = []) {
@@ -74,7 +85,7 @@ export function mergeCatalogEntries(customEntries, runtimeEntries) {
   return [...unmatchedCustomEntries, ...mergedRuntimeEntries];
 }
 
-// The catalog to choose versions of a database from (the Compare dialog): all its databases, each with
+// The catalog to choose versions of a database from (the chooser of Compare): all its databases, each with
 // its real db_id once it was opened, after the opened ones it does not have, named by where they come
 // from. In the merged catalog, one opened from another URL takes the place of the catalog's with its
 // db_id, which is the one to compare it with.

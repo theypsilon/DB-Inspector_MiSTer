@@ -2,18 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  compareDialogLink,
+  CHOOSER_FULL,
+  buildChooserLink,
+  chosenUrls,
   describeComparePlaces,
   describeCompareStatus,
   entriesToJoin,
   findChosenItem,
   findChosenKeys,
-} from '../../src/lib/compareDialog.js';
+  findSameItem,
+} from '../../src/lib/compareChooser.js';
 
 const urlOf = (name) => `https://example.com/${name}.json`;
 let ids = 0;
 
-// A database in a place of the dialog, chosen by its URL.
+// A database in a place of the chooser, chosen by its URL.
 function chosen(dbId, { url = urlOf(dbId), source = {} } = {}) {
   ids += 1;
   const inspection = { overview: { dbId }, source: { sourceKind: 'url', sourceLabel: url, sourceUrl: url, ...source } };
@@ -78,7 +81,7 @@ test('while more databases can be compared, there is a place for one more', () =
 });
 
 test('the databases can be compared once there are two, and all are read, and no more can be added once every place is taken', () => {
-  // What the dialog says, with ✓ when they can be compared and "full" when every place is taken.
+  // What the chooser says, with ✓ when they can be compared and "full" when every place is taken.
   const status = (items) => {
     const { ready, full, text } = describeCompareStatus(items);
     return [text, ready && '✓', full && 'full'].filter(Boolean).join(' ');
@@ -93,9 +96,10 @@ test('the databases can be compared once there are two, and all are read, and no
   assert.equal(status([reading({ dbUrl: urlOf('one') }), reading({ dbUrl: urlOf('two') })]), 'Reading 2 databases…');
   // One being read has its place already.
   assert.equal(status([...four.slice(0, 3), reading({ dbUrl: urlOf('four') })]), 'Reading 1 database… full');
+  assert.equal(CHOOSER_FULL, 'Four is the most: remove one to add another.');
 });
 
-test('the listed databases that are in the dialog are checked, by their URL or the content of their file', () => {
+test('the listed databases that are chosen are checked, by their URL or the content of their file', () => {
   const entries = [
     { key: 'one', dbId: 'one', dbUrl: urlOf('one') },
     { key: 'two', dbId: 'two', dbUrl: urlOf('two') },
@@ -109,11 +113,11 @@ test('the listed databases that are in the dialog are checked, by their URL or t
   assert.deepEqual(keys(reading({ dbUrl: 'HTTPS://example.com/two.json' })), ['two']);
   assert.deepEqual(keys(uploaded('file', 'file.json', 'abc')), ['file']);
   assert.deepEqual(keys({ ...reading({ hash: 'abc' }) }), ['file']);
-  // A file still being read from the dialog itself is no entry's.
+  // A file added to the chooser, still being read, is no entry's.
   assert.deepEqual(keys({ ...uploaded('file', 'file.json', 'abc'), database: null }), []);
 });
 
-test('the databases of a list that are not in the dialog join it, or all of them when they all are', () => {
+test('the databases of a list that are not chosen join the ones that are, or all of them when they all are', () => {
   const entries = [
     { key: 'one', dbId: 'one', dbUrl: urlOf('one') },
     { key: 'two', dbId: 'two', dbUrl: urlOf('two') },
@@ -126,6 +130,11 @@ test('the databases of a list that are not in the dialog join it, or all of them
   assert.deepEqual(joining(chosen('two'), reading({ dbUrl: urlOf('three') })), ['one']);
   assert.deepEqual(joining(chosen('one'), chosen('two'), chosen('three')), ['one', 'two', 'three']);
   assert.deepEqual(entriesToJoin([], [chosen('one')]), []);
+
+  // One whose website cannot be read, read from the database it is a fork of, is not that one.
+  const fork = chosen('one', { url: urlOf('fork'), source: { sourceUrl: urlOf('one'), standInUrl: urlOf('one') } });
+  assert.deepEqual(joining(fork), ['one', 'two', 'three']);
+  assert.deepEqual(entriesToJoin([...entries, { key: 'fork', dbId: 'one', dbUrl: urlOf('fork') }], [fork]).map(({ key }) => key), ['one', 'two', 'three']);
 });
 
 test('of several databases that come from one entry, its checkbox takes out the last one', () => {
@@ -135,11 +144,26 @@ test('of several databases that come from one entry, its checkbox takes out the 
   assert.equal(findChosenItem(items, { key: 'c', dbUrl: urlOf('gamma') }), null);
 });
 
-test('the link of the dialog names the databases that have a URL', () => {
-  const link = (...items) => compareDialogLink(items);
-  assert.deepEqual(link(), { databases: [], compare: 'differences', overrides: {}, at: '' });
-  assert.deepEqual(
-    link(chosen('one'), uploaded('two', 'two.json', 'x'), reading({ dbUrl: urlOf('three') }), chosen('four')).databases,
-    [urlOf('one'), urlOf('four')],
-  );
+test('a database is found among the chosen ones by the URL or the file it comes from', () => {
+  const items = [chosen('alpha'), uploaded('beta', 'beta.json', 'abc'), chosen('alpha', { url: urlOf('fork') })];
+  assert.equal(findSameItem(items, chosen('alpha').database), items[0]);
+  assert.equal(findSameItem(items, uploaded('beta', 'copy.json', 'abc').database), items[1]);
+  assert.equal(findSameItem(items, chosen('alpha', { url: urlOf('fork') }).database), items[2]);
+  assert.equal(findSameItem(items, chosen('alpha', { url: urlOf('another') }).database), null);
+  assert.equal(findSameItem(items, uploaded('beta', 'other.json', 'def').database), null);
+});
+
+test('the link names the chosen databases that have a URL, being read or not, and says that they are still being chosen', () => {
+  const items = [chosen('one'), uploaded('two', 'two.json', 'x'), reading({ dbUrl: urlOf('three') }), reading({ dbUrl: 'four' })];
+  // A db_id is not a URL, and what a file is read from has none.
+  assert.deepEqual(chosenUrls(items), [urlOf('one'), urlOf('three')]);
+  assert.deepEqual(chosenUrls([{ ...items[1], database: null }]), []);
+
+  const filter = { isSet: true, value: 'arcade' };
+  const link = (...chosenItems) => buildChooserLink(chosenItems, filter);
+  assert.deepEqual(link(), { databases: [], compare: 'differences', filter, overrides: {} });
+  assert.deepEqual(link(items[0]), { databases: [urlOf('one')], compare: 'differences', filter, overrides: {} });
+  assert.deepEqual(link(items[0], items[2]), { databases: [urlOf('one'), urlOf('three')], compare: 'choose', filter, overrides: {} });
+  // The link of their comparison is another, whether or not it can name them.
+  assert.deepEqual(link(items[1], items[1]), { databases: [], compare: 'choose', filter, overrides: {} });
 });

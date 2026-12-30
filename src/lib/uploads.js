@@ -1,4 +1,3 @@
-import { canCompareCount, countInWords } from './compare.js';
 import { formatBytes, readUploadCandidate } from './database.js';
 import { countOf } from './selection.js';
 
@@ -266,7 +265,6 @@ export function offerStagedUploads(items) {
  * item as a single file always opened (alone or combined, a list's own picker, or why it cannot be
  * opened); `one` opens the only database found; `choose` offers them all in the picker. A file whose
  * database Downloader would not accept can still be opened alone ('Open anyway'), with its issues.
- * `compare` is its Compare button, or null unless there are as many databases as can be compared.
  * @param {{ id: number, kind: 'file' | 'folder', name: string, phase: string, visited: number, read: number, total: number, files: number, result: any }[]} items
  */
 export function describeStagedUploads(items) {
@@ -287,11 +285,10 @@ export function describeStagedUploads(items) {
     action = { kind: count === 1 ? 'one' : 'choose', label: count === 1 ? 'Open database' : `Open ${count} databases…`, disabled: false };
   }
 
-  const compare = !busy && canCompareCount(count) ? { label: `Compare the ${countInWords(count)} databases` } : null;
   const summary = busy
     ? `Reading ${countOf(busy, 'item')}…`
     : `${countOf(count, 'database')} in ${countOf(items.length, 'item')}, ready to open.`;
-  return { rows, action, compare, summary, offer };
+  return { rows, action, summary, offer };
 }
 
 // A row: its status, short enough to share the line with the item's name, and in `detail`, the

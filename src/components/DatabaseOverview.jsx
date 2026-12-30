@@ -9,8 +9,8 @@ import { NARROW_SCREEN_QUERY, readThroughFields } from '../lib/utils.js';
 
 /**
  * The loaded database: its identity, source, counts and options, with the Detailed toggle, the
- * Install button, Compare, which chooses what to compare it with, and Clear, which goes back to the
- * start page.
+ * Install button, Compare with…, which goes to Compare to choose what to compare it with, and Clear,
+ * which goes back to the start page.
  * @param {{
  *   inspection: any,
  *   detailed: boolean,
@@ -66,7 +66,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
               </button>
             ) : null}
             <button type="button" className="secondary-button" onClick={onCompare}>
-              Compare
+              Compare with…
             </button>
             <button type="button" className="secondary-button" onClick={onClear}>
               Clear database

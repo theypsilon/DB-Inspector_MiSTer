@@ -11,7 +11,7 @@ These are the main references that shaped the implementation.
   - Supported source types: `.json`, `.json.zip`, `.ini`, `.ini.zip`, and ZIP containers.
   - Archive summary handling, legacy compatibility, and URL resolution rules.
 - `src/model/appModel.js`
-  - The app's state and every flow that changes it: loading sources, combining databases, FILTER and the page's link, the catalog, and the questions asked along the way.
+  - The app's state and every flow that changes it: loading sources, combining databases, FILTER and the page's link, the catalog, and the questions asked along the way. Compare's part of it is in `src/model/compareTool.js`.
 - `src/App.jsx`
   - The page: renders the model's state, forwards user actions to it, and keeps what only the page needs.
 - `src/lib/filterDefaults.js`

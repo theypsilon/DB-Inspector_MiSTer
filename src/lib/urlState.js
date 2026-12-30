@@ -7,9 +7,9 @@ import { Inflate, deflateSync } from 'fflate';
 // - db=<url>: a database, one per database, in the order they were opened. A single one is shown
 //   alone, unless the link gives it its own filter (see isCombinedLink). A link written by hand can
 //   name a database of the catalog by its db_id instead (see isLinkedDbId); the page writes URLs.
-// - compare: its databases are compared rather than combined, showing only what differs, or
-//   everything with compare=all. With fewer than two, it is the dialog that chooses the databases to
-//   compare: `compare` alone opens it empty, and with a database, that one is in it.
+// - compare: the link is Compare's, not the inspector's. Its databases are compared, showing only what
+//   differs, or everything with compare=all. With compare=choose they are still being chosen, as they
+//   always are with fewer than two: `compare` alone opens Compare with none.
 // - filter=<terms>: FILTER of a database shown alone, or the shared ([mister]) filter of combined
 //   databases. Without it defaults apply; empty, nothing is filtered. Compared databases have only
 //   this filter, and without it nothing is filtered.
@@ -34,13 +34,16 @@ const OWN_FILTER_KEY = 'filter.';
 /**
  * @typedef {object} Link
  * @property {string[]} databases The URLs of its databases.
- * @property {'differences' | 'all' | null} compare What a comparison of its databases shows (with fewer than two, the
- *   dialog that chooses them is open), or null when they are not compared.
+ * @property {'differences' | 'all' | 'choose' | null} compare What Compare shows: what differs between its databases, or
+ *   everything, or that they are still being chosen; null in the inspector's links.
  * @property {{ isSet: boolean, value: string }} filter
  * @property {Record<string, string>} overrides Own filters, by db_id.
  * @property {boolean} detailed
  * @property {string} at The anchor, or ''.
  */
+
+/** The link of the page with nothing open. @type {Readonly<Link>} */
+export const EMPTY_LINK = Object.freeze({ databases: [], compare: null, filter: UNSET, overrides: {}, detailed: false, at: '' });
 
 /**
  * Reads a link's text after #. `error` tells why part of it could not be read.
@@ -48,7 +51,7 @@ const OWN_FILTER_KEY = 'filter.';
  * @returns {Link & { error: string }}
  */
 export function parseLink(fragment) {
-  const link = { databases: [], compare: null, filter: UNSET, overrides: {}, detailed: false, at: '', error: '' };
+  const link = { ...EMPTY_LINK, databases: [], overrides: {}, error: '' };
   readPairs(link, new URLSearchParams(fragment), { packed: false });
   return link;
 }
@@ -60,7 +63,7 @@ function readPairs(link, pairs, { packed }) {
         link.databases.push(value);
       }
     } else if (key === 'compare') {
-      link.compare = value === 'all' ? 'all' : 'differences';
+      link.compare = value === 'all' || value === 'choose' ? value : 'differences';
     } else if (key === 'filter') {
       link.filter = { isSet: true, value };
     } else if (key.startsWith(OWN_FILTER_KEY) && key.length > OWN_FILTER_KEY.length) {
@@ -104,10 +107,15 @@ function readableText(link) {
   return formatPairs([...statePairs(link), ...anchorPairs(link)]);
 }
 
+/** Whether two links say the same. @param {Link} left @param {Link} right */
+export function isSameLink(left, right) {
+  return readableText(left) === readableText(right);
+}
+
 function statePairs(link) {
   return [
     ...link.databases.map((url) => ['db', url]),
-    ...(link.compare ? [['compare', link.compare === 'all' ? 'all' : null]] : []),
+    ...(link.compare ? [['compare', link.compare === 'differences' ? null : link.compare]] : []),
     ...(link.filter.isSet ? [['filter', link.filter.value]] : []),
     ...Object.entries(link.overrides).map(([dbId, value]) => [`${OWN_FILTER_KEY}${dbId}`, value]),
     ...(link.detailed ? [['detailed', null]] : []),
@@ -177,16 +185,16 @@ export function readLink() {
   return parseLink(typeof window === 'undefined' ? '' : window.location.hash.slice(1));
 }
 
-// Whether a link names combined databases, or compared ones: several, or one with its own filter,
+// Whether one of the inspector's links names combined databases: several, or one with its own filter,
 // which is how the only one of combined databases that can be shared keeps the filter it had among
 // the others.
 export function isCombinedLink(link) {
   return link.databases.length > 1 || (link.databases.length === 1 && Object.keys(link.overrides).length > 0);
 }
 
-// The database a link shows alone, or ''.
+// The database a link shows alone in the inspector, or ''.
 export function linkedDatabaseUrl(link) {
-  return isCombinedLink(link) ? '' : link.databases[0] ?? '';
+  return link.compare || isCombinedLink(link) ? '' : link.databases[0] ?? '';
 }
 
 // Whether a link's `db` names a database by its db_id (#db=jtcores) rather than by its URL: any
@@ -219,6 +227,18 @@ export function buildLinkUrl(changes) {
   return window.location.origin + linkPath({ ...readLink(), ...changes });
 }
 
+const linkListeners = new Set();
+
+/**
+ * Calls `listener` with the page's link each time the page changes it.
+ * @param {(link: Link) => void} listener
+ * @returns {() => void} what stops it
+ */
+export function onLinkWritten(listener) {
+  linkListeners.add(listener);
+  return () => void linkListeners.delete(listener);
+}
+
 /**
  * Changes the page's link, in a new history entry with `pushHistory`, when that changes what it
  * says. A damaged link is replaced.
@@ -231,7 +251,7 @@ function writeLink(changes, { pushHistory = false } = {}) {
 
   const { error, ...current } = readLink();
   const next = { ...current, ...changes };
-  if (!error && readableText(next) === readableText(current)) {
+  if (!error && isSameLink(next, current)) {
     return;
   }
 
@@ -240,10 +260,20 @@ function writeLink(changes, { pushHistory = false } = {}) {
   } else {
     window.history.replaceState(null, '', linkPath(next));
   }
+  for (const listener of linkListeners) {
+    listener(next);
+  }
 }
 
-// Names one database, shown alone, or none. It replaces combined databases and their own filters, or
-// a comparison, and keeps FILTER unless `preserveFilter` is false.
+// Puts another link in place of the page's, in a new history entry: that of the tool the page goes to,
+// or of one that starts over.
+/** @param {Partial<Link>} link What it says; the rest is as in EMPTY_LINK. */
+export function pushLink(link) {
+  writeLink({ ...EMPTY_LINK, ...link }, { pushHistory: true });
+}
+
+// Names one database, shown alone in the inspector, or none. It replaces combined databases and their
+// own filters, and keeps FILTER unless `preserveFilter` is false.
 export function writeLinkDatabase(url, { pushHistory = false, preserveFilter = true } = {}) {
   writeLink(
     { databases: url ? [url] : [], compare: null, overrides: {}, ...(preserveFilter ? {} : { filter: UNSET }) },
@@ -261,18 +291,12 @@ export function writeLinkFilter(value, { isPresent = true } = {}) {
 }
 
 /**
- * Names combined databases (see buildCombinedLink), or, with `compare`, compared ones (see
- * buildComparisonLink).
- * @param {{ databases: string[], compare?: 'differences' | 'all' | null, filter: { isSet: boolean, value: string }, overrides: Record<string, string> }} session
+ * Names combined databases (see buildCombinedLink), or, with `compare`, those of Compare (see
+ * buildComparisonLink and buildChooserLink).
+ * @param {{ databases: string[], compare?: Link['compare'], filter: { isSet: boolean, value: string }, overrides: Record<string, string> }} session
  */
 export function writeLinkSession({ databases, compare = null, filter, overrides }, { pushHistory = false } = {}) {
   writeLink({ databases, compare, filter, overrides }, { pushHistory });
-}
-
-// Says that the dialog that chooses what to compare is open, or no longer, in place.
-/** @param {boolean} open */
-export function writeLinkCompareDialog(open) {
-  writeLink({ compare: open ? 'differences' : null });
 }
 
 export function writeLinkDetailed(detailed) {
@@ -299,7 +323,7 @@ export function rewriteOldLink() {
   const url = new URLSearchParams(window.location.search).get('database-url');
   if (url) {
     const { pathname } = window.location;
-    const link = { databases: [url], compare: null, filter: UNSET, overrides: {}, detailed: false, at: '' };
+    const link = { ...EMPTY_LINK, databases: [url] };
     window.history.replaceState(null, '', `${pathname}#${formatLink(link, window.location.origin + pathname)}`);
   }
 }

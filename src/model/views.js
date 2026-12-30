@@ -4,7 +4,7 @@ import { UNSET_FILTER, downloaderFilterInputs } from '../lib/combinedFilters.js'
 import { compareDatabaseViews, onlyDifferences } from '../lib/compare.js';
 import { normalizeFilterPromptValue, resolveDownloaderFilter, resolveDownloaderFilterSource } from '../lib/filterDefaults.js';
 import { buildFlatArchiveIndex, buildFlatNodeIndex } from '../lib/treeIndex.js';
-import { selectInspectionKeyBase, selectIsCombined, selectIsComparing } from './selectors.js';
+import { selectComparisonKeyBase, selectInspectionKeyBase, selectIsCombined } from './selectors.js';
 
 // What the page shows for the app model's state: the filtered views, their row indexes, and the
 // values the panels derive from them. The view memoizes these; tests call them directly.
@@ -49,14 +49,14 @@ export function buildComparison(databases, { shared }) {
 }
 
 // What the page shows of a comparison: only what differs, or everything.
-/** @param {'differences' | 'all' | null} show */
+/** @param {'differences' | 'all'} show */
 export function buildShownComparison(comparison, show) {
   return comparison && show === 'differences' ? onlyDifferences(comparison) : comparison;
 }
 
-// How many files the loaded databases list before any filter, counted as their views count them:
-// archive entries included, and once a path several combined databases install, or a file several
-// compared ones have.
+// How many files databases list before any filter, counted as their views count them: archive
+// entries included, and once a path several combined databases install, or a file several compared
+// ones have.
 export function countLoadedFiles(databases, { comparing = false } = {}) {
   if (comparing) {
     return buildComparison(databases, { shared: UNSET_FILTER })?.summary.files.total ?? 0;
@@ -120,16 +120,18 @@ export function hasUntaggedRows(filesystemIndex) {
   return false;
 }
 
-// Names what the tree sections show: a new key gives them fresh rows.
+// Names what the tree sections show of the inspector: a new key gives them fresh rows.
 export function selectInspectionKey(state) {
   const base = selectInspectionKeyBase(state);
-  if (selectIsComparing(state)) {
-    return `${base}:${state.compare}:${JSON.stringify(state.debouncedCombinedFilters.shared)}`;
-  }
-
   return selectIsCombined(state)
     ? `${base}:${JSON.stringify(state.debouncedCombinedFilters)}`
     : `${base}:${String(state.debouncedFilterInput).trim().toLowerCase()}`;
+}
+
+// Names what the tree sections show of a comparison.
+export function selectComparisonKey(state) {
+  const { show, debouncedFilters } = state.compare;
+  return `${selectComparisonKeyBase(state)}:${show}:${JSON.stringify(debouncedFilters.shared)}`;
 }
 
 // Whether Clear would change FILTER: it returns FILTER to the effective default.

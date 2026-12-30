@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { selectInspectionKeyBase } from '../../../src/model/selectors.js';
-import { countLoadedFiles, selectInspectionKey } from '../../../src/model/views.js';
-import { droppedEntries, file, holdBack, openApp } from '../support/app.js';
+import { selectComparisonKeyBase } from '../../../src/model/selectors.js';
+import { countLoadedFiles, selectComparisonKey } from '../../../src/model/views.js';
+import { FILTER_INPUT_DEBOUNCE_MS } from '../../../src/lib/utils.js';
+import { droppedEntries, file, openApp } from '../support/app.js';
+
+// Compare: choosing its databases, and what it shows of them. What it shares with the inspector, and how the
+// page goes from one to the other, is in tools.test.js.
 
 const OLD_URL = 'https://example.com/compare/old.json';
 const NEW_URL = 'https://example.com/compare/new.json';
 const OTHER_URL = 'https://example.com/compare/other.json';
 const LIST_URL = 'https://example.com/compare/downloader.ini';
 const MISSING_URL = 'https://example.com/compare/missing.json';
+const GONE_URL = 'https://example.com/compare/gone.json';
 
 function database(dbId, files, options = {}) {
   return { db_id: dbId, v: 1, timestamp: 1710000000, base_files_url: 'https://example.com/files/', files, folders: {}, ...options };
@@ -52,6 +57,7 @@ const ROUTES = {
   [FOUR_LIST_URL]: { contentType: 'text/plain', body: FOUR_LIST },
   [LONG_LIST_URL]: { contentType: 'text/plain', body: LONG_LIST },
   [MISSING_URL]: { status: 404, contentType: 'text/plain', body: 'missing' },
+  [GONE_URL]: { status: 404, contentType: 'text/plain', body: 'gone' },
 };
 
 // The two sources of the catalog: the second one's db_ids are approximate until they are opened.
@@ -68,331 +74,307 @@ const CATALOG_ROUTES = {
 
 const DIFFERENCES = ['cores', '− gone.rbf', 'games', '+ hacks', '+ new.rom', '≠ changed.rom'];
 const EVERYTHING = ['cores', '− gone.rbf', 'kept.rbf', 'games', '+ hacks', '+ new.rom', '≠ changed.rom'];
+// The links of the two versions, compared and still being chosen.
 const COMPARED = `#db=${OLD_URL}&db=${NEW_URL}&compare`;
+const CHOSEN = `${COMPARED}=choose`;
 
 let app;
 afterEach(() => app?.close());
 
-// Opens one database, then another one to compare with it, from the question.
-async function openComparison(first = OLD_URL, second = NEW_URL) {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(first);
-  await app.fetch(second);
-  await app.compare();
-  return app;
+// Compares databases chosen by their URLs.
+async function openComparison(...urls) {
+  app = await openApp('/#compare', { routes: ROUTES });
+  for (const url of urls.length ? urls : [OLD_URL, NEW_URL]) {
+    await app.chooser.addUrl(url);
+  }
+  await app.chooser.compare();
 }
 
-test('a database opened while another is loaded can be compared with it: the page shows what differs', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.fetch(NEW_URL);
-  assert.equal(app.prompt.kind, 'loadMode');
-  assert.equal(app.prompt.canCombine, true);
-  await app.compare();
+// Clear, in Compare, and its question.
+async function clearCompared() {
+  await app.clearDatabases();
+  await app.answer('clearDatabases', true);
+}
+
+test('databases chosen in Compare are compared: the page shows what differs, and Back returns to the choice', async () => {
+  app = await openApp('/#compare', { routes: ROUTES });
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  assert.equal(app.chooser.status, 'Choose two to four databases.');
+  await app.chooser.addUrl(OLD_URL);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.chooser.status, 'Choose one more database.');
+  assert.equal(app.chooser.canCompare, false);
+  await app.press('compare.compareChosen');
+  assert.equal(app.view.comparison, null);
+
+  await app.chooser.addUrl(NEW_URL);
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  assert.equal(app.chooser.status, 'Ready to compare, or add another.');
+  assert.equal(app.historyLength, 1);
+  await app.chooser.compare();
 
   // Two versions of a database share its db_id, which combining them would ask about.
   assert.equal(app.prompt, null);
+  assert.equal(app.chooser, null);
+  assert.equal(app.errorMessage, '');
   assert.equal(app.view.heading, '2 compared databases');
   assert.deepEqual(app.view.cards, ['− alpha (first)', '+ alpha (second)']);
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
   assert.equal(app.view.combined, null);
   assert.deepEqual(app.view.collisions, []);
   assert.equal(app.hash, COMPARED);
-
-  // Back shows the first one alone again, and forward compares them again.
-  await app.back();
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.view.comparison, null);
-  await app.forward();
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.equal(app.hash, COMPARED);
-});
-
-test('Compare, on a loaded database, opens a dialog to choose what to compare it with', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  assert.equal(app.compareDialog.status, 'Choose one more database.');
-  assert.equal(app.compareDialog.canCompare, false);
-  assert.equal(app.hash, `#db=${OLD_URL}&compare`);
-  await app.press('compareChosen');
-
-  // One that cannot be opened leaves its place free, and its URL in the box.
-  await app.compareDialog.addUrl(MISSING_URL);
-  assert.match(app.compareDialog.error, /^https:\/\/example\.com\/compare\/missing\.json: .*404/);
-  assert.equal(app.compareDialog.url, MISSING_URL);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-
-  await app.compareDialog.addUrl(NEW_URL);
-  assert.equal(app.compareDialog.error, '');
-  assert.equal(app.compareDialog.url, '');
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-  assert.equal(app.compareDialog.status, 'Ready to compare, or add another.');
-  // Nothing changes until Compare.
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.view.comparison, null);
-  assert.equal(app.hash, `#db=${OLD_URL}&compare`);
-
-  await app.compareDialog.compare();
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.prompt, null);
-  assert.equal(app.errorMessage, '');
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.equal(app.hash, COMPARED);
-});
-
-test('the dialog opens with no database too, from the start page and from its link', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.press('openCompareDialog');
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  assert.equal(app.compareDialog.status, 'Choose two to four databases.');
-  // The address is the dialog's, to share or reload.
-  assert.equal(app.hash, '#compare');
-  assert.equal(app.compareDialog.link, '#compare');
-  assert.equal(app.historyLength, 1);
-  await app.reload();
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  assert.equal(app.errorMessage, '');
-
-  await app.compareDialog.addUrl(OLD_URL);
-  assert.equal(app.compareDialog.link, `#db=${OLD_URL}&compare`);
-  await app.compareDialog.addUrl(NEW_URL);
-  assert.equal(app.compareDialog.link, COMPARED);
-  await app.compareDialog.compare();
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.equal(app.hash, COMPARED);
   assert.equal(app.historyLength, 2);
 
-  // Back returns to the dialog, and forward to the comparison.
+  // They are here already, so nothing is read again.
+  const requested = app.browser.requests.length;
   await app.back();
-  assert.equal(app.view.heading, null);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
+  assert.equal(app.view.comparison, null);
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
   await app.forward();
-  assert.equal(app.compareDialog, null);
+  assert.equal(app.chooser, null);
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
-
-  // A link typed over another page opens it as well.
-  await app.openLink('#compare');
-  assert.equal(app.view.heading, null);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
+  assert.equal(app.hash, COMPARED);
+  assert.equal(app.browser.requests.length, requested);
 });
 
-test('the link of the dialog can bring a database, and the FILTER to compare with', async () => {
+test('the page keeps its choice in the link, to share it or load it again', async () => {
+  app = await openApp('/#compare', { routes: ROUTES });
+  const reloaded = async (hash, places) => {
+    assert.equal(app.hash, hash);
+    await app.reload();
+    assert.deepEqual(app.chooser.places, places);
+    assert.equal(app.errorMessage, '');
+    assert.equal(app.hash, hash);
+  };
+  await reloaded('#compare', ['−', '+']);
+  await app.chooser.addUrl(OLD_URL);
+  await reloaded(`#db=${OLD_URL}&compare`, ['− alpha', '+']);
+  await app.chooser.addUrl(NEW_URL);
+  await reloaded(CHOSEN, ['− alpha (first)', '+ alpha (second)', 'another']);
+  await app.chooser.remove(0);
+  await reloaded(`#db=${NEW_URL}&compare`, ['− alpha', '+']);
+
+  // A link typed over a comparison starts another choice.
+  await app.openLink(COMPARED);
+  assert.equal(app.view.heading, '2 compared databases');
+  await app.openLink('#compare');
+  assert.equal(app.view.heading, null);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+});
+
+test('a link can bring the FILTER to compare with', async () => {
   app = await openApp(`/#db=${OLD_URL}&compare&filter=console`, { routes: ROUTES });
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.view.comparison, null);
-  assert.equal(app.filter, 'console');
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.compare();
-  assert.equal(app.sharedFilter, 'console');
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  await app.chooser.addUrl(NEW_URL);
+  assert.equal(app.hash, `${CHOSEN}&filter=console`);
+  await app.chooser.compare();
+  assert.equal(app.compareFilter, 'console');
   assert.deepEqual(app.view.compared.files, ['games', '+ hacks', '+ new.rom', '≠ changed.rom']);
   assert.equal(app.hash, `${COMPARED}&filter=console`);
 
+  // Another FILTER for the databases that are here is a link of its own, to go back from, and nothing is
+  // read for it.
+  const requested = app.browser.requests.length;
+  await app.openLink(`${COMPARED}&filter=arcade`);
+  assert.deepEqual(app.view.compared.files, ['cores', '− gone.rbf']);
+  await app.back();
+  assert.equal(app.compareFilter, 'console');
+  assert.equal(app.browser.requests.length, requested);
+
   // Without a database, the same.
   await app.openLink('#compare&filter=arcade');
-  await app.compareDialog.addUrl(OLD_URL);
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.compare();
+  await app.chooser.addUrl(OLD_URL);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, ['cores', '− gone.rbf']);
-  app.close();
-
-  app = await openApp('/#compare&filter=arcade', { routes: ROUTES });
-  await app.compareDialog.addUrl(OLD_URL);
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.compare();
   assert.equal(app.hash, `${COMPARED}&filter=arcade`);
-
-  // A database that cannot be opened has only its error to show.
-  await app.openLink(`#db=${MISSING_URL}&compare`);
-  assert.equal(app.compareDialog, null);
-  assert.match(app.errorMessage, /404/);
 });
 
-test('a link opened while the one before it loads its database does not open the dialog of that one', async () => {
-  const old = Promise.withResolvers();
-  app = await openApp('/', { routes: { ...ROUTES, [OLD_URL]: old.promise } });
-  await app.openLink(`#db=${OLD_URL}&compare`);
-  // The same database, no longer to compare.
-  app.browser.routes[OLD_URL] = ROUTES[OLD_URL];
-  await app.openLink(`#db=${OLD_URL}`);
-  old.resolve(ROUTES[OLD_URL]);
-  await app.settle();
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.compareDialog, null);
+test('a link whose database cannot be opened says why, and stays, to try it again', async () => {
+  const routes = { ...ROUTES };
+  app = await openApp(`/#db=${MISSING_URL}&compare`, { routes });
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  assert.match(app.chooser.error, /404/);
+  assert.equal(app.hash, `#db=${MISSING_URL}&compare`);
+  routes[MISSING_URL] = { body: OTHER };
+  await app.reload();
+  assert.deepEqual(app.chooser.places, ['− other', '+']);
 
-  // Nor does it go into the dialog of the other link.
-  const again = Promise.withResolvers();
-  app.browser.routes[OLD_URL] = again.promise;
-  await app.openLink(`#db=${OLD_URL}&compare`);
-  await app.openLink(`#db=${NEW_URL}&compare`);
-  assert.deepEqual(app.compareDialog.sources, [NEW_URL]);
-  again.resolve(ROUTES[OLD_URL]);
-  await app.settle();
-  assert.ok(!app.compareDialog?.sources.includes(OLD_URL));
-});
-
-test('the dialog of a link, opened and closed while its database loads, does not open again', async () => {
-  const held = holdBack(ROUTES, OLD_URL);
-  app = await openApp(`/#db=${OLD_URL}&compare`, { routes: held.routes });
-  await app.press('openCompareDialog');
-  await app.press('closeCompareDialog');
-  held.answer(OLD_URL);
-  await app.settle();
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.hash, `#db=${OLD_URL}`);
+  // The next one that is read takes its place in the link.
+  routes[MISSING_URL] = ROUTES[MISSING_URL];
+  await app.reload();
+  await app.chooser.addUrl(OLD_URL);
+  assert.equal(app.hash, `#db=${OLD_URL}&compare`);
 });
 
 test('the databases to compare can come from files, a list or the catalog', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
-  await app.compareDialog.addFiles(file('new.json', NEW));
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-  // Uploads cannot be shared, so the links show the other database alone.
-  assert.equal(app.compareDialog.link, `#db=${OLD_URL}&compare`);
-  await app.compareDialog.compare();
+  app = await openApp(`/#db=${OLD_URL}&compare`, { routes: ROUTES });
+  await app.chooser.addFiles(file('new.json', NEW));
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  // Uploads cannot be shared, so the links name the other database alone. They are here, though, so Back
+  // and Forward go between the choice and the comparison with them.
+  assert.equal(app.hash, `#db=${OLD_URL}&compare=choose`);
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.equal(app.hash, `#db=${OLD_URL}`);
+  assert.equal(app.hash, `#db=${OLD_URL}&compare`);
+  await app.back();
+  assert.deepEqual(app.chooser.sources, [OLD_URL, 'new.json']);
+  await app.forward();
+  assert.deepEqual(app.view.compared.files, DIFFERENCES);
 
-  // A list with more databases than free places is shown in place of the catalog, to choose from it. One
-  // that waited on the page to be chosen from is over once something else is compared.
-  await app.fetch(NEW_URL);
-  await app.loadAlone();
-  await app.fetch(LIST_URL);
-  await app.press('closeChoicePicker');
-  assert.notEqual(app.view.choice, null);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(LONG_LIST_URL);
-  assert.equal(app.compareDialog.source, LONG_LIST_URL);
-  assert.equal(app.compareDialog.url, '');
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  assert.deepEqual(app.compareDialog.names, ['alpha', 'other', 'one', 'two', 'three']);
-  assert.deepEqual(app.compareDialog.chosen, []);
-  await app.compareDialog.click('alpha');
-  assert.deepEqual(app.compareDialog.chosen, ['alpha']);
-  await app.compareDialog.compare();
+  // A list with more databases than free places is shown in place of the catalog, to choose from it.
+  await app.openLink(`#db=${NEW_URL}&compare`);
+  await app.chooser.addUrl(LONG_LIST_URL);
+  assert.equal(app.chooser.source, LONG_LIST_URL);
+  assert.equal(app.chooser.url, '');
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.deepEqual(app.chooser.names, ['alpha', 'other', 'one', 'two', 'three']);
+  assert.deepEqual(app.chooser.chosen, []);
+  await app.chooser.click('alpha');
+  assert.deepEqual(app.chooser.chosen, ['alpha']);
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, ['− alpha (first)', '+ alpha (second)']);
   assert.equal(app.hash, `#db=${NEW_URL}&db=${OLD_URL}&compare`);
-  assert.equal(app.view.choice, null);
 
-  // The catalog has every database opened so far. The one left alone is the page's, in the URL box too.
-  await app.press('removeCompared', 1);
-  assert.equal(app.databaseUrl, NEW_URL);
-  assert.equal(app.state.compare, null);
-  await app.press('compareLoaded');
-  assert.deepEqual(app.compareDialog.chosen, app.compareDialog.names.filter((name) => name.includes('new.json')));
-  await app.compareDialog.click('other');
-  await app.compareDialog.compare();
+  // The catalog has every database opened so far. The one left when the other is removed waits in the
+  // chooser.
+  await app.press('compare.remove', 1);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.hash, `#db=${NEW_URL}&compare`);
+  await app.press('compare.showCatalog');
+  assert.deepEqual(app.chooser.chosen, app.chooser.names.filter((name) => name.includes('new.json')));
+  await app.chooser.click('other');
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
 });
 
-test('the list the dialog shows gives way to the catalog, and its filters wait for Combine', async () => {
+test('the list the chooser shows gives way to the catalog, and its filters wait for Combine', async () => {
   app = await openApp('/#compare', { routes: ROUTES });
-  await app.compareDialog.addUrl(LONG_LIST_URL);
-  assert.equal(app.compareDialog.source, LONG_LIST_URL);
-  assert.equal(app.compareDialog.names.length, 5);
-  await app.press('showCompareCatalog');
-  assert.equal(app.compareDialog.source, null);
+  await app.chooser.addUrl(LONG_LIST_URL);
+  assert.equal(app.chooser.source, LONG_LIST_URL);
+  assert.equal(app.chooser.names.length, 5);
+  // Its search is for the list it shows.
+  await app.press('compare.setSearch', ' Other ');
+  assert.deepEqual(app.chooser.names, ['other']);
+  await app.press('compare.showCatalog');
+  assert.equal(app.chooser.source, null);
   // The list's databases have joined the catalog.
   assert.deepEqual(
-    app.compareDialog.names,
+    app.chooser.names,
     ['old.json (alpha)', 'other.json (other)', 'one.json (one)', 'two.json (two)', 'three.json (three)'].map((name) => `example.com / compare / ${name}`),
   );
-  await app.compareDialog.addUrl(LONG_LIST_URL);
-  await app.compareDialog.click('alpha');
-  await app.compareDialog.click('other');
-  await app.compareDialog.compare();
+  await app.press('compare.setSearch', 'three');
+  assert.equal(app.chooser.names.length, 1);
+  await app.chooser.addUrl(LONG_LIST_URL);
+  assert.equal(app.chooser.names.length, 5);
+  await app.chooser.click('alpha');
+  await app.chooser.click('other');
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
   // They would hide some of what differs. [mister]'s is not the user's to choose here, as in the list's picker.
-  assert.equal(app.sharedFilter, '');
+  assert.equal(app.compareFilter, '');
   await app.press('combineCompared');
   assert.equal(app.ownFilter('alpha'), '!beta');
   assert.equal(app.ownFilter('other'), 'arcade');
+
+  // So do those of a list among files.
+  await app.switchTo('compare');
+  await clearCompared();
+  await app.chooser.addFiles(file('downloader.ini', LONG_LIST), file('new.json', NEW));
+  await app.chooser.click('one');
+  await app.chooser.click('two');
+  await app.chooser.compare();
+  await app.press('combineCompared');
+  await app.answer('loadMode', 'replace');
+  assert.deepEqual(app.view.cards, ['one', 'two']);
+  assert.equal(app.ownFilter('one'), 'arcade');
 });
 
-test('the catalog of the dialog has the versions of a database: its own, and those opened from other URLs', async () => {
+test('the catalog of the chooser has the versions of a database: its own, and those opened from other URLs', async () => {
   app = await openApp('/#compare', { routes: { ...ROUTES, ...CATALOG_ROUTES } });
   const everyone = 'Alpha for everyone (alpha)';
-  assert.deepEqual(app.compareDialog.names, [everyone, 'Another one (MultiDatabases/compare)']);
+  assert.deepEqual(app.chooser.names, [everyone, 'Another one (MultiDatabases/compare)']);
 
   // In the page's catalog, the one opened from another URL takes its place.
-  await app.compareDialog.addUrl(OLD_URL);
+  await app.chooser.addUrl(OLD_URL);
   assert.deepEqual(app.catalog.options.map(({ dbUrl }) => dbUrl), [OLD_URL, OTHER_URL]);
   const opened = 'example.com / compare / old.json (alpha)';
-  assert.deepEqual(app.compareDialog.names, [opened, everyone, 'Another one (MultiDatabases/compare)']);
-  assert.deepEqual(app.compareDialog.chosen, [opened]);
-  await app.compareDialog.click(everyone);
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-  assert.deepEqual(app.compareDialog.chosen, [opened, everyone]);
+  assert.deepEqual(app.chooser.names, [opened, everyone, 'Another one (MultiDatabases/compare)']);
+  assert.deepEqual(app.chooser.chosen, [opened]);
+  await app.chooser.click(everyone);
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  assert.deepEqual(app.chooser.chosen, [opened, everyone]);
   // One with an approximate db_id has its own once it is read, in the same place of the list.
-  await app.compareDialog.click('Another one');
-  assert.deepEqual(app.compareDialog.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
-  assert.deepEqual(app.compareDialog.names, [opened, everyone, 'Another one (other)']);
-  assert.deepEqual(app.compareDialog.chosen, [opened, everyone, 'Another one (other)']);
+  await app.chooser.click('Another one');
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
+  assert.deepEqual(app.chooser.names, [opened, everyone, 'Another one (other)']);
+  assert.deepEqual(app.chooser.chosen, [opened, everyone, 'Another one (other)']);
   // Its checkbox takes it out again.
-  await app.compareDialog.click('Another one');
-  assert.deepEqual(app.compareDialog.chosen, [opened, everyone]);
-  await app.compareDialog.compare();
+  await app.chooser.click('Another one');
+  assert.deepEqual(app.chooser.chosen, [opened, everyone]);
+  await app.chooser.compare();
   assert.equal(app.hash, COMPARED);
 
   // Uploads are there by the name of their file, and can be chosen again.
   await app.openLink('#compare');
-  await app.compareDialog.addFiles(file('mine.json', OLD));
-  const [uploaded] = app.compareDialog.names;
+  await app.chooser.addFiles(file('mine.json', OLD));
+  const [uploaded] = app.chooser.names;
   assert.equal(uploaded, 'Uploaded: mine.json (alpha)');
-  assert.deepEqual(app.compareDialog.chosen, [uploaded]);
-  assert.deepEqual(app.compareDialog.sources, ['mine.json']);
-  await app.compareDialog.click(uploaded);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  await app.compareDialog.click(uploaded);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  assert.deepEqual(app.compareDialog.sources, ['mine.json']);
+  assert.deepEqual(app.chooser.chosen, [uploaded]);
+  assert.deepEqual(app.chooser.sources, ['mine.json']);
+  await app.chooser.click(uploaded);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  await app.chooser.click(uploaded);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.deepEqual(app.chooser.sources, ['mine.json']);
 });
 
 test('a list with as many databases as free places fills them, without the ones that are there already', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(FOUR_LIST_URL);
+  app = await openApp(`/#db=${OLD_URL}&compare`, { routes: ROUTES });
+  await app.chooser.addUrl(FOUR_LIST_URL);
   const four = ['A alpha', 'B other', 'C one', 'D two'];
-  assert.deepEqual(app.compareDialog.places, four);
-  assert.equal(app.compareDialog.source, null);
-  assert.equal(app.compareDialog.url, '');
-  await app.compareDialog.compare();
+  assert.deepEqual(app.chooser.places, four);
+  assert.equal(app.chooser.source, null);
+  assert.equal(app.chooser.url, '');
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, four);
   assert.equal(app.hash, `#db=${OLD_URL}&db=${OTHER_URL}&db=${ONE_URL}&db=${TWO_URL}&compare`);
 
-  // Into an empty dialog go all of them, in the list's order.
+  // With none chosen go all of them, in the list's order.
   await app.openLink('#compare');
-  await app.compareDialog.addUrl(FOUR_LIST_URL);
-  assert.deepEqual(app.compareDialog.places, four);
+  await app.chooser.addUrl(FOUR_LIST_URL);
+  assert.deepEqual(app.chooser.places, four);
 
   // A list with fewer leaves places free.
   await app.openLink('#compare');
-  await app.compareDialog.addUrl(LIST_URL);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+ other', 'another']);
+  await app.chooser.addUrl(LIST_URL);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+ other', 'another']);
+
+  // A link can name one, as if it were opened there.
+  await app.openLink(`#db=${LIST_URL}&compare`);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+ other', 'another']);
+  await app.chooser.compare();
+  await app.press('combineCompared');
+  assert.equal(app.ownFilter('other'), 'arcade');
 
   // One with more offers them all to choose from, and none joins by itself.
   await app.openLink('#compare');
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.addUrl(FOUR_LIST_URL);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  assert.equal(app.compareDialog.source, FOUR_LIST_URL);
-  assert.equal(app.compareDialog.entries.length, 4);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.addUrl(FOUR_LIST_URL);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.chooser.source, FOUR_LIST_URL);
+  assert.equal(app.chooser.entries.length, 4);
 });
 
 test('a list opened while one of its databases is being read does not bring that one twice', async () => {
   const other = Promise.withResolvers();
   app = await openApp('/#compare', { routes: { ...ROUTES, [OTHER_URL]: other.promise } });
-  await app.compareDialog.addUrl(OTHER_URL);
-  await app.compareDialog.addUrl(FOUR_LIST_URL);
-  assert.deepEqual(app.compareDialog.sources, [OTHER_URL, OLD_URL, ONE_URL, TWO_URL]);
+  await app.chooser.addUrl(OTHER_URL);
+  await app.chooser.addUrl(FOUR_LIST_URL);
+  assert.deepEqual(app.chooser.sources, [OTHER_URL, OLD_URL, ONE_URL, TWO_URL]);
   other.resolve(ROUTES[OTHER_URL]);
   await app.settle();
-  assert.deepEqual(app.compareDialog.places, ['A other', 'B alpha', 'C one', 'D two']);
+  assert.deepEqual(app.chooser.places, ['A other', 'B alpha', 'C one', 'D two']);
 });
 
 test('a list that leads to itself says so, and one that leads to a database opens it', async () => {
@@ -400,437 +382,294 @@ test('a list that leads to itself says so, and one that leads to a database open
   const NEXT_URL = 'https://example.com/compare/next.ini';
   const list = (dbId, url) => ({ contentType: 'text/plain', body: `[${dbId}]\ndb_url=${url}\n` });
   app = await openApp('/#compare', { routes: { ...ROUTES, [LOOP_URL]: list('loop', LOOP_URL), [NEXT_URL]: list('alpha', OLD_URL) } });
-  await app.compareDialog.addUrl(LOOP_URL);
-  assert.equal(app.compareDialog.error, `Detected a loop while following linked databases from ${LOOP_URL}.`);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  await app.compareDialog.addUrl(NEXT_URL);
-  assert.equal(app.compareDialog.error, '');
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
+  await app.chooser.addUrl(LOOP_URL);
+  assert.equal(app.chooser.error, `Detected a loop while following linked databases from ${LOOP_URL}.`);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  await app.chooser.addUrl(NEXT_URL);
+  assert.equal(app.chooser.error, '');
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
 });
 
-test('when several databases of a list cannot be read, the dialog says so of each', async () => {
-  const GONE_URL = 'https://example.com/compare/gone.json';
+test('when several databases of a list cannot be read, the chooser says so of each', async () => {
   const body = `[one]\ndb_url=${MISSING_URL}\n\n[two]\ndb_url=${GONE_URL}\n`;
-  app = await openApp('/#compare', { routes: { ...ROUTES, [GONE_URL]: ROUTES[MISSING_URL], [LIST_URL]: { contentType: 'text/plain', body } } });
-  await app.compareDialog.addUrl(LIST_URL);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
+  app = await openApp('/#compare', { routes: { ...ROUTES, [LIST_URL]: { contentType: 'text/plain', body } } });
+  await app.chooser.addUrl(LIST_URL);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
   for (const url of [MISSING_URL, GONE_URL]) {
-    assert.equal(app.compareDialog.error.split(url).length, 2, app.compareDialog.error);
+    assert.equal(app.chooser.error.split(url).length, 2, app.chooser.error);
   }
 });
 
 test('files and folders offer the databases found in them, and a file that is not one says why', async () => {
   app = await openApp('/#compare', { routes: ROUTES });
-  await app.compareDialog.addFiles(file('old.json', OLD), file('new.json', NEW));
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-  await app.compareDialog.compare();
+  await app.chooser.addFiles(file('old.json', OLD), file('new.json', NEW));
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  assert.equal(app.hash, '#compare=choose');
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
+  assert.equal(app.hash, '#compare');
+
+  // They have no link of their own, so Clear is what starts another choice. In the order they were given.
+  await clearCompared();
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  await app.chooser.addFiles(file('old.json', OLD), file('other.json', OTHER), file('copy.json', OLD), file('new.json', NEW));
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B other', 'C alpha (third)', 'another']);
+
+  // They joined the catalog by the names of their files. Those of a list fill the places too, whether or
+  // not it comes in a file, and join it as well.
+  await clearCompared();
+  assert.ok(app.chooser.names.includes('Uploaded: other.json (other)'), app.chooser.names.join(', '));
+  await app.chooser.addFiles(file('downloader.ini', LIST));
+  assert.deepEqual(app.chooser.places, ['− alpha', '+ other', 'another']);
+  assert.deepEqual(app.catalog.options.map(({ dbUrl }) => dbUrl).filter((url) => url.startsWith('https:')), [OLD_URL, OTHER_URL]);
 
   // A folder with more databases than places lists them, under its [mister] filter.
-  await app.openLink('#compare');
-  await app.compareDialog.drop(
+  await clearCompared();
+  await app.chooser.drop(
     droppedEntries({ 'sd/old.json': OLD, 'sd/deep/new.json': NEW, 'sd/other.json': OTHER, 'sd/one.json': ONE, 'sd/two.json': TWO, 'sd/readme.md': 'text' }),
   );
-  assert.equal(app.compareDialog.source, 'sd');
-  assert.deepEqual(app.compareDialog.names, ['alpha (sd/deep/new.json)', 'alpha (sd/old.json)', 'one (sd/one.json)', 'other (sd/other.json)', 'two (sd/two.json)']);
-  await app.compareDialog.click('old.json');
-  await app.compareDialog.click('new.json');
-  assert.deepEqual(app.compareDialog.chosen, ['alpha (sd/deep/new.json)', 'alpha (sd/old.json)']);
-  await app.compareDialog.compare();
+  assert.equal(app.chooser.source, 'sd');
+  assert.deepEqual(app.chooser.names, ['alpha (sd/deep/new.json)', 'alpha (sd/old.json)', 'one (sd/one.json)', 'other (sd/other.json)', 'two (sd/two.json)']);
+  await app.chooser.click('old.json');
+  await app.chooser.click('new.json');
+  assert.deepEqual(app.chooser.chosen, ['alpha (sd/deep/new.json)', 'alpha (sd/old.json)']);
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
 
   // The databases of a list among them join the catalog.
-  await app.openLink('#compare');
-  await app.compareDialog.drop(droppedEntries({ 'sd/downloader.ini': LONG_LIST, 'sd/new.json': NEW }));
-  assert.equal(app.compareDialog.names.length, 6);
-  await app.press('showCompareCatalog');
+  await clearCompared();
+  await app.chooser.drop(droppedEntries({ 'sd/downloader.ini': LONG_LIST, 'sd/new.json': NEW }));
+  assert.equal(app.chooser.names.length, 6);
+  await app.press('compare.showCatalog');
   assert.deepEqual(
     app.catalog.options.map(({ dbUrl }) => dbUrl).filter((url) => url.startsWith('https:')),
     [OLD_URL, OTHER_URL, ONE_URL, TWO_URL, THREE_URL],
   );
 
-  await app.openLink('#compare');
-  await app.compareDialog.addFiles(file('notes.json', 'not a database'));
-  assert.match(app.compareDialog.error, /^Could not parse JSON inside notes\.json/);
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  await app.compareDialog.drop(droppedEntries({ 'empty/readme.md': 'text' }));
-  assert.equal(app.compareDialog.error, 'No databases found in empty.');
-  await app.compareDialog.addFiles(file('one.txt', 'one'), file('two.txt', 'two'));
-  assert.equal(app.compareDialog.error, 'No databases found in 2 items.');
-  await app.compareDialog.addFiles();
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
+  await clearCompared();
+  await app.chooser.addFiles(file('notes.json', 'not a database'));
+  assert.match(app.chooser.error, /^Could not parse JSON inside notes\.json/);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  await app.chooser.drop(droppedEntries({ 'empty/readme.md': 'text' }));
+  assert.equal(app.chooser.error, 'No databases found in empty.');
+  await app.chooser.addFiles(file('one.txt', 'one'), file('two.txt', 'two'));
+  assert.equal(app.chooser.error, 'No databases found in 2 items.');
+  await app.chooser.addFiles();
+  assert.deepEqual(app.chooser.places, ['−', '+']);
 });
 
 test('a database that cannot be read leaves its place free, and the others as they were', async () => {
   const missing = Promise.withResolvers();
   const list = { contentType: 'text/plain', body: `[missing]\ndb_url=${MISSING_URL}\n` };
-  app = await openApp('/', { routes: { ...ROUTES, [MISSING_URL]: missing.promise, [LIST_URL]: list } });
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(NEW_URL);
+  app = await openApp(`/#db=${OLD_URL}&compare`, { routes: { ...ROUTES, [MISSING_URL]: missing.promise, [LIST_URL]: list } });
+  await app.chooser.addUrl(NEW_URL);
   const two = ['− alpha (first)', '+ alpha (second)', 'another'];
-  await app.compareDialog.addUrl(MISSING_URL);
-  assert.deepEqual(app.compareDialog.places, ['A alpha (first)', 'B alpha (second)', `C ${MISSING_URL} …`, 'another']);
-  assert.equal(app.compareDialog.status, 'Reading 1 database…');
-  assert.equal(app.compareDialog.canCompare, false);
+  await app.chooser.addUrl(MISSING_URL);
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', `C ${MISSING_URL} …`, 'another']);
+  assert.equal(app.chooser.status, 'Reading 1 database…');
+  assert.equal(app.chooser.canCompare, false);
   missing.resolve(ROUTES[MISSING_URL]);
   await app.settle();
-  assert.deepEqual(app.compareDialog.places, two);
-  assert.match(app.compareDialog.error, /404/);
-  assert.equal(app.compareDialog.canCompare, true);
+  assert.deepEqual(app.chooser.places, two);
+  assert.match(app.chooser.error, /^https:\/\/example\.com\/compare\/missing\.json: .*404/);
+  assert.equal(app.chooser.canCompare, true);
+  // Its URL stays in the box, and out of the link.
+  assert.equal(app.chooser.url, MISSING_URL);
+  assert.equal(app.hash, CHOSEN);
   // Also when it is the only one of a list.
-  await app.compareDialog.addUrl(LIST_URL);
-  assert.match(app.compareDialog.error, /404/);
-  assert.deepEqual(app.compareDialog.places, two);
+  await app.chooser.addUrl(LIST_URL);
+  assert.match(app.chooser.error, /404/);
+  assert.deepEqual(app.chooser.places, two);
   // What went wrong is over once a place changes.
-  await app.compareDialog.remove(1);
-  assert.equal(app.compareDialog.error, '');
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
+  await app.chooser.remove(1);
+  assert.equal(app.chooser.error, '');
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
 });
 
-test('once every place is taken, no more databases go into the dialog until one is removed', async () => {
+test('the link names a database that is being read, until it cannot be', async () => {
+  const missing = Promise.withResolvers();
+  app = await openApp('/#compare', { routes: { ...ROUTES, [MISSING_URL]: missing.promise } });
+  await app.chooser.addUrl(MISSING_URL);
+  await app.chooser.addUrl(OLD_URL);
+  assert.equal(app.hash, `#db=${MISSING_URL}&db=${OLD_URL}&compare=choose`);
+  missing.resolve(ROUTES[MISSING_URL]);
+  await app.settle();
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.hash, `#db=${OLD_URL}&compare`);
+});
+
+test('once every place is taken, no more databases go into the chooser until one is removed', async () => {
   const two = Promise.withResolvers();
   app = await openApp(`/#db=${OLD_URL}&compare`, { routes: { ...ROUTES, [TWO_URL]: two.promise } });
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.addUrl(ONE_URL);
-  assert.equal(app.compareDialog.full, false);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.addUrl(ONE_URL);
+  assert.equal(app.chooser.full, false);
   // One being read has its place already.
-  await app.compareDialog.addUrl(TWO_URL);
-  assert.equal(app.compareDialog.full, true);
+  await app.chooser.addUrl(TWO_URL);
+  assert.equal(app.chooser.full, true);
   const places = ['A alpha (first)', 'B alpha (second)', 'C one'];
   const requested = app.browser.requests.length;
   const ways = [
-    () => app.compareDialog.addFiles(file('other.json', OTHER)),
-    () => app.compareDialog.drop(droppedEntries({ 'sd/other.json': OTHER })),
-    () => app.compareDialog.addUrl(OTHER_URL),
+    () => app.chooser.addFiles(file('other.json', OTHER)),
+    () => app.chooser.drop(droppedEntries({ 'sd/other.json': OTHER })),
+    () => app.chooser.addUrl(OTHER_URL),
   ];
   for (const add of ways) {
     await add();
-    assert.equal(app.compareDialog.error, 'Four is the most: remove one to add another.');
-    assert.deepEqual(app.compareDialog.places, [...places, `D ${TWO_URL} …`]);
+    assert.equal(app.chooser.error, 'Four is the most: remove one to add another.');
+    assert.deepEqual(app.chooser.places, [...places, `D ${TWO_URL} …`]);
   }
   assert.equal(app.browser.requests.length, requested);
   // Its URL waits in the box, and the databases there can be compared.
-  assert.equal(app.compareDialog.url, OTHER_URL);
+  assert.equal(app.chooser.url, OTHER_URL);
   two.resolve(ROUTES[TWO_URL]);
   await app.settle();
-  assert.deepEqual(app.compareDialog.places, [...places, 'D two']);
-  assert.equal(app.compareDialog.status, 'Ready to compare. Four is the most: remove one to add another.');
-  assert.equal(app.compareDialog.canCompare, true);
+  assert.deepEqual(app.chooser.places, [...places, 'D two']);
+  assert.equal(app.chooser.status, 'Ready to compare. Four is the most: remove one to add another.');
+  assert.equal(app.chooser.canCompare, true);
 
   // One that is there can be taken out by its checkbox, which leaves room for another.
-  await app.compareDialog.click('one.json');
-  assert.equal(app.compareDialog.error, '');
-  assert.equal(app.compareDialog.full, false);
-  await app.compareDialog.addUrl(OTHER_URL);
-  assert.deepEqual(app.compareDialog.places, ['A alpha (first)', 'B alpha (second)', 'C two', 'D other']);
-  await app.compareDialog.compare();
+  await app.chooser.click('one.json');
+  assert.equal(app.chooser.error, '');
+  assert.equal(app.chooser.full, false);
+  await app.chooser.addUrl(OTHER_URL);
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', 'C two', 'D other']);
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, ['A alpha (first)', 'B alpha (second)', 'C two', 'D other']);
 });
 
-test('a database removed from the dialog, or still being read when it closes, is not compared', async () => {
+test('a database removed while it is being read is not compared', async () => {
   const [other, list, missing] = [OTHER_URL, LIST_URL, MISSING_URL].map(() => Promise.withResolvers());
-  app = await openApp('/', { routes: { ...ROUTES, [OTHER_URL]: other.promise, [LIST_URL]: list.promise, [MISSING_URL]: missing.promise } });
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
+  app = await openApp(`/#db=${OLD_URL}&compare`, {
+    routes: { ...ROUTES, [OTHER_URL]: other.promise, [LIST_URL]: list.promise, [MISSING_URL]: missing.promise },
+  });
   // Nor the databases of a list, and what went wrong is not said.
   for (const [url, response] of [[LIST_URL, list], [MISSING_URL, missing]]) {
-    await app.compareDialog.addUrl(url);
-    await app.compareDialog.remove(1);
+    await app.chooser.addUrl(url);
+    await app.chooser.remove(1);
     response.resolve(ROUTES[url]);
     await app.settle();
-    assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-    assert.equal(app.compareDialog.source, null);
-    assert.equal(app.compareDialog.error, '');
+    assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+    assert.equal(app.chooser.source, null);
+    assert.equal(app.chooser.error, '');
   }
 
-  await app.compareDialog.addUrl(OTHER_URL);
-  await app.compareDialog.remove(1);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
+  await app.chooser.addUrl(OTHER_URL);
+  await app.chooser.remove(1);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
   // Its URL can be read again.
-  assert.equal(app.compareDialog.url, OTHER_URL);
-  await app.compareDialog.addUrl(NEW_URL);
+  assert.equal(app.chooser.url, OTHER_URL);
+  await app.chooser.addUrl(NEW_URL);
   other.resolve(ROUTES[OTHER_URL]);
   await app.settle();
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
 
   // The ones after it move up. A checked entry is taken out by its checkbox too.
-  await app.compareDialog.remove(0);
-  assert.deepEqual(app.compareDialog.places, ['− alpha', '+']);
-  assert.equal(app.compareDialog.link, `#db=${NEW_URL}&compare`);
-  await app.compareDialog.click('new.json');
-  assert.deepEqual(app.compareDialog.places, ['−', '+']);
-  assert.equal(app.view.heading, 'alpha');
-
-  const late = Promise.withResolvers();
-  app.browser.routes[OTHER_URL] = late.promise;
-  await app.compareDialog.addUrl(OTHER_URL);
-  await app.press('closeCompareDialog');
-  late.resolve(ROUTES[OTHER_URL]);
-  await app.settle();
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.errorMessage, '');
+  await app.chooser.remove(0);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.hash, `#db=${NEW_URL}&compare`);
+  await app.chooser.click('new.json');
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  assert.equal(app.hash, '#compare');
 });
 
 test('the URL box is empty once its database is read, unless another was typed meanwhile', async () => {
   const other = Promise.withResolvers();
   app = await openApp('/#compare', { routes: { ...ROUTES, [OTHER_URL]: other.promise } });
-  await app.compareDialog.addUrl(OTHER_URL);
-  await app.press('setCompareUrl', NEW_URL);
+  await app.chooser.addUrl(OTHER_URL);
+  await app.press('compare.setUrl', NEW_URL);
   other.resolve(ROUTES[OTHER_URL]);
   await app.settle();
-  assert.deepEqual(app.compareDialog.places, ['− other', '+']);
-  assert.equal(app.compareDialog.url, NEW_URL);
-  await app.compareDialog.addUrl(NEW_URL);
-  assert.equal(app.compareDialog.url, '');
+  assert.deepEqual(app.chooser.places, ['− other', '+']);
+  assert.equal(app.chooser.url, NEW_URL);
+  await app.chooser.addUrl(NEW_URL);
+  assert.equal(app.chooser.url, '');
 });
 
-test('the dialog can be closed, which leaves the page as it was, and Back closes it too', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.press('openCompareDialog');
-  await app.press('closeCompareDialog');
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.hash, '');
-
-  await app.fetch(OLD_URL);
-  await app.press('compareLoaded');
-  await app.press('closeCompareDialog');
-  assert.equal(app.hash, `#db=${OLD_URL}`);
-  // What is opened next asks again.
-  await app.fetch(NEW_URL);
-  assert.equal(app.prompt.kind, 'loadMode');
-  await app.loadAlone();
-
-  // Escape closes it as well.
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(OLD_URL);
-  await app.escape();
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.hash, `#db=${NEW_URL}`);
-  assert.equal(app.view.heading, 'alpha');
-
-  await app.press('compareLoaded');
-  await app.back();
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.compareDialog, null);
-
-  // Back to the start page too, and from its own link.
-  await app.press('compareLoaded');
-  await app.back();
-  assert.equal(app.view.heading, null);
-  assert.equal(app.compareDialog, null);
-  await app.openLink('#compare');
-  await app.back();
-  assert.equal(app.compareDialog, null);
-});
-
-test('what arrives while the dialog is open, to be shown on the page, closes it', async () => {
-  const list = Promise.withResolvers();
-  app = await openApp('/', { routes: { ...ROUTES, [LIST_URL]: list.promise } });
-  await app.fetch(LIST_URL);
-  await app.press('openCompareDialog');
-  list.resolve(ROUTES[LIST_URL]);
+test('a link opened while the one before it reads its database does not get that one', async () => {
+  const old = Promise.withResolvers();
+  app = await openApp(`/#db=${OLD_URL}&compare`, { routes: { ...ROUTES, [OLD_URL]: old.promise } });
+  assert.deepEqual(app.chooser.places, [`− ${OLD_URL} …`, '+']);
+  await app.openLink(`#db=${NEW_URL}&compare`);
+  old.resolve(ROUTES[OLD_URL]);
   await app.settle();
-  assert.equal(app.view.heading, null);
-  assert.equal(app.compareDialog, null);
+  assert.deepEqual(app.chooser.sources, [NEW_URL]);
+  assert.equal(app.hash, `#db=${NEW_URL}&compare`);
 
-  const choice = app.openChoice();
-  assert.equal(choice.openLabel, 'Open 2 selected databases');
-  await choice.open();
-  assert.equal(app.view.heading, '2 combined databases');
-  app.close();
-
+  // Nor does one that compares the databases that are being read show them half read.
   const other = Promise.withResolvers();
-  app = await openApp('/', { routes: { ...ROUTES, [OTHER_URL]: other.promise } });
-  await app.fetch(OTHER_URL);
-  await app.press('openCompareDialog');
+  app.browser.routes[OTHER_URL] = other.promise;
+  await app.chooser.addUrl(OTHER_URL);
+  await app.openLink(`#db=${NEW_URL}&db=${OTHER_URL}&compare`);
+  assert.equal(app.view.comparison, null);
+  assert.equal(app.state.compare.loadingMessage, 'Fetching 2 databases...');
   other.resolve(ROUTES[OTHER_URL]);
   await app.settle();
-  assert.equal(app.view.heading, 'other');
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.hash, `#db=${OTHER_URL}`);
+  assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
 });
 
-test('the loaded database, chosen again to compare, is compared with what its URL holds now', async () => {
+test('Add database opens the chooser over the comparison, which stays as it was when it closes', async () => {
+  app = await openApp(`/${COMPARED}`, { routes: { ...ROUTES } });
+  const { databases } = app.state.compare;
+  const late = Promise.withResolvers();
+  for (const close of [() => app.press('compare.closeAdding'), () => app.escape()]) {
+    await app.press('compare.openAdding');
+    assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+    // Neither what is chosen in it nor what is still being read changes the page behind it, nor its link.
+    await app.press('compare.setSearch', 'one');
+    app.browser.routes[OTHER_URL] = late.promise;
+    await app.chooser.remove(0);
+    await app.chooser.addUrl(ONE_URL);
+    await app.chooser.addUrl(OTHER_URL);
+    assert.equal(app.state.compare.databases, databases);
+    assert.equal(app.hash, COMPARED);
+    await close();
+    assert.equal(app.chooser, null);
+  }
+  late.resolve(ROUTES[OTHER_URL]);
+  await app.settle();
+  assert.equal(app.state.compare.databases, databases);
+  assert.equal(app.hash, COMPARED);
+  assert.equal(app.historyLength, 1);
+  assert.equal(app.errorMessage, '');
+
+  // It opens afresh the next time.
+  await app.press('compare.openAdding');
+  assert.deepEqual(app.chooser.sources, [OLD_URL, NEW_URL]);
+  assert.equal(app.chooser.url, '');
+  assert.equal(app.chooser.state.search, '');
+});
+
+test('a database chosen again is compared with what its URL holds now', async () => {
   const routes = { ...ROUTES };
-  app = await openApp('/', { routes });
-  await app.fetch(OLD_URL);
+  app = await openApp(`/#db=${OLD_URL}&compare`, { routes });
+  const cacheModes = () => app.browser.requests.filter(({ url }) => url === OLD_URL).map(({ init }) => init?.cache);
+  assert.deepEqual(cacheModes(), [undefined]);
   routes[OLD_URL] = { body: NEW };
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(OLD_URL);
-  // The browser's cached copy would be the loaded one.
-  assert.equal(app.browser.requests.at(-1).init.cache, 'no-cache');
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
+  await app.chooser.addUrl(OLD_URL);
+  // The browser's cached copy would be the one that is there.
+  assert.deepEqual(cacheModes(), [undefined, 'no-cache']);
+  assert.deepEqual(app.chooser.places, ['− alpha (first)', '+ alpha (second)', 'another']);
   // Its entry is both of them: its checkbox takes them out one by one.
-  assert.equal(app.compareDialog.chosen.length, 1);
-  await app.compareDialog.compare();
+  assert.equal(app.chooser.chosen.length, 1);
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
-
-  // One chosen in the dialog is read again too.
-  await app.openLink('#compare');
-  await app.compareDialog.addUrl(NEW_URL);
-  assert.equal(app.browser.requests.at(-1).init.cache, undefined);
-  await app.compareDialog.addUrl(NEW_URL);
-  assert.equal(app.browser.requests.at(-1).init.cache, 'no-cache');
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-});
-
-test('combined databases can be compared, and compared ones combined, with the filters they had', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.fetch(OTHER_URL);
-  await app.combine();
-  await app.typeSharedFilter('console');
-  await app.giveOwnFilter('other');
-  await app.typeOwnFilter('other', 'arcade');
-  const combinedHash = app.hash;
-
-  await app.press('compareLoaded');
-  assert.equal(app.view.heading, '2 compared databases');
-  // Both get the same FILTER: an own filter would hide from one what the other shows.
-  assert.deepEqual(app.view.compared.files, ['games', '+ hacks', '+ new.rom', '≠ changed.rom']);
-  assert.equal(app.hash, `#db=${OLD_URL}&db=${OTHER_URL}&compare&filter=console`);
-
-  await app.press('combineCompared');
-  assert.equal(app.view.heading, '2 combined databases');
-  assert.equal(app.ownFilter('other'), 'arcade');
-  assert.equal(app.hash, combinedHash);
-  await app.back();
-  assert.equal(app.view.heading, '2 compared databases');
-
-  // As many as can be compared are, at once.
-  await app.openLink(`#db=${OLD_URL}&db=${OTHER_URL}&db=${ONE_URL}&db=${TWO_URL}`);
-  assert.equal(app.view.heading, '4 combined databases');
-  await app.press('compareLoaded');
-  assert.equal(app.view.heading, '4 compared databases');
-  assert.equal(app.compareDialog, null);
-
-  // Two versions of a database cannot be combined.
-  await app.fetch(OLD_URL);
-  await app.loadAlone();
-  await app.fetch(NEW_URL);
-  await app.compare();
-  await app.press('combineCompared');
-  assert.equal(app.view.heading, '2 compared databases');
-});
-
-test('two databases ticked in a picker are compared with each other, in place of the loaded ones', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(LIST_URL);
-  let list = app.openChoice();
-  assert.deepEqual(list.selectedDbIds, ['alpha', 'other']);
-  assert.equal(list.canCompare, true);
-  await list.compare();
-
-  assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
-  // The list's [mister] filter becomes the comparison's FILTER; the filter of a section waits for Combine.
-  assert.equal(app.sharedFilter, 'arcade');
-  assert.deepEqual(app.view.compared.files, ['cores', '− gone.rbf']);
-  assert.equal(app.hash, `#db=${OLD_URL}&db=${OTHER_URL}&compare&filter=arcade`);
-  await app.press('combineCompared');
-  assert.equal(app.ownFilter('alpha'), '!beta');
-
-  // With databases loaded, it asks nothing: Back leads to them.
-  await app.fetch(LIST_URL);
-  list = app.openChoice();
-  list.setMister(null);
-  list.uncheck('other');
-  assert.equal(list.canCompare, false);
-  list.check('other');
-  await list.compare();
-  assert.equal(app.prompt, null);
-  assert.equal(app.view.heading, '2 compared databases');
-  await app.back();
-  assert.equal(app.view.heading, '2 combined databases');
-});
-
-test('two databases ticked in the catalog are compared under the FILTER the user typed', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.fetch(OTHER_URL);
-  await app.loadAlone();
-  const compareBoth = async () => {
-    const catalog = app.openCatalog();
-    catalog.names.filter((name) => /alpha|other/.test(name)).forEach((name) => catalog.check(name));
-    await catalog.compare();
-  };
-  await app.typeFilter('arcade');
-  await compareBoth();
-  // In the catalog's order, which starts with the last one opened.
-  assert.deepEqual(app.view.cards, ['− other', '+ alpha']);
-  assert.equal(app.sharedFilter, 'arcade');
-  assert.deepEqual(app.view.compared.files, ['cores', '+ gone.rbf']);
-
-  // Not under a default: the FILTER of a database that hides its console files is not the user's.
-  await app.press('removeCompared', 1);
-  await app.typeFilter('!console');
-  await compareBoth();
-  assert.equal(app.sharedFilter, '');
-});
-
-test('two databases with the same db_id, which a picker does not select together, can be compared', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.addFiles(file('old.json', OLD), file('new.json', NEW));
-  await app.openUploads();
-  const picker = app.openChoice();
-  assert.deepEqual(picker.selected, ['alpha (old.json)']);
-  picker.click('alpha (new.json)');
-  assert.equal(picker.conflict.incoming.origin, 'new.json');
-  await picker.compareConflict();
-
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.deepEqual(app.uploads.rows, []);
-  assert.equal(app.hash, '');
-});
-
-test('two to four uploaded databases are compared from the Upload card, in the order they were added', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.addFiles(file('old.json', OLD));
-  assert.equal(app.uploads.compare, undefined);
-  await app.addFiles(file('new.json', NEW));
-  assert.equal(app.uploads.compare, 'Compare the two databases');
-  await app.press('compareUploads');
-
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.deepEqual(app.uploads.rows, []);
-
-  await app.addFiles(file('old.json', OLD), file('other.json', OTHER), file('new.json', NEW));
-  assert.equal(app.uploads.compare, 'Compare the three databases');
-  await app.press('compareUploads');
-  assert.deepEqual(app.view.cards, ['A alpha (first)', 'B other', 'C alpha (third)']);
-
-  await app.addFiles(file('old.json', OLD), file('new.json', NEW), file('other.json', OTHER), file('one.json', ONE), file('two.json', TWO));
-  assert.equal(app.uploads.compare, undefined);
-  assert.equal(app.uploads.open, 'Open 5 databases…');
-});
-
-test('the two databases of an uploaded list are compared from the Upload card, under its filter, and join the catalog', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.addFiles(file('downloader.ini', ROUTES[LIST_URL].body));
-  assert.equal(app.uploads.compare, 'Compare the two databases');
-  await app.press('compareUploads');
-
-  assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
-  assert.equal(app.sharedFilter, 'arcade');
-  assert.deepEqual(app.uploads.rows, []);
-  assert.equal(app.openCatalog().names.filter((name) => /alpha|other/.test(name)).length, 2);
 });
 
 test('a link opens a comparison, which can show everything, and hold databases with the same db_id', async () => {
   app = await openApp(`/#db=${OLD_URL}&db=${NEW_URL}&compare=all&filter=console`, { routes: ROUTES });
   assert.equal(app.view.heading, '2 compared databases');
   assert.deepEqual(app.view.compared.files, ['games', '+ hacks', '+ new.rom', '≠ changed.rom']);
-  assert.equal(app.sharedFilter, 'console');
+  assert.equal(app.compareFilter, 'console');
   assert.equal(app.historyLength, 1);
 
-  await app.clearSharedFilter();
+  await app.clearCompareFilter();
   assert.deepEqual(app.view.compared.files, EVERYTHING);
   assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
-  await app.press('showComparedDifferences', true);
+  await app.press('compare.showOnlyDifferences', true);
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
   assert.equal(app.hash, COMPARED);
-  await app.press('showComparedDifferences', false);
+  await app.press('compare.showOnlyDifferences', false);
   assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
   // How much of it shows is not a step to go back to.
   assert.equal(app.historyLength, 1);
@@ -841,165 +680,148 @@ test('a link opens a comparison, which can show everything, and hold databases w
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
 });
 
-test('a linked comparison says what it left out, and shows the only database it could open alone', async () => {
+test('a linked comparison says what it left out, and keeps the only database it could open for another choice', async () => {
   const four = `#${[OLD_URL, NEW_URL, OTHER_URL, ONE_URL].map((url) => `db=${url}`).join('&')}`;
   app = await openApp(`/${four}&db=${TWO_URL}&compare`, { routes: ROUTES });
   assert.deepEqual(app.view.cards, ['A alpha (first)', 'B alpha (second)', 'C other', 'D one']);
   assert.equal(app.errorMessage, `Only four databases can be compared at a time, so ${TWO_URL} was not opened.`);
   assert.ok(!app.browser.requests.some(({ url }) => url === TWO_URL));
   assert.equal(app.hash, `${four}&compare`);
+  // Those it opened are in the catalog, to be chosen again.
+  assert.deepEqual(app.catalog.options.map(({ dbId }) => dbId).sort(), ['alpha', 'one', 'other']);
   await app.openLink(`${four}&db=${TWO_URL}&db=${THREE_URL}&compare`);
   assert.equal(app.errorMessage, `Only four databases can be compared at a time, so ${TWO_URL} and ${THREE_URL} were not opened.`);
+  // Nor do more go into the chooser.
+  await app.openLink(`${four}&db=${TWO_URL}&compare=choose`);
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'D one']);
+  assert.equal(app.errorMessage, `Only four databases can be compared at a time, so ${TWO_URL} was not opened.`);
 
   await app.openLink(`#db=${MISSING_URL}&db=${NEW_URL}&compare&filter=console`);
-  assert.equal(app.view.heading, 'alpha');
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
   assert.match(app.errorMessage, /404/);
-  assert.equal(app.filter, 'console');
-  assert.equal(app.hash, `#db=${NEW_URL}&filter=console`);
+  assert.equal(app.compareFilter, 'console');
+  assert.equal(app.hash, `#db=${NEW_URL}&compare&filter=console`);
+
+  // When none can be opened, the link stays, to try it again.
+  await app.openLink(`#db=${MISSING_URL}&db=${GONE_URL}&compare`);
+  assert.deepEqual(app.chooser.places, ['−', '+']);
+  assert.equal(app.errorMessage.match(/404/g).length, 2);
+  assert.equal(app.hash, `#db=${MISSING_URL}&db=${GONE_URL}&compare`);
 });
 
-test('a comparison has one FILTER: what the user typed goes with it, and defaults do not', async () => {
-  // The other database hides its console files by default; the comparison shows them.
+test('a comparison has one FILTER, which the databases are filtered by in place of their defaults', async () => {
+  // The first one hides its console files by default; the comparison shows them.
   await openComparison(OTHER_URL, OLD_URL);
-  assert.equal(app.sharedFilter, '');
+  assert.equal(app.compareFilter, '');
   assert.deepEqual(app.view.cards, ['− other', '+ alpha']);
   assert.ok(app.view.compared.files.includes('− new.rom'));
   assert.equal(app.hash, `#db=${OTHER_URL}&db=${OLD_URL}&compare`);
 
-  await app.typeSharedFilter('arcade');
+  await app.typeCompareFilter('arcade');
   assert.deepEqual(app.view.compared.files, ['cores', '+ gone.rbf']);
   assert.equal(app.hash, `#db=${OTHER_URL}&db=${OLD_URL}&compare&filter=arcade`);
 
-  // Closing one side leaves the other alone, with the FILTER they had.
-  await app.press('removeCompared', 0);
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.filter, 'arcade');
-  assert.equal(app.hash, `#db=${OLD_URL}&filter=arcade`);
-  await app.fetch(NEW_URL);
-  await app.compare();
-  assert.equal(app.sharedFilter, 'arcade');
+  // The one left when the other is removed is compared under it with the next.
+  await app.press('compare.remove', 0);
+  assert.deepEqual(app.chooser.places, ['− alpha', '+']);
+  assert.equal(app.hash, `#db=${OLD_URL}&compare&filter=arcade`);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.compare();
+  assert.equal(app.compareFilter, 'arcade');
   assert.deepEqual(app.view.compared.files, ['cores', '− gone.rbf']);
 
   // Typed a moment before, too: the link does not have it yet.
-  await app.typeSharedFilter('console', { pause: false });
-  await app.press('removeCompared', 1);
-  assert.equal(app.view.heading, 'alpha');
-  assert.equal(app.filter, 'console');
-  await app.fetch(NEW_URL);
-  await app.compare();
+  await app.typeCompareFilter('console', { pause: false });
+  await app.press('compare.remove', 1);
+  assert.equal(app.hash, `#db=${OLD_URL}&compare&filter=console`);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.compare();
+  assert.deepEqual(app.view.compared.files, ['games', '+ hacks', '+ new.rom', '≠ changed.rom']);
+});
 
-  // Without one, a database alone gets its default back.
-  await app.clearSharedFilter();
-  await app.fetch(OTHER_URL);
-  await app.loadAlone();
-  assert.equal(app.filter, '!console');
+test('the FILTER of a comparison waits for the typing to pause', async () => {
+  await openComparison();
+  const typed = async (value, milliseconds) => {
+    await app.typeCompareFilter(value, { pause: false });
+    app.browser.clock.advance(milliseconds);
+    await app.settle();
+  };
+  await typed('arc', FILTER_INPUT_DEBOUNCE_MS - 1);
+  await typed('arcade', FILTER_INPUT_DEBOUNCE_MS - 1);
+  assert.deepEqual(app.view.compared.files, DIFFERENCES);
+  assert.equal(app.hash, COMPARED);
+  app.browser.clock.advance(1);
+  await app.settle();
+  assert.deepEqual(app.view.compared.files, ['cores', '− gone.rbf']);
+  assert.equal(app.hash, `${COMPARED}&filter=arcade`);
 });
 
 test('the databases can trade places, without a new step in the history', async () => {
   await openComparison();
   const { historyLength } = app;
-  await app.press('showComparedDifferences', false);
-  await app.press('swapCompared');
+  await app.press('compare.showOnlyDifferences', false);
+  await app.press('compare.swap');
 
   assert.deepEqual(app.view.compared.files, ['cores', '+ gone.rbf', 'kept.rbf', 'games', '− hacks', '− new.rom', '≠ changed.rom']);
   assert.equal(app.hash, `#db=${NEW_URL}&db=${OLD_URL}&compare=all`);
   assert.equal(app.historyLength, historyLength);
 });
 
-test('the page gets fresh rows for each view of the databases: combined, compared, all of it, or filtered', async () => {
-  app = await openApp(`/#db=${OLD_URL}&db=${OTHER_URL}`, { routes: ROUTES });
-  const keys = [selectInspectionKey(app.state)];
-  const bases = [selectInspectionKeyBase(app.state)];
+test('the page gets fresh rows for each view of the databases: only what differs, all of it, or filtered', async () => {
+  await openComparison();
+  const keys = [selectComparisonKey(app.state)];
+  const bases = [selectComparisonKeyBase(app.state)];
   const steps = [
-    () => app.press('compareLoaded'),
-    () => app.press('showComparedDifferences', false),
-    () => app.typeSharedFilter('arcade'),
+    () => app.press('compare.showOnlyDifferences', false),
+    () => app.typeCompareFilter('arcade'),
+    () => app.press('compare.swap'),
   ];
   for (const step of steps) {
     await step();
-    keys.push(selectInspectionKey(app.state));
-    bases.push(selectInspectionKeyBase(app.state));
+    keys.push(selectComparisonKey(app.state));
+    bases.push(selectComparisonKeyBase(app.state));
   }
   assert.equal(new Set(keys).size, 4);
-  // To compare them is to look at something else, which the link's anchor is followed in again; how
-  // much of it shows, and its FILTER, are not.
-  assert.deepEqual(bases.map((base) => bases.indexOf(base)), [0, 1, 1, 1]);
+  // Other databases are something else to look at, which the link's anchor is followed in again; how much
+  // of them shows, and their FILTER, are not.
+  assert.deepEqual(bases.map((base) => bases.indexOf(base)), [0, 0, 0, 3]);
+  await app.back();
+  assert.equal(selectComparisonKeyBase(app.state), '');
 });
 
 test('the files of compared databases are counted once, whatever their FILTER leaves', async () => {
   await openComparison();
-  assert.equal(countLoadedFiles(app.state.databases, { comparing: true }), 4);
-  await app.typeSharedFilter('arcade');
-  assert.equal(countLoadedFiles(app.state.databases, { comparing: true }), 4);
+  assert.equal(countLoadedFiles(app.state.compare.databases, { comparing: true }), 4);
+  await app.typeCompareFilter('arcade');
+  assert.equal(countLoadedFiles(app.state.compare.databases, { comparing: true }), 4);
   assert.equal(app.view.comparison.summary.files.total, 2);
   // As one database, or combined, a comparison of none is nothing.
   assert.equal(countLoadedFiles([], { comparing: true }), 0);
 });
 
-test('a comparison that is full only offers to load a new database alone', async () => {
-  const hash = `#db=${OLD_URL}&db=${NEW_URL}&db=${ONE_URL}&db=${TWO_URL}&compare`;
-  app = await openApp(`/${hash}`, { routes: ROUTES });
-  await app.fetch(OTHER_URL);
-  assert.equal(app.prompt.kind, 'loadMode');
-  assert.equal(app.prompt.canCombine, false);
-  assert.equal(app.prompt.canCompare, false);
-  await app.cancelLoad();
-  assert.equal(app.view.heading, '4 compared databases');
-
-  // Compare, on it, has no place for another.
-  await app.press('compareLoaded');
-  assert.equal(app.compareDialog, null);
-  assert.equal(app.hash, hash);
-  await app.fetch(OTHER_URL);
-  await app.loadAlone();
-  assert.equal(app.view.heading, 'other');
-  assert.equal(app.view.comparison, null);
-
-  // One with room for one more does not offer to compare it with two.
-  await app.openLink(`#db=${OLD_URL}&db=${NEW_URL}&db=${ONE_URL}&compare`);
-  await app.fetch(OTHER_URL);
-  assert.equal(app.prompt.canCompare, true);
-  await app.cancelLoad();
-  await app.addFiles(file('two.json', TWO), file('three.json', THREE));
-  await app.openUploads();
-  await app.openChoice().open();
-  assert.equal(app.prompt.incomingCount, 2);
-  assert.equal(app.prompt.canCompare, false);
+test('what a comparison offers does nothing once it is gone', async () => {
+  // Back leaves it a moment before the page draws the chooser.
+  app = await openApp('/#compare', { routes: ROUTES });
+  const { compare } = app.state;
+  for (const [action, ...args] of [['openAdding'], ['swap'], ['remove', 0], ['showOnlyDifferences', false]]) {
+    await app.press(`compare.${action}`, ...args);
+    assert.equal(app.state.compare, compare, action);
+  }
+  assert.equal(app.hash, '#compare');
 });
 
-test('of two databases added to a comparison at once, the one that arrives after it filled up stays out, and says so', async () => {
-  const [one, two] = [Promise.withResolvers(), Promise.withResolvers()];
-  app = await openApp(`/#db=${OLD_URL}&db=${NEW_URL}&db=${OTHER_URL}&compare`, {
-    routes: { ...ROUTES, [ONE_URL]: one.promise, [TWO_URL]: two.promise },
-  });
-  // The catalog has the list's databases, chosen or not.
-  await app.fetch(FOUR_LIST_URL);
-  await app.openChoice().close();
-  for (const [name, url] of [['one.json', ONE_URL], ['two.json', TWO_URL]]) {
-    const catalog = app.openCatalog();
-    catalog.click(catalog.names.find((candidate) => candidate.includes(name)));
-    await catalog.open();
-    await app.compare();
-    assert.equal(app.state.addingMessage, `Fetching ${url}...`);
-  }
-
-  two.resolve(ROUTES[TWO_URL]);
-  await app.settle();
-  const four = ['A alpha (first)', 'B alpha (second)', 'C other', 'D two'];
-  assert.deepEqual(app.view.cards, four);
-  assert.equal(app.errorMessage, '');
-  one.resolve(ROUTES[ONE_URL]);
-  await app.settle();
-  assert.deepEqual(app.view.cards, four);
-  assert.equal(app.errorMessage, `Only four databases can be compared at a time, so ${ONE_URL} was not opened.`);
+test('a comparison that is full has no place for another', async () => {
+  const hash = `#db=${OLD_URL}&db=${NEW_URL}&db=${ONE_URL}&db=${TWO_URL}&compare`;
+  app = await openApp(`/${hash}`, { routes: ROUTES });
+  assert.equal(app.view.heading, '4 compared databases');
+  await app.press('compare.openAdding');
+  assert.equal(app.chooser, null);
+  assert.equal(app.hash, hash);
 });
 
 test('the terms and the tags of a comparison are those of all its databases', async () => {
   const tagged = (dbId, tag) => database(dbId, { 'x.rbf': { hash: 'x', size: 1, tags: [0] } }, { tag_dictionary: { [tag]: 0 } });
-  app = await openApp('/', { routes: { [OLD_URL]: { body: tagged('one', 'arcade') }, [NEW_URL]: { body: tagged('two', 'essential') } } });
-  await app.fetch(OLD_URL);
-  await app.fetch(NEW_URL);
-  await app.compare();
+  app = await openApp(`/${COMPARED}`, { routes: { [OLD_URL]: { body: tagged('one', 'arcade') }, [NEW_URL]: { body: tagged('two', 'essential') } } });
 
   assert.deepEqual(app.view.tagGroups.map(({ dbId, tags }) => [dbId, tags.map(({ name }) => name)]), [['one', ['arcade']], ['two', ['essential']]]);
   assert.equal(app.view.hasEssentialHint, true);
@@ -1008,34 +830,25 @@ test('the terms and the tags of a comparison are those of all its databases', as
   assert.equal(app.find('arcade').length, 1);
 });
 
-test('three and four databases are compared the same way, one opened after another or from their link', async () => {
-  app = await openApp('/', { routes: ROUTES });
-  await app.fetch(OLD_URL);
-  await app.fetch(NEW_URL);
-  await app.compare();
-  await app.press('showComparedDifferences', false);
-  await app.press('compareLoaded');
-  // The dialog has the compared ones, whose link the page keeps, and a place for one more.
-  assert.deepEqual(app.compareDialog.places, ['− alpha (first)', '+ alpha (second)', 'another']);
-  assert.equal(app.compareDialog.status, 'Ready to compare, or add another.');
-  assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
-  // Closing it leaves them compared, in the link too.
-  await app.press('closeCompareDialog');
-  assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(OTHER_URL);
-  assert.deepEqual(app.compareDialog.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
-  await app.compareDialog.compare();
+test('three and four databases are compared the same way, one added after another or from their link', async () => {
+  await openComparison();
+  await app.press('compare.showOnlyDifferences', false);
+  await app.press('compare.openAdding');
+  await app.chooser.addUrl(OTHER_URL);
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
+  const { historyLength } = app;
+  await app.chooser.compare();
+  assert.equal(app.chooser, null);
   assert.deepEqual(app.view.cards, ['A alpha (first)', 'B alpha (second)', 'C other']);
+  assert.equal(app.historyLength, historyLength + 1);
   // What it showed of them, it shows of them all.
-  assert.equal(app.state.compare, 'all');
-  await app.press('showComparedDifferences', true);
+  assert.equal(app.state.compare.show, 'all');
+  await app.press('compare.showOnlyDifferences', true);
   assert.deepEqual(app.view.compared.files, ['cores', 'A gone.rbf', 'games', 'BC hacks', 'BC new.rom', '≠ changed.rom']);
 
-  // A comparison with room left still asks, and offers no Combine.
-  await app.fetch(ONE_URL);
-  assert.equal(app.prompt.canCombine, false);
-  await app.compare();
+  await app.press('compare.openAdding');
+  await app.chooser.addUrl(ONE_URL);
+  await app.chooser.compare();
   assert.deepEqual(app.view.compared.files, ['cores', 'A gone.rbf', 'ABC games', 'BC hacks', 'BC new.rom', 'ABC changed.rom']);
   const hash = `#db=${OLD_URL}&db=${NEW_URL}&db=${OTHER_URL}&db=${ONE_URL}&compare`;
   assert.equal(app.hash, hash);
@@ -1043,20 +856,22 @@ test('three and four databases are compared the same way, one opened after anoth
   await app.reload();
   assert.equal(app.hash, hash);
   assert.equal(app.view.heading, '4 compared databases');
-  await app.press('removeCompared', 0);
+  await app.press('compare.remove', 0);
   assert.equal(app.view.heading, '3 compared databases');
   assert.deepEqual(app.view.cards, ['A alpha', 'B other', 'C one']);
+  await app.back();
+  assert.equal(app.view.heading, '4 compared databases');
+  await app.forward();
 
-  // A list fills the free places at once, with the ones that are not there; a loaded one joins again
+  // A list fills the free places at once, with the ones that are not there; a compared one joins again
   // by its URL.
-  await app.press('removeCompared', 2);
-  await app.press('removeCompared', 1);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(LIST_URL);
-  assert.deepEqual(app.compareDialog.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
-  await app.compareDialog.addUrl(OTHER_URL);
-  const four = ['A alpha (first)', 'B alpha (second)', 'C other (third)', 'D other (fourth)'];
-  assert.deepEqual(app.compareDialog.places, four);
-  await app.compareDialog.compare();
+  await app.press('compare.remove', 2);
+  await app.press('compare.openAdding');
+  await app.chooser.addUrl(LIST_URL);
+  assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B other', 'C alpha (third)', 'another']);
+  await app.chooser.addUrl(OTHER_URL);
+  const four = ['A alpha (first)', 'B other (second)', 'C alpha (third)', 'D other (fourth)'];
+  assert.deepEqual(app.chooser.places, four);
+  await app.chooser.compare();
   assert.deepEqual(app.view.cards, four);
 });

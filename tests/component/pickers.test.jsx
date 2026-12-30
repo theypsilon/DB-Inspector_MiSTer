@@ -114,31 +114,8 @@ describe('the catalog picker', () => {
     expect(selectedNames(dialog)).toEqual([all[0], EDGE_NAME, ...all.slice(2)]);
   });
 
-  test('Compare compares two to four selected databases with each other after closing, and says so while it cannot', async () => {
-    const { dialog, user, onClose, onOpenDatabases, onCompareDatabases } = renderCatalog();
-    const compare = within(dialog).getByRole('button', { name: 'Compare' });
-    const cannot = [true, 'Select two to four databases to compare them.'];
-    await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
-    expect([compare.disabled, compare.title]).toEqual(cannot);
-    await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[2] }));
-    expect([compare.disabled, compare.title]).toEqual([false, '']);
-    await user.click(within(dialog).getByRole('button', { name: 'Select all' }));
-    expect(selectedNames(dialog)).toHaveLength(6);
-    expect([compare.disabled, compare.title]).toEqual(cannot);
-    for (const name of [UPDATE_ALL_DEFAULTS[0], UPDATE_ALL_DEFAULTS[3], 'Extra (MultiDatabases/extra)']) {
-      await user.click(within(dialog).getByRole('checkbox', { name }));
-    }
-    expect([compare.disabled, compare.title]).toEqual([false, '']);
-
-    await user.click(compare);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
-    expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([EDGE.dbUrl, JTCORES.dbUrl, ARCADE.dbUrl]);
-    expect(onOpenDatabases).not.toHaveBeenCalled();
-  });
-
   test('two databases that share a db_id cannot be selected together, but can be compared', async () => {
-    const { dialog, user, onClose, onCompareDatabases } = renderCatalog();
+    const { dialog, user, onClose, onOpenDatabases, onCompareDatabases } = renderCatalog();
     await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[1] }));
     await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
     const conflict = screen.getByRole('dialog', { name: 'Replace the selected database?' });
@@ -148,6 +125,9 @@ describe('the catalog picker', () => {
     await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
     // The selected one first.
     expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([PINNED.dbUrl, EDGE.dbUrl]);
+    // What the picker opens is only combined, or shown alone.
+    expect(within(dialog).queryByRole('button', { name: /^Compare/ })).toBeNull();
+    expect(onOpenDatabases).not.toHaveBeenCalled();
   });
 
   test('Close closes it without opening what is selected', async () => {
@@ -291,18 +271,20 @@ describe('the picker of uploaded files', () => {
     expect(selectedNames(dialog)).toEqual(['alpha (a.json)', 'beta (b.json)']);
   });
 
-  test('compares two of them with each other, with the [mister] filter chosen', async () => {
+  test('compares two of them that share a db_id, with the [mister] filter chosen', async () => {
     const choice = await uploadChoice([
       file('a.json', database('alpha')),
-      file('list.ini', '[mister]\nfilter=arcade\n\n[gamma]\ndb_url=https://example.com/gamma.json\n'),
+      file('list.ini', '[mister]\nfilter=arcade\n\n[alpha]\ndb_url=https://example.com/alpha.json\n'),
     ]);
     const onCompareDatabases = vi.fn();
     render(<SourcePickerModal choice={choice} loadedDatabases={[]} onClose={() => {}} onOpenDatabases={() => {}} onCompareDatabases={onCompareDatabases} />);
     const dialog = screen.getByRole('dialog', { name: 'Choose databases from your files' });
-    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Compare' }));
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'alpha (list.ini)' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Replace the selected database?' })).getByRole('button', { name: 'Compare the two' }));
     await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
     const [entries, options] = onCompareDatabases.mock.calls[0];
-    expect([entries.map(({ dbId }) => dbId), options]).toEqual([['alpha', 'gamma'], { misterFilter: 'arcade' }]);
+    expect([entries.map(({ dbId, origin }) => [dbId, origin]), options]).toEqual([[['alpha', 'a.json'], ['alpha', 'list.ini']], { misterFilter: 'arcade' }]);
   });
 
   test('marks the files whose content is loaded, and Close closes it', async () => {

@@ -153,18 +153,19 @@ self.fork = Database(db_id='distribution_mister', db_url='${FORK_URL}', title='T
   picker.click(original);
   await picker.open();
   assert.equal(app.prompt.kind, 'loadMode');
-  await app.compare();
+  await app.combine();
+  await app.compareTheTwo();
   assert.equal(app.hash, `#db=${FORK_URL}&db=${ORIGINAL_URL}&compare`);
 
-  // In the Compare dialog too, each is checked, and taken out, on its own.
+  // In Compare's catalog too, each is checked, and taken out, on its own.
   await app.openLink('#compare');
-  await app.compareDialog.click('The fork');
-  assert.deepEqual(app.compareDialog.chosen, [fork]);
-  await app.compareDialog.click('The original');
-  assert.deepEqual(app.compareDialog.chosen, [original, fork]);
-  assert.deepEqual(app.compareDialog.sources, [FORK_URL, ORIGINAL_URL]);
-  await app.compareDialog.click('The original');
-  assert.deepEqual(app.compareDialog.sources, [FORK_URL]);
+  await app.chooser.click('The fork');
+  assert.deepEqual(app.chooser.chosen, [fork]);
+  await app.chooser.click('The original');
+  assert.deepEqual(app.chooser.chosen, [original, fork]);
+  assert.deepEqual(app.chooser.sources, [FORK_URL, ORIGINAL_URL]);
+  await app.chooser.click('The original');
+  assert.deepEqual(app.chooser.sources, [FORK_URL]);
 });
 
 test('catalog selections keep the active filter until the user clears it', async () => {

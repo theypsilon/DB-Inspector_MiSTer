@@ -12,6 +12,7 @@ import {
   updateVirtualRowLayout,
 } from '../../lib/treeLayout.js';
 import { isTouchDevice, runAfterNextPaint } from '../../lib/utils.js';
+import { recallTree, rememberTree } from './treeMemory.js';
 
 // Tree virtualization comes in two hooks that the section calls around useTreeNavigation:
 // useMeasuredRowLayout (the row offsets, with measured heights replacing estimates; no effects)
@@ -27,7 +28,9 @@ export function useMeasuredRowLayout({ index, visibleRowIds, collapsedIds, detai
   const heightFlushFrameRef = useRef(0);
   const scrollIdleTimeoutRef = useRef(0);
   const scrollingRef = useRef(false);
-  const [measuredHeights, setMeasuredHeights] = useState(() => new Map());
+  // A list that comes back to the page has the heights it had, so it is as tall, and its rows are where
+  // they were.
+  const [measuredHeights, setMeasuredHeights] = useState(() => recallTree(index).measuredHeights ?? new Map());
   const [containerTop, setContainerTop] = useState(0);
   // The last render's layout: when only measured heights changed, the next layout updates it rather
   // than building the whole list again (see updateVirtualRowLayout).
@@ -87,7 +90,11 @@ export function useVirtualRowWindow({
     virtualLayout,
     virtualLayoutRef,
   } = layout;
-  const { viewport, refreshViewport } = useWindowViewport();
+  // A list that comes back is drawn at once where the page returns to (see useToolPlaces).
+  const { viewport, refreshViewport } = useWindowViewport(recallTree(index).viewport);
+  useEffect(() => {
+    rememberTree(index, { viewport });
+  }, [index, viewport]);
   const virtualRows = useMemo(
     () =>
       buildVirtualRows({
@@ -102,13 +109,13 @@ export function useVirtualRowWindow({
 
   const resetMeasuredHeights = useCallback(() => {
     pendingMeasuredHeightsRef.current.clear();
-    measuredHeightsRef.current = new Map();
+    measuredHeightsRef.current = recallTree(index).measuredHeights ?? new Map();
     if (heightFlushFrameRef.current && typeof window !== 'undefined') {
       window.cancelAnimationFrame(heightFlushFrameRef.current);
       heightFlushFrameRef.current = 0;
     }
-    setMeasuredHeights(new Map());
-  }, [heightFlushFrameRef, measuredHeightsRef, pendingMeasuredHeightsRef, setMeasuredHeights]);
+    setMeasuredHeights(measuredHeightsRef.current);
+  }, [heightFlushFrameRef, index, measuredHeightsRef, pendingMeasuredHeightsRef, setMeasuredHeights]);
 
   const flushMeasuredHeights = useCallback(() => {
     heightFlushFrameRef.current = 0;
@@ -143,6 +150,7 @@ export function useVirtualRowWindow({
     }
 
     measuredHeightsRef.current = nextMeasuredHeights;
+    rememberTree(index, { measuredHeights: nextMeasuredHeights });
     const scrollYBefore = typeof window !== 'undefined' ? window.scrollY : 0;
     flushSync(() => {
       setMeasuredHeights(nextMeasuredHeights);
@@ -165,7 +173,7 @@ export function useVirtualRowWindow({
     expandedTagIds,
     heightFlushFrameRef,
     holdingJumpRef,
-    index.listedById,
+    index,
     measuredHeightsRef,
     pendingMeasuredHeightsRef,
     screen,

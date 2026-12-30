@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import {
   SELECTION_SUMMARY_LIMIT,
-  describePickerActions,
   listedPickerEntries,
+  openButtonLabel,
   summarizePickerSelection,
 } from '../../src/lib/pickerSelection.js';
 
@@ -45,20 +45,6 @@ test('reviewing lists the entries selected when the review started, unchecked or
   assert.deepEqual(listedPickerEntries(entries, { query: 'delta', reviewKeys }), []);
 });
 
-test('Compare compares two to four selected databases, and says so while there are more or fewer', () => {
-  const selected = (count) => describePickerActions(Array.from({ length: count }, (_, index) => entry(`db_${index}`)));
-
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map((count) => selected(count).compare.disabled), [true, true, false, false, false, true]);
-  assert.deepEqual([1, 2, 4, 5].map((count) => selected(count).compare.hint), [
-    'Select two to four databases to compare them.',
-    '',
-    '',
-    'Select two to four databases to compare them.',
-  ]);
-  // Opening them does not depend on it.
-  assert.deepEqual([0, 1, 3].map((count) => selected(count).open), [
-    { label: 'Open selected databases', disabled: true },
-    { label: 'Open selected database', disabled: false },
-    { label: 'Open 3 selected databases', disabled: false },
-  ]);
+test('the button that opens the selection says how many databases it opens', () => {
+  assert.deepEqual([0, 1, 3].map(openButtonLabel), ['Open selected databases', 'Open selected database', 'Open 3 selected databases']);
 });

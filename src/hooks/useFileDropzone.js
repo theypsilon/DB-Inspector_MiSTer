@@ -4,7 +4,7 @@ import { captureDrop } from '../lib/uploads.js';
 
 const DROP_PULSE_DURATION_MS = 560;
 
-// Drag-and-drop state for the upload card and the Compare dialog: highlighted while files hover over
+// Drag-and-drop state for the Upload card and the chooser of Compare: highlighted while files hover over
 // it, and a short pulse after a drop. What was dropped (see captureDrop) is handed to `onDrop`; text
 // dropped in a box inside is the box's.
 function useFileDropzone(onDrop) {

@@ -18,7 +18,7 @@ const NO_KEYS = [];
  * @property {any[]} loadedDatabases
  * @property {() => void} onClose
  * @property {(entries: any[]) => void} onOpenDatabases
- * @property {(entries: any[]) => void} onCompareDatabases compares them with each other
+ * @property {(entries: any[]) => void} onCompareDatabases compares two that share a db_id
  */
 const CatalogPickerModal = memo(/** @param {CatalogPickerModalProps} props */ function CatalogPickerModal({
   options,

@@ -7,19 +7,18 @@ import { describeStagedUploads } from '../lib/uploads.js';
 /**
  * The files and folders chosen or dropped, waiting in the Upload card to be opened: each on one line
  * with the explorer's file or folder icon, its name, its size, what it holds (the whole sentence in its tooltip) and a bar along its
- * bottom that fills as it is read, then fades away; then Add files, Clear, Compare, when they hold as many
- * databases as can be compared, and Open, which says what it opens (see describeStagedUploads).
+ * bottom that fills as it is read, then fades away; then Add files, Clear, and Open, which says what it opens (see
+ * describeStagedUploads).
  * @param {{
  *   uploads: any[],
  *   onAddFiles: () => void,
  *   onRemove: (id: number) => void,
  *   onClear: () => void,
- *   onCompare?: () => void,
  *   onOpen: () => void,
  * }} props
  */
-function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onCompare, onOpen }) {
-  const { rows, action, compare, summary } = describeStagedUploads(uploads);
+function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onOpen }) {
+  const { rows, action, summary } = describeStagedUploads(uploads);
   const listRef = useRef(/** @type {HTMLUListElement | null} */ (null));
   // A removed item's place: the remove button now there, or the last one, takes the focus.
   const focusAfterRemove = useRef(/** @type {number | null} */ (null));
@@ -86,11 +85,6 @@ function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onCompare, onOp
           Clear
         </button>
       </div>
-      {compare ? (
-        <button type="button" className="secondary-button" onClick={onCompare}>
-          {compare.label}
-        </button>
-      ) : null}
       <button type="button" className="staged-upload-open" disabled={action.disabled} onClick={onOpen}>
         {action.label}
       </button>

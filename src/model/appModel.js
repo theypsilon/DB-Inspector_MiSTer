@@ -5,14 +5,13 @@ import {
   normalizeComparableUrl,
 } from '../lib/database.js';
 import {
+  addVisitedUrls,
   createCatalogEntriesFromLoadedSource,
   findCatalogDatabaseUrl,
-  getLoadedSourceUrl,
   mergeCatalogEntries,
   mergeCustomCatalogEntries,
 } from '../lib/catalog.js';
-import { MAX_COMPARED_DATABASES, buildComparisonLink, canCompareCount, countInWords, joinNames, startComparisonFilters } from '../lib/compare.js';
-import { describeCompareStatus, DIALOG_FULL, entriesToJoin, findChosenItem } from '../lib/compareDialog.js';
+import { buildComparisonLink } from '../lib/compare.js';
 import {
   NO_FILTER_DEFAULTS,
   buildListEntryFilterDefaults,
@@ -27,15 +26,18 @@ import {
   addDatabasesToSession,
   buildCombinedLink,
   downloaderFilterInputs,
+  filtersOf,
   findLoadedDbIdConflicts,
   haveDistinctDbIds,
   startSession,
+  withOwnFilter,
 } from '../lib/combinedFilters.js';
 import {
   buildUploadChoice,
+  collectLinkedDatabases,
   collectSelectedDatabases,
   countOf,
-  entriesToCompare,
+  databasesIncludeLoaded,
   findLoadedKeys,
   isLoadedUrl,
   isReloadOf,
@@ -45,50 +47,38 @@ import { chosenMisterFilter, firstMisterKey } from '../lib/pickerSelection.js';
 import {
   describeStagedUploads,
   hashContent,
-  offerUploads,
   readUploadSource,
   sourcesFromChosenFiles,
   sourcesFromDrop,
 } from '../lib/uploads.js';
 import {
+  EMPTY_LINK,
   isCombinedLink,
   isLinkedDbId,
+  isSameLink,
   linkedDatabaseUrl,
+  onLinkWritten,
   openStartPage,
+  pushLink,
   readLink,
   rewriteOldLink,
-  writeLinkCompareDialog,
   writeLinkDatabase,
   writeLinkDatabases,
   writeLinkFilter,
   writeLinkSession,
 } from '../lib/urlState.js';
 import { FILTER_INPUT_DEBOUNCE_MS, settleWithConcurrency } from '../lib/utils.js';
+import { NOTHING_COMPARED, createCompareTool, openedByLink } from './compareTool.js';
 import {
   selectChoice,
   selectEffectiveDefaultFilter,
   selectInspection,
   selectInspectionKeyBase,
   selectIsCombined,
-  selectIsComparing,
 } from './selectors.js';
 
 // How many databases chosen together are fetched at the same time.
 const SELECTION_FETCH_CONCURRENCY = 6;
-
-// Loaded databases that are not compared, nor being chosen to be.
-const NOT_COMPARING = Object.freeze({ compare: null, compareDialog: null });
-
-// The URLs a loaded source was reached through, to detect lists that link back to themselves.
-function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
-  return new Set(
-    [
-      ...visitedUrls,
-      normalizeComparableUrl(requestedUrl),
-      normalizeComparableUrl(getLoadedSourceUrl(loadedSource)),
-    ].filter(Boolean),
-  );
-}
 
 // What a question to the user answers when it is dismissed (Escape, or a click outside it).
 function dismissAnswer(prompt) {
@@ -104,34 +94,42 @@ function dismissAnswer(prompt) {
   }
 }
 
+// What the inspector holds on the start page.
+const NOTHING_INSPECTED = Object.freeze({
+  // The URL box of the Fetch card.
+  databaseUrl: '',
+  loadingMessage: '',
+  addingMessage: '',
+  errorMessage: '',
+  // The loaded databases, each with the default filters its source contributed (its list entry
+  // and the list's [mister] section).
+  databases: [],
+  filterInput: '',
+  debouncedFilterInput: '',
+  // While several databases are combined: their shared ([mister]) filter and their own filters.
+  combinedFilters: NO_COMBINED_FILTERS,
+  debouncedCombinedFilters: NO_COMBINED_FILTERS,
+  // A database list, or uploaded files, whose databases are being chosen.
+  iniSource: null,
+  uploadChoice: null,
+  choicePickerOpen: false,
+  // Files and folders chosen or dropped, waiting in the Upload card to be opened (see addUploads).
+  uploads: [],
+  catalogModalOpen: false,
+});
+
 function initialState() {
+  const link = readLink();
   return {
-    // The URL box of the Fetch card.
-    databaseUrl: linkedDatabaseUrl(readLink()),
-    loadingMessage: '',
-    addingMessage: '',
-    errorMessage: '',
-    // The loaded databases, each with the default filters its source contributed (its list entry
-    // and the list's [mister] section).
-    databases: [],
-    filterInput: '',
-    debouncedFilterInput: '',
-    // While several databases are combined: their shared ([mister]) filter and their own filters.
-    combinedFilters: NO_COMBINED_FILTERS,
-    debouncedCombinedFilters: NO_COMBINED_FILTERS,
-    // What the page shows of the loaded databases when they are compared rather than combined:
-    // 'differences' or 'all'. Their FILTER is the shared one of combinedFilters.
-    compare: null,
-    // The dialog that chooses the databases to compare, while it is open (a CompareDialog, see
-    // compareDialog.js).
-    compareDialog: null,
-    // A database list, or uploaded files, whose databases are being chosen.
-    iniSource: null,
-    uploadChoice: null,
-    choicePickerOpen: false,
-    // Files and folders chosen or dropped, waiting in the Upload card to be opened (see addUploads).
-    uploads: [],
-    catalogModalOpen: false,
+    // The tool the page shows, 'inspect' or 'compare'. Each keeps what it holds while the other shows.
+    tool: link.compare ? 'compare' : 'inspect',
+    // How many times an action showed something new in a tool, which starts at the top of the page. (The
+    // switch, Back and Forward return to where the page was.)
+    arrivals: 0,
+    ...NOTHING_INSPECTED,
+    databaseUrl: linkedDatabaseUrl(link),
+    // What Compare holds (see compareTool.js).
+    compare: openedByLink(link),
     customCatalogOptions: [],
     runtimeCatalog: { entries: [], status: 'loading', error: '' },
     // The question waiting for an answer: { kind: 'loadMode' | 'filterOverride' | 'replaceLoaded' |
@@ -144,28 +142,32 @@ function initialState() {
 // its URL, and the questions asked along the way. The React view renders the state and forwards
 // user actions; tests drive the same actions without a browser.
 //
+// The page has two tools, and shows one at a time: the inspector, whose flows are here, and Compare
+// (compareTool.js). Each holds databases, loads and a link of its own: the page's link is that of
+// the tool it shows, and the other's comes back with it (see showTool).
+//
 // The view follows the state through `subscribe` and reports each render it commits: `commit(state)`
 // when the render lands (a layout effect) and `runReactions(state)` with its effects (a passive
 // effect). Reactions run there, as the view's effects did, so their changes render together with
 // the view's own.
 //
-// A user action starts from the last committed render, its `ctx` ({ databases, compare, filterInput,
-// combinedFilters, runtimeEntries, databaseUrl }), as the view's handlers read the render that
-// created them; back/forward navigation and shared links start from the first one, INITIAL_CTX (an
-// empty FILTER and catalog). What an action reads after it waited (the databases it combines with,
-// FILTER) comes from `refs`, which follow the renders with the effects and which showing databases
-// updates at once.
+// A user action of the inspector starts from the last committed render, its `ctx` ({ databases,
+// filterInput, combinedFilters, runtimeEntries, databaseUrl }), as the view's handlers read the
+// render that created them; back/forward navigation and shared links start from the first one,
+// INITIAL_CTX (an empty FILTER and catalog). What an action reads after it waited (the databases it
+// combines with, FILTER) comes from `refs`, which follow the renders with the effects and which
+// showing databases updates at once.
 //
-// Loads have a mode: 'replace' shows what they open instead of the loaded databases, 'add' combines
-// it with them, and 'compare' compares it with them. What was opened last decides what the page
-// shows, however long what was opened before it takes to arrive (see startLoad).
+// Loads have a mode: 'replace' shows what they open instead of the loaded databases, and 'add'
+// combines it with them. What was opened last decides what a tool shows, however long what was
+// opened before it takes to arrive (see startLoad).
 export function createAppModel() {
   rewriteOldLink();
   let state = initialState();
   let committed = state;
   const INITIAL_CTX = Object.freeze({
+    tool: 'inspect',
     databases: state.databases,
-    compare: state.compare,
     filterInput: state.filterInput,
     combinedFilters: state.combinedFilters,
     runtimeEntries: state.runtimeCatalog.entries,
@@ -184,17 +186,34 @@ export function createAppModel() {
   const uploadedFiles = new Map();
   let pendingPrompt = null;
   let promptCount = 0;
-  // The number of the last load that replaced what the page shows (see startLoad).
-  let lastLoad = 0;
+  // The number of the last load that replaced what each tool shows (see startLoad).
+  const lastLoad = { inspect: 0, compare: 0 };
+  // What arrived for a tool while the page showed the other one (see onceShown).
+  const arrived = { inspect: [], compare: [] };
+  // The last link of each tool: the page's, for the one it shows.
+  /** @type {Record<'inspect' | 'compare', import('../lib/urlState.js').Link>} */
+  const links = { inspect: EMPTY_LINK, compare: { ...EMPTY_LINK, compare: 'differences' }, [state.tool]: readLink() };
   // The runtime catalog's load, once started.
   let runtimeCatalogLoad = null;
   // The last upload's number, and whether uploads are being read.
   let uploadCount = 0;
   let readingUploads = false;
-  // The last number of a database in the Compare dialog.
-  let compareItemCount = 0;
   let started = false;
   let connected = false;
+  const compare = createCompareTool({
+    getState,
+    setState,
+    showTool,
+    endLoads,
+    whenRead,
+    whenShown,
+    showFromTop,
+    addToCatalog: (loadedSource) => registerSourceInCatalog(makeCtx(), loadedSource),
+    readEntry: readSelectedEntry,
+    readLinked: readLinkedDatabase,
+    readFile: readUploadedFile,
+    nameUpload: (url) => uploadedFiles.get(url)?.label,
+  });
 
   function getState() {
     return state;
@@ -228,13 +247,18 @@ export function createAppModel() {
 
   function makeCtx() {
     return {
+      tool: 'inspect',
       databases: committed.databases,
-      compare: committed.compare,
       filterInput: committed.filterInput,
       combinedFilters: committed.combinedFilters,
       runtimeEntries: committed.runtimeCatalog.entries,
       databaseUrl: committed.databaseUrl,
     };
+  }
+
+  // What the inspector has loaded, with its FILTER, for Compare to start with.
+  function loadedInInspector() {
+    return { databases: refs.databases, filterInput: refs.filterInput, combinedFilters: refs.combinedFilters };
   }
 
   function updateFilterSync(event) {
@@ -246,7 +270,7 @@ export function createAppModel() {
   // Reactions run after each committed render, as the view's effects did: in order, each only when
   // its dependencies changed, reading that render's state. Their changes render next. `refs` follow
   // the renders; FILTER reacts to a new source and settles after a pause; and the address follows
-  // FILTER and the combined or compared databases.
+  // FILTER and the combined or compared databases of the tool the page shows.
   const reactions = [
     { deps: (s) => [selectInspection(s)], run: (s) => void (refs.inspection = selectInspection(s)) },
     { deps: (s) => [s.databases], run: (s) => void (refs.databases = s.databases) },
@@ -256,7 +280,7 @@ export function createAppModel() {
       // A new source (or a new default filter) resets FILTER.
       deps: (s) => [selectEffectiveDefaultFilter(s), selectInspectionKeyBase(s)],
       run: (s) => {
-        const linkFilter = readLink().filter;
+        const linkFilter = links.inspect.filter;
         const filterToApply = updateFilterSync({
           type: 'sourceChanged',
           hasInspection: Boolean(selectInspection(s)),
@@ -293,10 +317,10 @@ export function createAppModel() {
     },
     { deps: (s) => [s.iniSource], run: (s) => void (refs.iniSource = s.iniSource) },
     {
-      deps: (s) => [selectEffectiveDefaultFilter(s), selectInspection(s), s.debouncedFilterInput],
+      deps: (s) => [selectEffectiveDefaultFilter(s), selectInspection(s), s.debouncedFilterInput, s.tool],
       run: (s) => {
         const inspection = selectInspection(s);
-        if (!inspection || !filterSync.urlWritesEnabled) {
+        if (state.tool !== 'inspect' || !inspection || !filterSync.urlWritesEnabled) {
           return;
         }
 
@@ -322,12 +346,31 @@ export function createAppModel() {
       },
     },
     {
-      deps: (s) => [s.compare, selectIsCombined(s), s.databases, s.debouncedCombinedFilters],
+      deps: (s) => [selectIsCombined(s), s.databases, s.debouncedCombinedFilters, s.tool],
       run: (s) => {
-        if (selectIsComparing(s)) {
-          writeLinkSession(buildComparisonLink(s.databases, s.debouncedCombinedFilters, s.compare));
-        } else if (selectIsCombined(s)) {
+        if (state.tool === 'inspect' && selectIsCombined(s)) {
           writeLinkSession(buildCombinedLink(s.databases, s.debouncedCombinedFilters));
+        }
+      },
+    },
+    {
+      deps: (s) => [s.compare.filters, s.compare.debouncedFilters],
+      run: ({ compare: { filters, debouncedFilters } }) => {
+        if (filters === debouncedFilters) {
+          return undefined;
+        }
+
+        const timeoutId = window.setTimeout(() => {
+          setState((current) => ({ compare: { ...current.compare, debouncedFilters: filters } }));
+        }, FILTER_INPUT_DEBOUNCE_MS);
+        return () => window.clearTimeout(timeoutId);
+      },
+    },
+    {
+      deps: (s) => [s.compare.databases, s.compare.debouncedFilters, s.compare.show, s.tool],
+      run: ({ compare: { databases, debouncedFilters, show } }) => {
+        if (state.tool === 'compare' && databases.length) {
+          writeLinkSession(buildComparisonLink(databases, debouncedFilters, show));
         }
       },
     },
@@ -390,21 +433,37 @@ export function createAppModel() {
     }
   }
 
-  // Clear asks first, then opens the start page afresh, which leaves nothing of the loaded
-  // databases behind.
+  // Clear asks first, then clears the tool the page shows. For the inspector, it opens the start page
+  // afresh, which leaves nothing behind, unless that would lose what Compare holds of its own.
   function clearDatabases() {
     ask({ kind: 'clearDatabases' }, (confirmed) => {
-      if (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+
+      if (state.tool === 'compare') {
+        compare.clear();
+      } else if (compare.hasItsOwn()) {
+        clearInspector();
+      } else {
         openStartPage();
       }
     });
   }
 
-  // Escape closes the pickers and the Compare dialog, and dismisses the question.
+  // The start page without loading it again.
+  function clearInspector() {
+    endLoads('inspect');
+    setState(NOTHING_INSPECTED);
+    pushLink(EMPTY_LINK);
+    showFromTop();
+  }
+
+  // Escape closes the pickers and the chooser over a comparison, and dismisses the question.
   function escape() {
     setState({ catalogModalOpen: false });
     closeChoicePicker();
-    closeCompareDialog();
+    compare.closeAdding();
     dismissPrompt();
   }
 
@@ -414,43 +473,139 @@ export function createAppModel() {
     setState((current) => (current.uploadChoice ? { choicePickerOpen: false, uploadChoice: null } : { choicePickerOpen: false }));
   }
 
-  // Ends the loads in progress, when something else decides what the page shows from now on: what they
-  // wait for never arrives (see whenRead). With them go their messages, the question about them, and
-  // the FILTER they kept for what they opened.
-  function endLoads() {
-    lastLoad += 1;
-    pendingPrompt = null;
-    updateFilterSync({ type: 'preserveFilter', filter: null });
-    setState({ loadingMessage: '', addingMessage: '', prompt: null });
-  }
-
-  // Starts a load, and returns its ctx, which says which one it is. In place of what the page shows,
-  // it ends those in progress; adding to it ends none, so several databases can be added at once.
-  function startLoad(actionCtx, mode = 'replace') {
-    if (mode === 'replace') {
-      endLoads();
+  /**
+   * Goes to the other tool, whose link takes the place of the page's in a new history entry. It is as it
+   * was left, or starts from its top `afresh`, with a link that names nothing yet, for what it is
+   * about to show.
+   * @param {'inspect' | 'compare'} tool
+   * @param {{ afresh?: boolean }} [options]
+   */
+  function showTool(tool, { afresh = false } = {}) {
+    if (tool === state.tool) {
+      return;
     }
 
-    return { ...actionCtx, load: lastLoad };
+    leaveTool();
+    setState({ tool });
+    const { detailed } = links[tool];
+    pushLink(afresh ? { compare: tool === 'compare' ? 'differences' : null, detailed } : links[tool]);
+    if (afresh) {
+      showFromTop();
+    }
+    landArrived();
+  }
+
+  // The tool the page shows gives way to the other: its pickers close, and a question goes without an
+  // answer, so what it was about does not open.
+  function leaveTool() {
+    if (state.prompt) {
+      endLoads(state.tool);
+      if (state.tool === 'inspect' && !state.databases.length) {
+        links.inspect = EMPTY_LINK;
+      }
+    }
+    escape();
+  }
+
+  // An action shows something new, from the top of the page.
+  function showFromTop() {
+    setState(({ arrivals }) => ({ arrivals: arrivals + 1 }));
+  }
+
+  // What a tool reads arrives only while the page shows it, since it can change the page's link, which
+  // is then its own: `land` waits for that.
+  function onceShown(tool, land) {
+    if (state.tool === tool) {
+      land();
+    } else {
+      arrived[tool].push(land);
+    }
+  }
+
+  // Lets in what arrived for the tool the page shows now, once whatever brought the page here is done,
+  // since it may end the loads that were waiting.
+  function landArrived() {
+    queueMicrotask(() => {
+      for (const land of arrived[state.tool].splice(0)) {
+        land();
+      }
+    });
+  }
+
+  // Settles as `reading` does, when `gate` lets it.
+  function settleThrough(gate, reading) {
+    return new Promise((resolve, reject) => {
+      reading.then(
+        (value) => gate(() => resolve(value)),
+        (error) => gate(() => reject(error)),
+      );
+    });
+  }
+
+  function whenShown(tool, reading) {
+    return settleThrough((settle) => onceShown(tool, settle), reading);
+  }
+
+  // Ends the loads of a tool in progress, when something else decides what it shows from now on: what
+  // they wait for never arrives (see unlessEnded). With them go their messages, the question about
+  // them, and the FILTER they kept for what they opened.
+  function endLoads(tool) {
+    lastLoad[tool] += 1;
+    pendingPrompt = null;
+    setState({ prompt: null });
+    showLoading(tool, '');
+    if (tool === 'inspect') {
+      updateFilterSync({ type: 'preserveFilter', filter: null });
+      setState({ addingMessage: '' });
+    }
+  }
+
+  // What a tool says while nothing it can show has arrived.
+  function showLoading(tool, loadingMessage) {
+    if (tool === 'inspect') {
+      setState({ loadingMessage });
+    } else {
+      setState(({ compare: held }) => (held.loadingMessage === loadingMessage ? {} : { compare: { ...held, loadingMessage } }));
+    }
+  }
+
+  // Starts a load, and returns its ctx, which says which one it is, and of which tool. In place of what
+  // the tool shows, it ends those in progress; adding to it ends none, so several databases can be added
+  // at once.
+  function startLoad(actionCtx, mode = 'replace') {
+    if (mode === 'replace') {
+      endLoads(actionCtx.tool);
+    }
+
+    return { ...actionCtx, load: lastLoad[actionCtx.tool] };
   }
 
   // Waits for what a load reads, unless the load ends meanwhile: then it stops here for good, like a
   // question that never gets an answer.
+  function unlessEnded(ctx, reading) {
+    return settleThrough((settle) => {
+      if (ctx.load === lastLoad[ctx.tool]) {
+        settle();
+      }
+    }, reading);
+  }
+
+  // Waits for what a load reads, unless it ends meanwhile, and until the page shows its tool.
   function whenRead(ctx, reading) {
-    return new Promise((resolve, reject) => {
-      const unlessEnded = (settle) => (result) => {
-        if (ctx.load === lastLoad) {
-          settle(result);
-        }
-      };
-      reading.then(unlessEnded(resolve), unlessEnded(reject));
-    });
+    return settleThrough(
+      (settle) =>
+        onceShown(ctx.tool, () => {
+          if (ctx.load === lastLoad[ctx.tool]) {
+            settle();
+          }
+        }),
+      reading,
+    );
   }
 
   function clearLoadedSource() {
     setState({
       databases: [],
-      ...NOT_COMPARING,
       iniSource: null,
       uploadChoice: null,
       combinedFilters: NO_COMBINED_FILTERS,
@@ -489,16 +644,14 @@ export function createAppModel() {
     });
   }
 
-  // Loads started by the user: when databases are already loaded, first ask whether to combine or
-  // compare them.
+  // Loads started by the user: when databases are already loaded, first ask whether to combine them.
   function requestLoad(ctx, start, incomingCount = 1) {
     if (!ctx.databases.length) {
       start('replace');
       return;
     }
 
-    const canCompare = canCompareCount(ctx.databases.length + incomingCount);
-    ask({ kind: 'loadMode', incomingCount, canCombine: !selectIsComparing(ctx), canCompare }, (mode) => {
+    ask({ kind: 'loadMode', incomingCount }, (mode) => {
       if (mode) {
         start(mode);
       }
@@ -506,7 +659,8 @@ export function createAppModel() {
   }
 
   // Asks which databases being combined should replace the loaded ones with their db_id (see
-  // findLoadedDbIdConflicts). Resolves to the db_ids to replace, or null when cancelled.
+  // findLoadedDbIdConflicts). Resolves to the db_ids to replace, to null when cancelled, or to
+  // 'compare': the only one is to be compared with the loaded one instead.
   function askToReplaceLoaded(conflicts) {
     return new Promise((resolve) => ask({ kind: 'replaceLoaded', conflicts }, resolve));
   }
@@ -653,7 +807,7 @@ export function createAppModel() {
     showUploadChoice(choice);
     if (!ctx.databases.length) {
       // Uploads cannot be shared, so the address no longer names a database, not even one on its way.
-      endLoads();
+      endLoads('inspect');
       setState({ databaseUrl: '' });
       writeLinkDatabase('', { pushHistory: true });
     }
@@ -662,7 +816,7 @@ export function createAppModel() {
   // With databases loaded, a new source is read before anything is asked: a list with several
   // entries opens its picker, and anything else asks whether to combine before `open` runs. The only
   // loaded database, read again from its URL, cannot be combined with itself: it opens to be
-  // combined, which asks whether to reload it. (The Compare dialog compares it with what it was.)
+  // combined, which asks whether to reload it, or to compare it with what it was.
   async function readSourceThenAsk(actionCtx, message, read, open) {
     const ctx = startLoad(actionCtx, 'add');
     setState({ addingMessage: message, errorMessage: '' });
@@ -695,11 +849,15 @@ export function createAppModel() {
   }
 
   // Adds a database to the loaded ones. When one with its db_id is loaded, the user chooses which
-  // of the two stays.
+  // of the two stays, or to compare them.
   async function addDatabase(inspection, filterDefaults) {
     const item = { inspection, filterDefaults };
     const conflicts = findLoadedDbIdConflicts(refs.databases, [item]);
     const replaceDbIds = conflicts.length ? await askToReplaceLoaded(conflicts) : new Set();
+    if (replaceDbIds === 'compare') {
+      compareConflict(loadedInInspector(), conflicts[0]);
+      return;
+    }
     if (conflicts.length && !replaceDbIds?.size) {
       return;
     }
@@ -725,39 +883,9 @@ export function createAppModel() {
     showSingleDatabase(session.databases[0], { filter, preserveFilter: true });
   }
 
-  // Compares databases with the loaded ones, which come first.
-  function compareWithLoaded(items) {
-    const databases = [...refs.databases, ...items];
-    if (databases.length > MAX_COMPARED_DATABASES) {
-      setState({ errorMessage: tooManyComparedMessage(items.map(({ inspection }) => inspection.source.sourceLabel)) });
-      return;
-    }
-
-    const loaded = { databases: refs.databases, filterInput: refs.filterInput, combinedFilters: refs.combinedFilters };
-    showComparison(databases, startComparisonFilters(loaded, items));
-  }
-
-  function tooManyComparedMessage(names) {
-    return `Only ${countInWords(MAX_COMPARED_DATABASES)} databases can be compared at a time, so ${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} not opened.`;
-  }
-
-  /**
-   * Shows databases compared with each other (see compare.js), or alone when there is only one.
-   * @param {any[]} databases
-   * @param {any} filters
-   * @param {{ show?: import('../lib/compare.js').CompareMode, pushHistory?: boolean }} [options]
-   */
-  function showComparison(databases, filters, { show = 'differences', pushHistory = true } = {}) {
-    if (databases.length < 2) {
-      const { value } = filters.shared;
-      showSingleDatabase(databases[0], { filter: value.trim() ? value : null, preserveFilter: true });
-      return;
-    }
-
-    refs.databases = databases;
-    refs.combinedFilters = filters;
-    setState({ databases, compare: show, compareDialog: null, combinedFilters: filters, debouncedCombinedFilters: filters });
-    writeLinkSession(buildComparisonLink(databases, filters, show), { pushHistory });
+  // Compares a loaded database, which stays, with the one that has its db_id.
+  function compareConflict(loaded, conflict) {
+    compare.compareTwo(loaded, [conflict.loaded, conflict.incoming]);
   }
 
   // Shows one database, with `filter` as its FILTER (or its default filter when null).
@@ -769,7 +897,6 @@ export function createAppModel() {
     refs.combinedFilters = NO_COMBINED_FILTERS;
     setState({
       databases: [database],
-      ...NOT_COMPARING,
       combinedFilters: NO_COMBINED_FILTERS,
       debouncedCombinedFilters: NO_COMBINED_FILTERS,
       databaseUrl: sharedUrl,
@@ -781,40 +908,20 @@ export function createAppModel() {
   function showCombinedSession({ databases, filters }, { pushHistory = false } = {}) {
     refs.databases = databases;
     refs.combinedFilters = filters;
-    setState({ databases, ...NOT_COMPARING, combinedFilters: filters, debouncedCombinedFilters: filters });
+    setState({ databases, combinedFilters: filters, debouncedCombinedFilters: filters });
     writeLinkSession(buildCombinedLink(databases, filters), { pushHistory });
   }
 
   // Opens the several databases of the page's link (a shared link, or back/forward navigation),
-  // combined or compared. Own filters go to the loaded databases with their db_id.
-  async function loadLinkedSession(ctx, { databases: named, compare, filter: sharedFilter, overrides }) {
-    // Compared databases can share a db_id, and are as many as the page compares.
-    const requested = compare ? named.slice(0, MAX_COMPARED_DATABASES) : named;
-    const left = named.slice(requested.length);
-    const count = requested.length === 1 ? '1 database' : `${requested.length} databases`;
-    setState({ loadingMessage: `Fetching ${count}...`, errorMessage: '' });
+  // combined. Own filters go to the loaded databases with their db_id.
+  async function loadLinkedSession(ctx, { databases: requested, filter, overrides }) {
+    setState({ loadingMessage: `Fetching ${countOf(requested.length, 'database')}...`, errorMessage: '' });
     clearLoadedSource();
 
     const results = await whenRead(ctx, Promise.allSettled(requested.map((url) => readLinkedDatabase(url))));
-    const loaded = [];
-    const errors = left.length ? [tooManyComparedMessage(left)] : [];
-    results.forEach((result, index) => {
-      const url = requested[index];
-      if (result.status === 'rejected') {
-        errors.push(result.reason?.message || `Could not load ${url}.`);
-      } else if (result.value.kind !== 'database') {
-        errors.push(`${url} is a database list. Open it alone to choose one of its databases.`);
-      } else if (!compare && loaded.some(({ inspection }) => inspection.overview.dbId === result.value.inspection.overview.dbId)) {
-        errors.push(
-          `A database with db_id ${result.value.inspection.overview.dbId} is already loaded, so ${url} was not combined.`,
-        );
-      } else {
-        loaded.push({ loadedSource: result.value, inspection: result.value.inspection });
-      }
-    });
-
+    const { loaded, errors } = collectLinkedDatabases(requested, results, { distinct: true });
     setState({ loadingMessage: '', errorMessage: errors.join(' ') });
-    for (const { loadedSource } of loaded) {
+    for (const loadedSource of loaded) {
       registerSourceInCatalog(ctx, loadedSource);
     }
 
@@ -822,52 +929,34 @@ export function createAppModel() {
       return;
     }
 
-    const filters = {
-      shared: sharedFilter,
-      overrides: Object.fromEntries(
-        loaded
-          .map(({ inspection }) => inspection.overview.dbId)
-          .filter((dbId) => Object.hasOwn(overrides, dbId))
-          .map((dbId) => [dbId, overrides[dbId]]),
-      ),
-    };
-    const next = loaded.map(({ inspection }) => ({ inspection, filterDefaults: NO_FILTER_DEFAULTS }));
-    if (next.length === 1) {
+    const filters = filtersOf({ shared: filter, overrides }, loaded);
+    const databases = loaded.map(({ inspection }) => ({ inspection, filterDefaults: NO_FILTER_DEFAULTS }));
+    if (databases.length === 1) {
       // Only one of them loaded: show it alone, with the filter it had among the others.
-      const [{ inspection }] = next;
+      const [{ inspection }] = databases;
       updateFilterSync({
         type: 'preserveFilter',
         filter: resolveDownloaderFilter(downloaderFilterInputs(filters, inspection)),
       });
-      setState({ databases: next, databaseUrl: inspection.source.sourceLabel });
+      setState({ databases, databaseUrl: inspection.source.sourceLabel });
       writeLinkDatabase(inspection.source.sourceLabel, { preserveFilter: false });
       return;
     }
 
-    if (compare) {
-      showComparison(next, filters, { show: compare, pushHistory: false });
-    } else {
-      showCombinedSession({ databases: next, filters });
-    }
+    showCombinedSession({ databases, filters });
   }
 
-  // Opens databases chosen together in a picker: alone, replacing the loaded ones, or combined or
-  // compared with them. Databases opened alone share the chosen [mister] filter, or else the current
-  // FILTER, and keep their list section's filter as their own. With `compare`, they are compared with
-  // each other instead of combined, under the chosen [mister] filter or the FILTER the user typed.
-  async function loadDatabaseSelection(actionCtx, entries, mode, { misterFilter = null, compare = false } = {}) {
+  // Opens databases chosen together in a picker: alone, replacing the loaded ones, or combined with
+  // them. Databases opened alone share the chosen [mister] filter, or else the current FILTER, and
+  // keep their list section's filter as their own.
+  async function loadDatabaseSelection(actionCtx, entries, mode, { misterFilter = null } = {}) {
     const ctx = startLoad(actionCtx, mode);
     const adding = mode !== 'replace';
     const filterValue = currentFilterValue(ctx);
     const currentFilter = String(filterValue).trim() ? filterValue : null;
     const loadedKeys = findLoadedKeys(entries, ctx.databases);
     // Combining leaves out the selected databases that are already loaded.
-    const pending =
-      mode === 'compare'
-        ? entriesToCompare(entries, ctx.databases)
-        : adding
-          ? entries.filter((entry) => !loadedKeys.has(entry.key))
-          : entries;
+    const pending = adding ? entries.filter((entry) => !loadedKeys.has(entry.key)) : entries;
     const showProgress = (message) => setState(adding ? { addingMessage: message } : { loadingMessage: message });
     setState({ errorMessage: '' });
     if (adding) {
@@ -880,14 +969,18 @@ export function createAppModel() {
       return;
     }
 
-    const fetching = `Fetching ${pending.length === 1 ? '1 database' : `${pending.length} databases`}...`;
+    const fetching = `Fetching ${countOf(pending.length, 'database')}...`;
     showProgress(fetching);
-    // Waiting for each one, a load that ends reads no more of them.
-    const results = await settleWithConcurrency(
-      pending,
-      SELECTION_FETCH_CONCURRENCY,
-      (entry) => whenRead(ctx, readSelectedEntry(entry)),
-      (settled) => showProgress(`${fetching} ${settled} of ${pending.length} done.`),
+    // Waiting for each one, a load that ends reads no more of them. They are all read even while the
+    // page shows Compare, and open once it is back.
+    const results = await whenRead(
+      ctx,
+      settleWithConcurrency(
+        pending,
+        SELECTION_FETCH_CONCURRENCY,
+        (entry) => unlessEnded(ctx, readSelectedEntry(entry)),
+        (settled) => showProgress(`${fetching} ${settled} of ${pending.length} done.`),
+      ),
     );
 
     const { loaded, errors } = collectSelectedDatabases(pending, results);
@@ -904,33 +997,11 @@ export function createAppModel() {
       });
     }
 
-    const duplicateError = ({ inspection: { overview, source } }) =>
-      `Another selected database has the db_id ${overview.dbId}, so ${source.sourceLabel} was not opened.`;
-    if (mode === 'compare') {
-      showProgress('');
-      setState({ errorMessage: errors.join(' ') });
-      if (items.length) {
-        compareWithLoaded(items.map(({ inspection, filterDefaults }) => ({ inspection, filterDefaults })));
-      }
-      return;
-    }
-
-    if (compare && items.length > 1) {
-      showProgress('');
-      setState({ errorMessage: errors.join(' ') });
-      const shared = misterFilter === null ? startComparisonFilters(ctx).shared : { isSet: true, value: misterFilter };
-      showComparison(
-        items.map(({ inspection, filterDefaults }) => ({ inspection, filterDefaults })),
-        startSession(items, shared).filters,
-      );
-      return;
-    }
-
     if (!adding) {
       showProgress('');
       const sharedFilter = misterFilter ?? currentFilter;
       const session = startSession(items, sharedFilter !== null ? { isSet: true, value: sharedFilter } : UNSET_FILTER);
-      setState({ errorMessage: [...errors, ...session.rejected.map(duplicateError)].join(' ') });
+      setState({ errorMessage: [...errors, ...session.rejected.map(duplicateMessage)].join(' ') });
       if (session.databases.length === 1) {
         showSingleDatabase(session.databases[0], {
           filter: misterFilter === null ? currentFilter : null,
@@ -942,11 +1013,21 @@ export function createAppModel() {
       return;
     }
 
-    // Loaded databases with the db_id of a new one stay unless the user replaces them.
-    const conflicts = findLoadedDbIdConflicts(refs.databases, items);
-    const replaceDbIds = conflicts.length ? await askToReplaceLoaded(conflicts) : new Set();
-    showProgress('');
-    if (replaceDbIds === null) {
+    await combineWithLoaded(items, errors);
+  }
+
+  function duplicateMessage({ inspection: { overview, source } }) {
+    return `Another selected database has the db_id ${overview.dbId}, so ${source.sourceLabel} was not opened.`;
+  }
+
+  // Combines databases with the loaded ones. Loaded databases with the db_id of a new one stay, unless
+  // the user replaces them.
+  async function combineWithLoaded(items, errors = []) {
+    const loaded = loadedInInspector();
+    const conflicts = findLoadedDbIdConflicts(loaded.databases, items);
+    const answer = conflicts.length ? await askToReplaceLoaded(conflicts) : new Set();
+    setState({ addingMessage: '' });
+    if (answer === null) {
       return;
     }
 
@@ -955,15 +1036,47 @@ export function createAppModel() {
       { databases: current, filters: refs.combinedFilters },
       items,
       refs.filterInput,
-      replaceDbIds,
+      answer === 'compare' ? new Set() : answer,
     );
     // A loaded database the user chose to keep is no error.
     const conflictItems = new Set(conflicts.map(({ incoming }) => incoming));
     setState({
-      errorMessage: [...errors, ...session.rejected.filter((item) => !conflictItems.has(item)).map(duplicateError)].join(' '),
+      errorMessage: [...errors, ...session.rejected.filter((item) => !conflictItems.has(item)).map(duplicateMessage)].join(' '),
     });
     if (session.databases.length !== current.length || session.databases.some((database, index) => database !== current[index])) {
       showAddedSession(session);
+    }
+    if (answer === 'compare') {
+      compareConflict(loaded, conflicts[0]);
+    }
+  }
+
+  // Combine, in Compare: the inspector shows the compared databases together, under their FILTER and
+  // the own filters they had, or adds them to the ones it has loaded. Databases with the same db_id
+  // cannot be combined.
+  function combineCompared() {
+    const { databases, filters } = committed.compare;
+    if (!databases.length || !haveDistinctDbIds(databases)) {
+      return;
+    }
+
+    const combine = (mode) => {
+      if (mode === 'add') {
+        showTool('inspect');
+        showFromTop();
+        void combineWithLoaded(databases.map((database) => withOwnFilter(database, filters)));
+      } else if (mode) {
+        showTool('inspect', { afresh: true });
+        endLoads('inspect');
+        clearLoadedSource();
+        setState({ errorMessage: '' });
+        showCombinedSession({ databases, filters: filtersOf(filters, databases) });
+      }
+    };
+    if (databasesIncludeLoaded(databases, refs.databases)) {
+      combine('replace');
+    } else {
+      ask({ kind: 'loadMode', incomingCount: databases.length, compared: true }, combine);
     }
   }
 
@@ -1030,18 +1143,14 @@ export function createAppModel() {
     }
 
     if (loadedSource.kind === 'database' && adding) {
-      if (mode === 'compare') {
-        compareWithLoaded([{ inspection: loadedSource.inspection, filterDefaults }]);
-      } else {
-        void addDatabase(loadedSource.inspection, filterDefaults);
-      }
+      void addDatabase(loadedSource.inspection, filterDefaults);
       clearChoice();
       setState({ choicePickerOpen: false, catalogModalOpen: false });
       return;
     }
 
     if (loadedSource.kind === 'database') {
-      setState({ databases: [{ inspection: loadedSource.inspection, filterDefaults }], compareDialog: null });
+      setState({ databases: [{ inspection: loadedSource.inspection, filterDefaults }] });
       clearChoice();
       setState({ choicePickerOpen: false, catalogModalOpen: false });
 
@@ -1113,7 +1222,7 @@ export function createAppModel() {
       return;
     }
 
-    setState({ databases: [], ...NOT_COMPARING });
+    setState({ databases: [] });
     showListChoice(loadedSource);
 
     if (origin === 'upload') {
@@ -1153,7 +1262,7 @@ export function createAppModel() {
     return url;
   }
 
-  // Opens one uploaded database file, alone, or combined or compared with the loaded databases.
+  // Opens one uploaded database file, alone or combined with the loaded databases.
   async function openLocalDatabase(actionCtx, { file, origin }, mode, misterFilter = null) {
     const ctx = startLoad(actionCtx, mode);
     const adding = mode !== 'replace';
@@ -1261,9 +1370,7 @@ export function createAppModel() {
     }
 
     try {
-      // A loaded URL compared with itself is fetched afresh, so the browser's cached copy will not do.
-      const reload = mode === 'compare' && isLoadedUrl(ctx.databases, requestedUrl);
-      const loadedSource = await whenRead(ctx, loadDatabaseSourceUrl(requestedUrl, { reload }));
+      const loadedSource = await whenRead(ctx, loadDatabaseSourceUrl(requestedUrl));
       await handleLoadedSource(ctx, loadedSource, {
         origin: 'url',
         requestedUrl,
@@ -1392,11 +1499,6 @@ export function createAppModel() {
     });
   }
 
-  // Compares databases chosen in the catalog with each other, in place of the loaded ones.
-  function openCatalogComparison(ctx, entries) {
-    void loadDatabaseSelection(ctx, entries, 'replace', { compare: true });
-  }
-
   // Uploads whose databases open leave the Upload card.
   function clearOpenedUploads(entries) {
     const offered = new Set(describeStagedUploads(state.uploads).offer.entries.map(({ key }) => key));
@@ -1423,252 +1525,15 @@ export function createAppModel() {
     });
   }
 
-  // Compares databases chosen from a database list or from uploaded files with each other, in place
-  // of the loaded ones.
-  function openChoiceComparison(ctx, entries, { misterFilter }) {
-    clearOpenedUploads(entries);
-    void loadDatabaseSelection(ctx, entries, 'replace', { misterFilter, compare: true });
+  // "Compare the two", of databases of the catalog, of a list or of files that cannot be selected
+  // together: Compare reads them, and what the inspector has loaded stays.
+  function compareSelection(entries, { misterFilter = null } = {}) {
+    void compare.compareEntries(loadedInInspector(), entries, misterFilter);
   }
 
-  // Compare, under the uploads: compares the databases found in them, without choosing any.
-  function compareUploads(ctx) {
-    const { compare, offer } = describeStagedUploads(committed.uploads);
-    if (!compare) {
-      return;
-    }
-
-    for (const list of offer.lists) {
-      registerSourceInCatalog(ctx, list);
-    }
-    const choice = buildUploadChoice(offer);
-    openChoiceComparison(ctx, choice.entries, { misterFilter: chosenMisterFilter(choice, firstMisterKey(choice)) });
-  }
-
-  // Compare, in the overview of what is loaded: databases that are combined are compared at once, and
-  // the others to compare one with, or to add to a comparison, are chosen in the Compare dialog.
-  function compareLoaded() {
-    if (selectIsCombined(committed) && canCompareCount(committed.databases.length)) {
-      showComparison(committed.databases, committed.combinedFilters);
-    } else {
-      openCompareDialog();
-    }
-  }
-
-  // The Compare dialog, with the loaded databases in the first places. While there are fewer than two,
-  // the page's link says it is open, so it can be shared, even with none.
-  function openCompareDialog() {
-    const { databases } = state;
-    if (databases.length >= MAX_COMPARED_DATABASES) {
-      return;
-    }
-
-    const items = databases.map((database) => createCompareItem({ label: database.inspection.source.sourceLabel, database }));
-    setState({ compareDialog: { items, url: '', source: null, error: '' } });
-    if (databases.length < 2) {
-      writeLinkCompareDialog(true);
-    }
-  }
-
-  // Closing it leaves the page as it was.
-  function closeCompareDialog() {
-    if (!state.compareDialog) {
-      return;
-    }
-
-    setState({ compareDialog: null });
-    if (state.databases.length < 2) {
-      writeLinkCompareDialog(false);
-    }
-  }
-
-  function updateCompareDialog(update) {
-    setState(({ compareDialog }) => (compareDialog ? { compareDialog: { ...compareDialog, ...update(compareDialog) } } : {}));
-  }
-
-  /** @returns {import('../lib/compareDialog.js').CompareItem} */
-  function createCompareItem({ label, entry = null, database = null }) {
-    compareItemCount += 1;
-    return { id: compareItemCount, label, entry, database };
-  }
-
-  // Reads a database into the dialog's next place, if one is left. What arrives once its place is gone
-  // (its database was removed, or the dialog closed) is forgotten. A list, or files, offer their
-  // databases instead. Tells whether it could be read.
-  async function readIntoCompareDialog({ label, entry = null, misterFilter = null, visitedUrls = new Set() }, read) {
-    if (state.compareDialog.items.length >= MAX_COMPARED_DATABASES) {
-      updateCompareDialog(() => ({ error: DIALOG_FULL }));
-      return false;
-    }
-
-    const item = createCompareItem({ label, entry });
-    updateCompareDialog(({ items }) => ({ items: [...items, item], error: '' }));
-    let loadedSource = null;
-    let error = '';
-    try {
-      loadedSource = await read();
-    } catch ({ message }) {
-      error = message.includes(label) ? message : `${label}: ${message}`;
-    }
-
-    const items = state.compareDialog?.items ?? [];
-    const others = items.filter(({ id }) => id !== item.id);
-    if (others.length === items.length) {
-      return false;
-    }
-
-    if (loadedSource?.kind === 'database') {
-      const { inspection } = loadedSource;
-      // A database of the catalog is there already, unless its db_id was a guess.
-      if (!entry?.dbId || entry.dbIdApproximate || inspection.source.sourceKind === 'upload') {
-        registerSourceInCatalog(makeCtx(), loadedSource);
-      }
-      const database = { inspection, filterDefaults: buildListEntryFilterDefaults(entry ?? {}, misterFilter) };
-      updateCompareDialog((dialog) => ({
-        items: dialog.items.map((other) => (other.id === item.id ? { ...item, database } : other)),
-      }));
-      return true;
-    }
-
-    // The databases not chosen yet take the empty places when there is one for each; else they are
-    // listed, to choose among them.
-    const joining = entriesToJoin(loadedSource?.entries ?? [], others);
-    if (joining.length && joining.length <= MAX_COMPARED_DATABASES - others.length) {
-      updateCompareDialog(() => ({ items: others }));
-      const visited = addVisitedUrls(visitedUrls, entry?.dbUrl, loadedSource);
-      for (const next of joining) {
-        void chooseToCompare(next, { misterFilter: loadedSource.misterFilter, visitedUrls: visited });
-      }
-      return true;
-    }
-
-    updateCompareDialog((dialog) => ({
-      items: others,
-      ...(joining.length
-        ? { source: { label, entries: loadedSource.entries, misterFilter: loadedSource.misterFilter } }
-        : { error: [dialog.error, error || `No databases found in ${label}.`].filter(Boolean).join(' ') }),
-    }));
-    return Boolean(joining.length);
-  }
-
-  // What a URL or a file holds, for the dialog: a list says which [mister] filter it sets, and joins
-  // the catalog.
-  function describeSourceToCompare(loadedSource) {
-    if (loadedSource.kind === 'database') {
-      return loadedSource;
-    }
-
-    registerSourceInCatalog(makeCtx(), loadedSource);
-    return { ...loadedSource, misterFilter: listMisterFilter(loadedSource) };
-  }
-
-  // Reads the database of an entry (of the catalog, or of a list or files offered) into the dialog. One
-  // that is there already is compared with what its URL holds now, so the browser's cached copy will
-  // not do.
-  function chooseToCompare(entry, { misterFilter = null, visitedUrls = new Set() } = {}) {
-    const url = normalizeComparableUrl(entry.dbUrl);
-    const reload = isLoadedUrl(refs.databases.concat(state.compareDialog.items.flatMap(({ database }) => database ?? [])), entry.dbUrl);
-    // An uploaded database of the catalog has the address of its file.
-    const label = entry.origin ?? uploadedFiles.get(entry.dbUrl)?.label ?? entry.dbUrl;
-    return readIntoCompareDialog({ label, entry, misterFilter, visitedUrls }, async () => {
-      if (url && visitedUrls.has(url)) {
-        throw new Error(`Detected a loop while following linked databases from ${entry.dbUrl}.`);
-      }
-      return describeSourceToCompare(await readSelectedEntry(entry, { reload }));
-    });
-  }
-
-  // An entry of the dialog's list: chosen, or taken out when it is there.
-  function toggleCompareEntry(entry) {
-    const { items, source } = state.compareDialog;
-    const chosen = findChosenItem(items, entry);
-    if (chosen) {
-      removeCompareItem(chosen.id);
-    } else {
-      void chooseToCompare(entry, { misterFilter: source?.misterFilter ?? null });
-    }
-  }
-
-  // The URL in the dialog's box, which stays there until it could be read.
-  async function addCompareUrl() {
-    const dbUrl = state.compareDialog.url.trim();
-    if (dbUrl && (await chooseToCompare({ dbUrl }))) {
-      updateCompareDialog(({ url }) => (url.trim() === dbUrl ? { url: '' } : {}));
-    }
-  }
-
-  // Files chosen in the dialog, or files and folders dropped on it. One file is opened whatever it
-  // holds, or says why it cannot be; several, and folders, offer the databases found in them.
-  function addCompareUploads(sources) {
-    if (!sources.length) {
-      return;
-    }
-
-    const label = sources.length === 1 ? sources[0].name : countOf(sources.length, 'item');
-    void readIntoCompareDialog({ label }, async () => {
-      const records = [];
-      for (const source of sources) {
-        records.push(...(await readUploadSource(source)).records);
-      }
-      if (sources.length === 1 && sources[0].kind === 'file') {
-        return describeSourceToCompare(await readUploadedFile(records[0].file));
-      }
-
-      const { entries, lists, misterOptions } = offerUploads(records);
-      for (const list of lists) {
-        registerSourceInCatalog(makeCtx(), list);
-      }
-      return { kind: 'uploads', source: { sourceLabel: label }, entries, misterFilter: misterOptions[0]?.filter ?? null };
-    });
-  }
-
-  function removeCompareItem(id) {
-    updateCompareDialog(({ items }) => ({ items: items.filter((item) => item.id !== id), error: '' }));
-  }
-
-  // Compare, in the dialog: the databases in its places, in their order, under the FILTER the user
-  // typed. Back returns to the dialog.
-  function compareChosen() {
-    const items = state.compareDialog?.items ?? [];
-    if (!describeCompareStatus(items).ready) {
-      return;
-    }
-
-    const databases = items.map(({ database }) => database);
-    const loaded = { databases: refs.databases, filterInput: refs.filterInput, combinedFilters: refs.combinedFilters };
-    const joining = databases.filter((database) => !refs.databases.includes(database));
-    endLoads();
-    clearChoice();
-    setState({ errorMessage: '' });
-    showComparison(databases, startComparisonFilters(loaded, joining), { show: state.compare ?? 'differences' });
-  }
-
-  // Combines the compared databases, under their FILTER and the own filters they had. Databases with
-  // the same db_id cannot be combined.
-  function combineCompared() {
-    const { databases, combinedFilters } = committed;
-    if (selectIsComparing(committed) && haveDistinctDbIds(databases)) {
-      showCombinedSession({ databases, filters: combinedFilters }, { pushHistory: true });
-    }
-  }
-
-  // Shows the compared databases the other way around: what was missing from the first is now extra.
-  function swapCompared() {
-    const { databases, compare, combinedFilters } = committed;
-    if (selectIsComparing(committed)) {
-      showComparison([...databases].reverse(), combinedFilters, { show: compare, pushHistory: false });
-    }
-  }
-
-  // Closes one of the compared databases: the others stay compared, or the only one left shows alone.
-  function removeCompared(index) {
-    const { databases, compare, combinedFilters } = committed;
-    if (selectIsComparing(committed)) {
-      showComparison(databases.filter((_, position) => position !== index), combinedFilters, { show: compare });
-    }
-  }
-
-  // Opens a link: the page's own, or the one Back, Forward or the address bar brought. A link ends the
-  // loads in progress, even one that names no database: the page shows what its address says.
+  // Opens a link in the tool it belongs to: the page's own, or the one Back, Forward or the address bar
+  // brought, which opens with `openInspected` in the inspector. A link ends the loads in progress, even
+  // one that names no database: the page shows what its address says.
   //
   // A link written by hand can name databases of the catalog by their db_id rather than their URL
   // (#db=jtcores). Once the catalog has loaded, each becomes the URL of the first database of the
@@ -1676,8 +1541,9 @@ export function createAppModel() {
   // the page writes links with URLs only. Then `open` opens the link, unless it changed meanwhile
   // (another link was opened, or the page opened something else). A db_id the catalog does not
   // have stays, and fails to open (missingDbIdMessage).
-  function openLink(link, open) {
-    const ctx = startLoad(INITIAL_CTX);
+  function openLink(link, openInspected) {
+    const ctx = startLoad({ ...INITIAL_CTX, tool: state.tool });
+    const open = state.tool === 'compare' ? compare.openLink : openInspected;
     const dbIds = link.databases.filter(isLinkedDbId);
     if (!dbIds.length) {
       open(ctx, link);
@@ -1688,9 +1554,12 @@ export function createAppModel() {
   }
 
   async function openLinkDbIds(ctx, link, dbIds, open) {
-    setState({ loadingMessage: `Finding ${dbIds.length === 1 ? dbIds[0] : `${dbIds.length} databases`} in the catalog...` });
+    if (ctx.tool === 'compare') {
+      setState({ compare: NOTHING_COMPARED });
+    }
+    showLoading(ctx.tool, `Finding ${dbIds.length === 1 ? dbIds[0] : `${dbIds.length} databases`} in the catalog...`);
     await whenRead(ctx, loadRuntimeCatalog());
-    setState({ loadingMessage: '' });
+    showLoading(ctx.tool, '');
     const { databases } = readLink();
     if (databases.length !== link.databases.length || databases.some((value, index) => value !== link.databases[index])) {
       return;
@@ -1720,9 +1589,8 @@ export function createAppModel() {
     return loadDatabaseSourceUrl(url);
   }
 
-  // Opens the database a link shows alone and, once it is loaded, with `compare`, the dialog that
-  // chooses what to compare it with, unless it was opened and closed meanwhile.
-  async function loadLinkedDatabase(ctx, url, compare) {
+  // Opens the database a link shows alone.
+  function loadLinkedDatabase(ctx, url) {
     if (isLinkedDbId(url)) {
       // As a database that cannot be loaded.
       clearLoadedSource();
@@ -1730,16 +1598,28 @@ export function createAppModel() {
       return;
     }
 
-    await loadRemoteSource(ctx, url, { syncLink: false });
-    if (compare && readLink().compare && state.databases.length === 1) {
-      openCompareDialog();
-    }
+    void loadRemoteSource(ctx, url, { syncLink: false });
   }
 
-  // Back/forward navigation: opens what the link names, as when the page was first opened.
+  // Back/forward navigation: opens what the link names, as when the page was first opened. A link of
+  // the other tool goes to it, which shows as it was left when the link is the one it had.
   function handlePopState() {
-    setState({ compareDialog: null });
-    openLink(readLink(), openNavigatedLink);
+    const link = readLink();
+    const tool = link.compare ? 'compare' : 'inspect';
+    if (tool === state.tool) {
+      links[tool] = link;
+      openLink(link, openNavigatedLink);
+      return;
+    }
+
+    leaveTool();
+    const asLeft = isSameLink(link, links[tool]);
+    links[tool] = link;
+    setState({ tool });
+    if (!asLeft) {
+      openLink(link, openNavigatedLink);
+    }
+    landArrived();
   }
 
   function openNavigatedLink(ctx, link) {
@@ -1757,7 +1637,7 @@ export function createAppModel() {
     });
 
     if (sharedDatabaseUrl) {
-      void loadLinkedDatabase(ctx, sharedDatabaseUrl, link.compare);
+      loadLinkedDatabase(ctx, sharedDatabaseUrl);
       return;
     }
 
@@ -1768,21 +1648,16 @@ export function createAppModel() {
     if (refs.databases.length > 1 || refs.inspection?.source?.sourceKind === 'url') {
       setState({
         databases: [],
-        ...NOT_COMPARING,
         combinedFilters: NO_COMBINED_FILTERS,
         debouncedCombinedFilters: NO_COMBINED_FILTERS,
       });
-    }
-
-    if (link.compare) {
-      openCompareDialog();
     }
   }
 
   // Opens what a shared link names, once.
   function loadSharedDatabase() {
     const link = readLink();
-    if (link.error) {
+    if (link.error && state.tool === 'inspect') {
       setState({ errorMessage: link.error });
     }
 
@@ -1797,9 +1672,7 @@ export function createAppModel() {
 
     const sharedDatabaseUrl = linkedDatabaseUrl(link);
     if (sharedDatabaseUrl) {
-      void loadLinkedDatabase(ctx, sharedDatabaseUrl, link.compare);
-    } else if (link.compare) {
-      openCompareDialog();
+      loadLinkedDatabase(ctx, sharedDatabaseUrl);
     }
   }
 
@@ -1819,9 +1692,12 @@ export function createAppModel() {
 
   // Starts the model on the page, after the reactions of the first render: a shared link opens, and
   // the catalog loads (after the link, so its request starts first, unless the link waits for the
-  // catalog to find its db_ids). Returns what stops it: back and forward navigation are no longer
-  // followed, and uploads' object URLs are released.
+  // catalog to find its db_ids). Returns what stops it: the page's link and back and forward
+  // navigation are no longer followed, and uploads' object URLs are released.
   function connect() {
+    const unfollowLink = onLinkWritten((link) => {
+      links[state.tool] = link;
+    });
     if (!started) {
       started = true;
       loadSharedDatabase();
@@ -1835,6 +1711,7 @@ export function createAppModel() {
 
     return () => {
       connected = false;
+      unfollowLink();
       window.removeEventListener('popstate', handlePopState);
       for (const url of uploadedFiles.keys()) {
         URL.revokeObjectURL(url);
@@ -1871,6 +1748,9 @@ export function createAppModel() {
     connect,
     answerPrompt,
     escape,
+    // The switch: Compare starts with what the inspector has loaded, while it has nothing of its own.
+    showInspector: () => showTool('inspect'),
+    showCompare: () => compare.arrive(loadedInInspector()),
     clearDatabases,
     setDatabaseUrl: (databaseUrl) => setState({ databaseUrl }),
     loadUrl: () => loadUrl(makeCtx()),
@@ -1879,31 +1759,34 @@ export function createAppModel() {
     removeUpload,
     clearUploads: () => setState({ uploads: [] }),
     openUploads: () => openUploads(makeCtx()),
-    compareUploads: () => compareUploads(makeCtx()),
     openCatalog: () => setState({ catalogModalOpen: true }),
     closeCatalog: () => setState({ catalogModalOpen: false }),
     openCatalogSelection: (entries) => openCatalogSelection(makeCtx(), entries),
-    openCatalogComparison: (entries) => openCatalogComparison(makeCtx(), entries),
     openChoicePicker: () => setState({ choicePickerOpen: true }),
     closeChoicePicker,
     openChoiceSelection: (entries, options) => openChoiceSelection(makeCtx(), entries, options),
-    openChoiceComparison: (entries, options) => openChoiceComparison(makeCtx(), entries, options),
-    compareLoaded,
-    openCompareDialog,
-    closeCompareDialog,
-    toggleCompareEntry,
-    setCompareUrl: (url) => updateCompareDialog(() => ({ url })),
-    addCompareUrl: () => void addCompareUrl(),
-    addCompareFiles: (files) => addCompareUploads(sourcesFromChosenFiles(files)),
-    addCompareDrop: (drop) => addCompareUploads(sourcesFromDrop(drop)),
-    showCompareCatalog: () => updateCompareDialog(() => ({ source: null })),
-    removeCompareItem,
-    compareChosen,
-    showComparedDifferences: (only) =>
-      setState((current) => (selectIsComparing(current) ? { compare: only ? 'differences' : 'all' } : {})),
+    compareSelection,
+    compareWithLoaded: () => compare.compareWith(loadedInInspector()),
     combineCompared,
-    swapCompared,
-    removeCompared,
+    // Compare's own actions.
+    compare: {
+      toggleEntry: compare.toggleEntry,
+      setUrl: compare.setUrl,
+      addUrl: compare.addUrl,
+      addFiles: (files) => compare.addUploads(sourcesFromChosenFiles(files)),
+      addDrop: (drop) => compare.addUploads(sourcesFromDrop(drop)),
+      setSearch: compare.setSearch,
+      showCatalog: compare.showCatalog,
+      removeItem: compare.removeItem,
+      compareChosen: compare.compareChosen,
+      openAdding: compare.openAdding,
+      closeAdding: compare.closeAdding,
+      showOnlyDifferences: compare.showOnlyDifferences,
+      swap: compare.swap,
+      remove: compare.remove,
+      setFilter: compare.setFilter,
+      resetFilter: compare.resetFilter,
+    },
     setFilterInput: (filterInput) => setState({ filterInput }),
     resetFilter: () => setState({ filterInput: selectEffectiveDefaultFilter(committed) }),
     setSharedFilter: (value) =>

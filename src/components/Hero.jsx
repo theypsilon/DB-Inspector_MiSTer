@@ -12,7 +12,7 @@ function Fold({ folded, className, children }) {
 }
 
 /**
- * The top of the page: an introduction, with the project's repository and a note about MiSTer
+ * The top of the inspector: an introduction, with the project's repository and a note about MiSTer
  * Downloader. Once a database is loaded or being loaded (`compact`), it is just its title.
  * @param {{ compact: boolean }} props
  */
@@ -56,6 +56,17 @@ export default function Hero({ compact }) {
           </a>
         </div>
       </Fold>
+    </section>
+  );
+}
+
+/** The top of Compare: its title, as the inspector's once it has a database. */
+export function CompareHero() {
+  return (
+    <section className="hero panel hero-compact">
+      <div>
+        <h1>Custom Database Comparison</h1>
+      </div>
     </section>
   );
 }

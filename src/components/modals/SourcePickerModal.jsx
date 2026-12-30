@@ -82,7 +82,7 @@ function MisterFilterChoice({ options, showSources, value, onChange }) {
  * @property {() => void} onClose
  * @property {(entries: any[], options: { misterFilter: string | null }) => void} onOpenDatabases
  * @property {(entries: any[], options: { misterFilter: string | null }) => void} onCompareDatabases
- *   compares them with each other
+ *   compares two that share a db_id
  */
 const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ function SourcePickerModal({
   choice,

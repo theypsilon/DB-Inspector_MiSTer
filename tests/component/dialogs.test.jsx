@@ -51,50 +51,27 @@ describe('the question before combining', () => {
   });
 });
 
-describe('the same question when the databases can be compared, or already are', () => {
-  const answers = () => ({ onLoadAlone: vi.fn(), onCombine: vi.fn(), onCompare: vi.fn(), onCancel: vi.fn() });
-  const buttons = (dialog) => within(dialog).getAllByRole('button').map(text);
-
-  test('offers Compare beside Combine, which stays the main answer', async () => {
-    const given = answers();
-    render(<LoadModeModal loadedDbIds={['alpha']} canCompare {...given} />);
+describe('the same question before combining compared databases', () => {
+  test('is about the ones that Inspect has loaded', async () => {
+    const answers = { onLoadAlone: vi.fn(), onCombine: vi.fn(), onCancel: vi.fn() };
+    render(<LoadModeModal loadedDbIds={['alpha', 'beta']} incomingCount={3} compared {...answers} />);
     const dialog = screen.getByRole('dialog', { name: 'Combine with the loaded databases?' });
-    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Compare', 'Combine']);
-    expect(text(dialog)).toContain('Or compare them, to see what differs between them.');
-    expect(['Compare', 'Combine'].map((name) => within(dialog).getByRole('button', { name }).className)).toEqual(['secondary-button', '']);
-    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Compare' }));
-    expect([given.onCompare.mock.calls.length, given.onCombine.mock.calls.length]).toEqual([1, 0]);
-  });
-
-  test('without room to compare, it is as it always was', () => {
-    render(<LoadModeModal loadedDbIds={['alpha', 'beta']} {...answers()} />);
-    const dialog = screen.getByRole('dialog', { name: 'Combine with the loaded databases?' });
-    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Combine']);
-    expect(text(dialog)).not.toContain('compare');
-  });
-
-  test('compared databases are not combined with more: one more is compared with them, while there is room', () => {
-    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} canCompare {...answers()} />);
-    const dialog = screen.getByRole('dialog', { name: 'Compare with the loaded databases?' });
-    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Compare']);
-    expect(text(dialog)).toContain('These databases are already loaded: alpha (first), alpha (second).');
-    expect(text(dialog)).toContain('Load the new database alone to replace them, or compare it with them too.');
-    // The main answer, without Combine.
-    expect(['Load alone', 'Compare'].map((name) => within(dialog).getByRole('button', { name }).className)).toEqual(['secondary-button', '']);
-  });
-
-  test('a full comparison can only be replaced', async () => {
-    const given = answers();
-    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)', 'beta', 'gamma']} canCombine={false} {...given} />);
-    const dialog = screen.getByRole('dialog', { name: 'Close the comparison?' });
-    expect(buttons(dialog)).toEqual(['Cancel', 'Load alone']);
-    expect(text(dialog)).toContain('Only four databases can be compared at a time. Load the new database alone to replace them.');
-    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Load alone' }));
-    expect(given.onLoadAlone).toHaveBeenCalledTimes(1);
+    expect(text(dialog.querySelector('.section-label'))).toBe('Combine');
+    expect(text(dialog)).toContain('These databases are already loaded in Inspect: alpha, beta.');
+    expect(text(dialog)).toContain('Load the 3 compared databases alone to replace them, or combine them to inspect everything together.');
+    expect(within(dialog).getAllByRole('button').map(text)).toEqual(['Cancel', 'Load alone', 'Combine']);
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Combine' }));
+    expect(answers.onCombine).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('the question before clearing the loaded databases', () => {
+  test('in Compare, says that it goes back to choosing', () => {
+    render(<ClearDatabasesModal loadedDbIds={['alpha', 'alpha', 'beta']} compared onClear={() => {}} onCancel={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Clear the compared databases?' });
+    expect(text(dialog)).toContain('This closes the 3 compared databases and their filter, and goes back to choosing what to compare.');
+  });
+
   test('says what closes, for one database or several, and each button answers', async () => {
     const answers = { onClear: vi.fn(), onCancel: vi.fn() };
     const one = render(<ClearDatabasesModal loadedDbIds={['Coin-OpCollection/Distribution-MiSTerFPGA']} {...answers} />);
@@ -195,7 +172,7 @@ describe('the question about a loaded db_id', () => {
     return { dbId, loaded, incoming };
   }
 
-  test('about one database: keep the loaded one, or replace it', async () => {
+  test('about one database: keep the loaded one, replace it, or compare the two', async () => {
     const onAnswer = vi.fn();
     render(<ReplaceLoadedModal conflicts={[await conflict('alpha', 'https://example.com/alpha.json', 'twin.json')]} onAnswer={onAnswer} />);
     const dialog = screen.getByRole('dialog', { name: 'Replace the loaded database?' });
@@ -207,9 +184,12 @@ describe('the question about a loaded db_id', () => {
     expect(onAnswer).toHaveBeenLastCalledWith(new Set());
     await user.click(within(dialog).getByRole('button', { name: 'Replace it' }));
     expect(onAnswer).toHaveBeenLastCalledWith(new Set(['alpha']));
+    expect(text(dialog)).toContain('Compare the two to see what differs between them.');
+    await user.click(within(dialog).getByRole('button', { name: 'Compare the two' }));
+    expect(onAnswer).toHaveBeenLastCalledWith('compare');
   });
 
-  test('about the loaded database again, from its URL: keep it, or reload it', async () => {
+  test('about the loaded database again, from its URL: keep it, reload it, or compare the two', async () => {
     const onAnswer = vi.fn();
     const url = 'https://raw.githubusercontent.com/theypsilon/Update_All_MiSTer/db/update_all_db.json';
     const again = { ...(await conflict('update_all_mister', url, 'unused.json')), reload: true };
@@ -226,6 +206,9 @@ describe('the question about a loaded db_id', () => {
     expect(onAnswer).toHaveBeenLastCalledWith(new Set());
     await user.click(within(dialog).getByRole('button', { name: 'Reload it' }));
     expect(onAnswer).toHaveBeenLastCalledWith(new Set(['update_all_mister']));
+    expect(text(dialog)).toContain('Compare the two to see what changed between them.');
+    await user.click(within(dialog).getByRole('button', { name: 'Compare the two' }));
+    expect(onAnswer).toHaveBeenLastCalledWith('compare');
     await user.click(document.querySelector('.modal-overlay'));
     expect(onAnswer).toHaveBeenLastCalledWith(new Set());
   });
@@ -251,6 +234,7 @@ describe('the question about a loaded db_id', () => {
     expect(boxes.every((box) => box.checked)).toBe(true);
     expect(text(dialog)).toContain('Loaded: https://example.com/beta.json');
     expect(text(dialog)).toContain('New: Uploaded: b.json');
+    expect(within(dialog).queryByRole('button', { name: 'Compare the two' })).toBeNull();
 
     const user = userEvent.setup();
     await user.click(within(dialog).getByRole('checkbox', { name: 'Replace beta' }));

@@ -341,28 +341,3 @@ test('the Upload card says how far each item is read and what it holds, and what
   assert.deepEqual(describe([pending(12, 'file', 'gone.json', { phase: 'failed' })]).action, ['none', 'No databases to open', true]);
 });
 
-test('the Upload card offers to compare its databases once they are read, when there are two to four of them', async () => {
-  const done = async (id, name, content) => {
-    const result = await readUploadSource({ kind: 'file', name, file: file(name, content) });
-    return { id, kind: 'file', name, phase: 'done', visited: 0, read: result.size, total: result.size, files: result.files, result };
-  };
-  const [alpha, beta, gamma, again, delta, epsilon] = await Promise.all([
-    done(1, 'a.json', database('alpha')),
-    done(2, 'b.json', database('beta')),
-    done(3, 'c.json', database('gamma')),
-    done(4, 'a (1).json', database('alpha')),
-    done(6, 'd.json', database('delta')),
-    done(7, 'e.json', database('epsilon')),
-  ]);
-  const compareLabel = (items) => describeStagedUploads(items).compare?.label ?? null;
-
-  assert.equal(compareLabel([alpha, beta]), 'Compare the two databases');
-  assert.equal(compareLabel([alpha, beta, gamma]), 'Compare the three databases');
-  assert.equal(compareLabel([alpha, beta, gamma, delta]), 'Compare the four databases');
-  // The same content twice is one database.
-  assert.deepEqual([[alpha], [alpha, again], [alpha, beta, gamma, delta, epsilon]].map((items) => compareLabel(items)), [null, null, null]);
-  assert.equal(compareLabel([alpha, beta, { ...gamma, phase: 'reading', result: null }]), null);
-  // Two versions of one database, too, although only one of them could be opened with others.
-  assert.equal(compareLabel([alpha, await done(5, 'a.json', database('alpha', { timestamp: 1720000000 }))]), 'Compare the two databases');
-});
-

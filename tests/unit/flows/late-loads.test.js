@@ -168,18 +168,35 @@ describe('a link', () => {
     assert.equal(app.view.heading, null);
   });
 
-  test('with several databases, combined or compared, gives way as well, and is not replaced either', async () => {
-    for (const several of [`#db=${SLOW_URL}&db=${THIRD_URL}`, `#db=${SLOW_URL}&db=${THIRD_URL}&compare`]) {
-      await openWith(`/${several}`, SLOW_URL);
-      assert.equal(app.state.loadingMessage, 'Fetching 2 databases...');
-      await app.openLink(`#db=${FAST_URL}`);
+  test('with several databases gives way as well, and is not replaced either', async () => {
+    const several = `#db=${SLOW_URL}&db=${THIRD_URL}`;
+    await openWith(`/${several}`, SLOW_URL);
+    assert.equal(app.state.loadingMessage, 'Fetching 2 databases...');
+    await app.openLink(`#db=${FAST_URL}`);
+    await staysWhile(() => held.answer(SLOW_URL));
+    assert.equal(app.view.heading, 'fast');
+
+    held.hold(FAST_URL);
+    await app.openLink(`#db=${FAST_URL}`);
+    await app.openLink(several);
+    assert.equal(app.state.databases.length, 2);
+    await staysWhile(() => held.answer(FAST_URL));
+  });
+
+  test('to compare databases gives way to another one of Compare, and is not replaced either', async () => {
+    const compared = `#db=${SLOW_URL}&db=${THIRD_URL}&compare`;
+    for (const other of [`#db=${FAST_URL}&db=${THIRD_URL}&compare`, `#db=${FAST_URL}&compare`, '#compare']) {
+      await openWith(`/${compared}`, SLOW_URL);
+      assert.equal(app.state.compare.loadingMessage, 'Fetching 2 databases...');
+      await app.openLink(other);
+      assert.equal(app.state.compare.loadingMessage, '');
       await staysWhile(() => held.answer(SLOW_URL));
-      assert.equal(app.view.heading, 'fast');
+      assert.equal(app.hash, other);
 
       held.hold(FAST_URL);
-      await app.openLink(`#db=${FAST_URL}`);
-      await app.openLink(several);
-      assert.equal(app.state.databases.length, 2);
+      await app.openLink(`#db=${FAST_URL}&compare=all`);
+      await app.openLink(compared);
+      assert.equal(app.view.heading, '2 compared databases');
       await staysWhile(() => held.answer(FAST_URL));
       app.close();
     }
@@ -194,12 +211,15 @@ describe('a link', () => {
       app.close();
     }
 
-    // With the Compare dialog, once its database is there.
-    await openWith(`/#db=${SLOW_LIST_URL}&compare`, SLOW_URL);
-    assert.equal(app.compareDialog, null);
-    held.answer(SLOW_URL);
-    await app.settle();
-    assert.deepEqual(app.compareDialog.places, ['− slow', '+']);
+    // In Compare, it is chosen, once it is there.
+    for (const url of [SLOW_LIST_URL, SLOW_URL]) {
+      await openWith(`/#db=${SLOW_LIST_URL}&compare`, url);
+      assert.match(app.chooser.places[0], /^− .* …$/);
+      held.answer(url);
+      await app.settle();
+      assert.deepEqual(app.chooser.places, ['− slow', '+']);
+      app.close();
+    }
   });
 
   test('that names a database of the catalog opens it once, whatever was opened while the catalog loaded', async () => {
@@ -277,19 +297,8 @@ describe('while a link loads', () => {
     'a list of databases': [() => app.fetch(FORK_LIST_URL), null],
     'a file': [() => app.upload(uploads()[0]), 'mine'],
     'the databases found in files, to choose from': [() => app.upload(...uploads()), null],
-    'files, to compare': [() => app.addFiles(...uploads()).then(() => app.press('compareUploads')), '2 compared databases'],
     'a database of the catalog': [() => chooseInCatalog('fast').open(), 'fast'],
     'several of the catalog': [() => chooseInCatalog('fast', 'third').open(), '2 combined databases'],
-    'several of the catalog, to compare': [() => chooseInCatalog('fast', 'third').compare(), '2 compared databases'],
-    'databases to compare, chosen in the dialog': [
-      async () => {
-        await app.press('openCompareDialog');
-        await app.compareDialog.addUrl(FAST_URL);
-        await app.compareDialog.addUrl(THIRD_URL);
-        await app.compareDialog.compare();
-      },
-      '2 compared databases',
-    ],
   };
   for (const [what, [open, heading]] of Object.entries(ways)) {
     test(`${what} can be opened, and stays when the link's arrives`, async () => {
@@ -350,16 +359,13 @@ describe('a link ends', () => {
     'a database fetched by its URL': ['', () => app.fetch(SLOW_URL), arrives],
     'one of the catalog': ['', () => chooseInCatalog('slow').open(), arrives],
     'several of the catalog': ['', () => chooseInCatalog('slow', 'fast').open(), arrives],
-    'several of the catalog, to compare': ['', () => chooseInCatalog('slow', 'fast').compare(), arrives],
     'a file': ['', uploadSlowly, isRead],
     'an uploaded database, opened again from the catalog': ['', uploadAgainSlowly, isRead],
     'one that asks, once it is read, whether to combine it': ['third', () => app.fetch(SLOW_URL), arrives],
     'a file that asks the same': ['third', uploadSlowly, isRead],
     'one combined with what is loaded': ['third', () => chooseInCatalog('slow').open().then(app.combine), arrives],
-    'one compared with what is loaded': ['third', () => chooseInCatalog('slow').open().then(() => app.compare()), arrives],
     'one opened in place of what is loaded': ['third', () => chooseInCatalog('slow').open().then(app.loadAlone), arrives],
     'several combined with what is loaded': ['third', () => chooseInCatalog('slow', 'fast').open().then(app.combine), arrives],
-    'several compared with what is loaded': ['third', () => chooseInCatalog('slow', 'fast').open().then(() => app.compare()), arrives],
     'the one database of a list, combined': ['third', () => app.fetch(SLOW_LIST_URL).then(app.combine), arrives],
     'the one database of a list, in place of what is loaded': ['third', () => app.fetch(SLOW_LIST_URL).then(app.loadAlone), arrives],
     'the only one chosen from a list': [

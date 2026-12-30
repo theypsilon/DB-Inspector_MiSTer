@@ -1,4 +1,3 @@
-import { COMPARABLE_COUNT_IN_WORDS, canCompareCount } from './compare.js';
 import { findDbIdConflict, selectOnePerDbId, selectPreset } from './selection.js';
 
 // The selection of a database picker: the selected entries' keys, and a db_id conflict waiting for
@@ -24,26 +23,6 @@ export function openButtonLabel(count) {
   }
 
   return count ? `Open ${count} selected databases` : 'Open selected databases';
-}
-
-/**
- * The picker's buttons for its selected entries: `open` opens them, and `compare` compares them with
- * each other.
- * @param {any[]} selectedEntries
- * @returns {{ open: { label: string, disabled: boolean }, compare: { label: string, disabled: boolean, hint: string } }}
- *   `hint` says what Compare needs, while it is disabled
- */
-export function describePickerActions(selectedEntries) {
-  const count = selectedEntries.length;
-  const disabled = !canCompareCount(count);
-  return {
-    open: { label: openButtonLabel(count), disabled: !count },
-    compare: {
-      label: 'Compare',
-      disabled,
-      hint: disabled ? `Select ${COMPARABLE_COUNT_IN_WORDS} databases to compare them.` : '',
-    },
-  };
 }
 
 // The [mister] filter chosen in a list or upload picker (see buildListChoice and buildUploadChoice):

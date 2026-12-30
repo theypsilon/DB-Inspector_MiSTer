@@ -98,10 +98,10 @@ describe('the database overview', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
-  test('Compare asks what to compare it with, uploaded or not', async () => {
+  test('Compare with… takes it to Compare, uploaded or not', async () => {
     const onCompare = vi.fn();
     render(<DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare with…' }));
     expect(onCompare).toHaveBeenCalledTimes(1);
   });
 
@@ -165,16 +165,6 @@ describe('combined databases', () => {
     expect(document.querySelector('#section-database').tagName).toBe('DETAILS');
     expect(document.querySelectorAll('article.combined-database-card')).toHaveLength(0);
     expect([...document.querySelectorAll('.combined-database-row h3')].map(text)).toEqual(['alpha', 'beta', 'gamma', 'delta']);
-  });
-
-  test('Compare compares them, when they are few enough', async () => {
-    const onCompare = vi.fn();
-    const databases = await several(2);
-    const { rerender } = render(<CombinedOverview databases={databases} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onCompare={onCompare} onClear={() => {}} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare' }));
-    expect(onCompare).toHaveBeenCalledTimes(1);
-    rerender(<CombinedOverview databases={databases} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onClear={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Compare' })).toBeNull();
   });
 
   test('Clear databases asks to clear them, from the cards and from the compact list\'s summary', async () => {

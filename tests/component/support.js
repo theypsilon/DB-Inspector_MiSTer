@@ -63,19 +63,20 @@ export async function fetchFromUrl(user, url) {
   await user.click(screen.getByRole('button', { name: 'Fetch database' }));
 }
 
-// Adds a database to the Compare dialog by its URL.
-export async function addToDialog(user, dialog, url) {
-  await user.click(within(dialog).getByLabelText('URL'));
+// Chooses a database to compare by its URL: in `chooser`, Compare's page or its dialog.
+export async function addToCompare(user, chooser, url) {
+  await user.click(within(chooser).getByLabelText('URL'));
   await user.paste(url);
-  await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+  await user.click(within(chooser).getByRole('button', { name: 'Add' }));
 }
 
-// Answers the page's requests from `routes`, by URL; anything else fails to fetch.
+// Answers the page's requests from `routes`, by URL, each an answer or a promise of one; anything else
+// fails to fetch.
 export function serve(routes) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input) => {
-      const route = routes[String(input)];
+      const route = await routes[String(input)];
       if (!route) {
         throw new TypeError('Failed to fetch');
       }

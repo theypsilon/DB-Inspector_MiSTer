@@ -599,7 +599,7 @@ test('a comparison keeps the own filters its databases would have combined', asy
   assert.equal(startComparisonFilters({ databases: combined, filterInput: '', combinedFilters }), combinedFilters);
 });
 
-test('the link names the databases that can be shared, and compares them while there are several', () => {
+test('the link of a comparison names the databases that can be shared', () => {
   const from = (sourceKind, sourceLabel) => ({ inspection: { source: { sourceKind, sourceLabel } } });
   const filters = { shared: { isSet: true, value: 'arcade' }, overrides: { a: 'snes' } };
 
@@ -613,6 +613,6 @@ test('the link names the databases that can be shared, and compares them while t
     databases: ['https://b'],
     filter: filters.shared,
     overrides: {},
-    compare: null,
+    compare: 'differences',
   });
 });

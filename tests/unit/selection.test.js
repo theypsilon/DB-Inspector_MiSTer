@@ -5,8 +5,9 @@ import {
   UPDATE_ALL_DEFAULT_DATABASES,
   buildListChoice,
   buildUploadChoice,
+  collectLinkedDatabases,
   collectSelectedDatabases,
-  entriesToCompare,
+  databasesIncludeLoaded,
   findDbIdConflict,
   findLoadedKeys,
   findUpdateAllDefaultKeys,
@@ -100,7 +101,6 @@ test('a database whose website cannot be read is not the one read in its place',
   assert.deepEqual([...findLoadedKeys(CATALOG, [standIn])], ['db9']);
   assert.equal(isLoadedUrl([standIn], devel.dbUrl), false);
   assert.equal(selectionIncludesLoadedDatabases([devel], [standIn]), false);
-  assert.deepEqual(entriesToCompare([devel, db9], [standIn]), [devel]);
 });
 
 test('a database opened again from its URL, with its db_id, reloads it', () => {
@@ -130,6 +130,36 @@ test('a selection includes the loaded databases only when it opens each of them 
   assert.equal(selectionIncludesLoadedDatabases([{ key: 'uploaded', dbId: 'mine', dbUrl: 'blob:https://x/1' }], [upload]), true);
   assert.equal(selectionIncludesLoadedDatabases([{ key: 'file:abc', dbId: 'mine', hash: 'abc' }], [upload]), true);
   assert.equal(selectionIncludesLoadedDatabases([{ key: 'file:def', dbId: 'mine', hash: 'def' }], [upload]), false);
+});
+
+test('databases include the loaded ones when each of those comes from where one of them does', () => {
+  const pinned = loaded('url', distribution.dbUrl);
+  const jt = loaded('url', jtcores.dbUrl);
+  const upload = (name, contentHash) => loaded('upload', name, { sourceUrl: `blob:${name}`, contentHash });
+
+  assert.equal(databasesIncludeLoaded([pinned, jt], []), true);
+  assert.equal(databasesIncludeLoaded([pinned, jt], [loaded('url', jtcores.dbUrl)]), true);
+  assert.equal(databasesIncludeLoaded([pinned], [pinned, jt]), false);
+  assert.equal(databasesIncludeLoaded([pinned, upload('a.json', 'abc')], [upload('copy.json', 'abc'), pinned]), true);
+  assert.equal(databasesIncludeLoaded([pinned, upload('a.json', 'abc')], [upload('b.json', 'def')]), false);
+});
+
+test('the databases of a link are those it could open, each db_id once to combine them, and any to compare them', () => {
+  const urls = ['https://example.com/a.json', 'https://example.com/b.json', 'https://example.com/a2.json', 'https://example.com/list.ini', 'https://example.com/gone.json'];
+  const database = (dbId) => ({ kind: 'database', inspection: { overview: { dbId } } });
+  const [first, second, again] = ['alpha', 'beta', 'alpha'].map(database);
+  const results = [
+    ...[first, second, again, { kind: 'ini', entries: [] }].map((value) => ({ status: 'fulfilled', value })),
+    { status: 'rejected', reason: new Error('Request failed with 404 Not Found.') },
+  ];
+  const failures = [`${urls[3]} is a database list. Open it alone to choose one of its databases.`, 'Request failed with 404 Not Found.'];
+
+  assert.deepEqual(collectLinkedDatabases(urls, results, { distinct: false }), { loaded: [first, second, again], errors: failures });
+  assert.deepEqual(collectLinkedDatabases(urls, results, { distinct: true }), {
+    loaded: [first, second],
+    errors: [`A database with db_id alpha is already loaded, so ${urls[2]} was not combined.`, ...failures],
+  });
+  assert.deepEqual(collectLinkedDatabases(urls.slice(0, 1), [{ status: 'rejected', reason: null }], { distinct: true }).errors, [`Could not load ${urls[0]}.`]);
 });
 
 test('loaded selections keep their databases and report failures and lists', () => {
@@ -180,15 +210,4 @@ test('uploaded files are marked as loaded by their content', () => {
   ];
 
   assert.deepEqual([...findLoadedKeys(entries, [upload])], ['file:abc', 'catalog']);
-});
-
-test('the selected databases that are not loaded join a comparison, or the loaded ones again when there are no others', () => {
-  const loadedFrom = (entry) => ({ inspection: { overview: { dbId: entry.dbId }, source: { sourceKind: 'url', sourceLabel: entry.dbUrl } } });
-  const [devel, pinned] = CATALOG;
-  const keys = (entries, loaded) => entriesToCompare(entries, loaded.map(loadedFrom)).map(({ key }) => key);
-
-  assert.deepEqual(keys([devel, pinned], []), ['devel', 'pinned']);
-  assert.deepEqual(keys([devel, pinned], [pinned]), ['devel']);
-  assert.deepEqual(keys([pinned], [pinned]), ['pinned']);
-  assert.deepEqual(keys([], [pinned]), []);
 });

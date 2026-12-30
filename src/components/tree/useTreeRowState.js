@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useMemo, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   collectVisibleRowIds,
@@ -8,14 +8,21 @@ import {
   toggleDetailOverride,
   toggleSetMembership,
 } from '../../lib/treeIndex.js';
+import { recallTree, rememberTree } from './treeMemory.js';
 
 // Which rows are collapsed, show details or show all their tags, the rows that are visible as a
 // result, and the handlers that change them. Folders and archives start open, but for those of compared
-// databases that the index says start closed, with the runs compressed into their bars.
+// databases that the index says start closed, with the runs compressed into their bars. A list that
+// comes back to the page starts as it was left (see treeMemory.js).
 export default function useTreeRowState(index, detailed) {
-  const [collapsedIds, setCollapsedIds] = useState(/** @type {Set<string>} */ (index.closedAtFirst));
-  const [detailOverrides, setDetailOverrides] = useState(() => new Map());
-  const [expandedTagIds, setExpandedTagIds] = useState(() => new Set());
+  const [collapsedIds, setCollapsedIds] = useState(
+    /** @returns {Set<string>} */ () => recallTree(index).collapsedIds ?? index.closedAtFirst,
+  );
+  const [detailOverrides, setDetailOverrides] = useState(() => recallTree(index).detailOverrides ?? new Map());
+  const [expandedTagIds, setExpandedTagIds] = useState(() => recallTree(index).expandedTagIds ?? new Set());
+  useEffect(() => {
+    rememberTree(index, { collapsedIds, detailOverrides, expandedTagIds });
+  }, [index, collapsedIds, detailOverrides, expandedTagIds]);
   const visibleRowIds = useMemo(
     () => collectVisibleRowIds(index.rootIds, index.rowsById, collapsedIds, index.runs),
     [index, collapsedIds],

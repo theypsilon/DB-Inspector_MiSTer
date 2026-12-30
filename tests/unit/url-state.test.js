@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'fflate';
 
 import {
+  EMPTY_LINK,
   LINK_READABLE_MAX,
   buildExplorerAnchor,
   buildLinkUrl,
@@ -12,15 +13,17 @@ import {
   formatLink,
   isCombinedLink,
   isLinkedDbId,
+  isSameLink,
   linkedDatabaseUrl,
+  onLinkWritten,
   parseExplorerAnchor,
   parseLink,
   parseNodeAnchor,
   parseTermsAnchor,
+  pushLink,
   readLink,
   rewriteOldLink,
   writeLinkAnchor,
-  writeLinkCompareDialog,
   writeLinkDatabase,
   writeLinkDatabases,
   writeLinkDetailed,
@@ -206,27 +209,48 @@ test('a comparison is a flag after its databases, or compare=all when it shows e
   // Any other value written by hand still compares.
   assert.equal(parseLink('compare=1').compare, 'differences');
   assert.equal(parseLink('compare=').compare, 'differences');
-  // It takes several databases, as combined ones. With one, or none, it is the dialog that chooses them:
-  // a database alone is shown alone behind it.
-  assert.equal(isCombinedLink(parseLink(fragment)), true);
-  assert.equal(linkedDatabaseUrl(parseLink('db=https://example.com/a.json&compare')), 'https://example.com/a.json');
+  // While they are being chosen, it says so. It can name one, or none, which the inspector does not open.
+  assert.equal(formatLink({ ...compared, compare: 'choose' }), fragment.replace('&compare&', '&compare=choose&'));
+  assert.equal(parseLink('compare=choose').compare, 'choose');
+  assert.equal(linkedDatabaseUrl(parseLink('db=https://example.com/a.json&compare')), '');
   assert.equal(formatLink(link({ compare: 'differences' })), 'compare');
   assert.deepEqual(parseLink('compare'), { ...link({ compare: 'differences' }), error: '' });
 });
 
-test('the link says while the dialog that chooses what to compare is open, in place, keeping everything else', () => {
-  withBrowser('https://example.com/app/#db=https://example.com/a.json&filter=arcade&detailed&at=issues', (window) => {
-    writeLinkCompareDialog(true);
-    assert.equal(window.location.hash, '#db=https://example.com/a.json&compare&filter=arcade&detailed&at=issues');
-    writeLinkCompareDialog(false);
-    assert.equal(window.location.hash, '#db=https://example.com/a.json&filter=arcade&detailed&at=issues');
-    assert.equal(window.history.length, 1);
+test('two links are the same one when they say the same, however they are written', () => {
+  const [first, second] = [link({ databases: ['https://example.com/a.json'], filter: { isSet: true, value: '' } }), parseLink('filter=&db=https://example.com/a.json')];
+  assert.equal(isSameLink(first, second), true);
+  for (const other of [{ filter: UNSET }, { compare: 'differences' }, { detailed: true }, { at: 'files' }, { databases: [] }, { overrides: { alpha: '' } }]) {
+    assert.equal(isSameLink(first, { ...first, ...other }), false, JSON.stringify(other));
+  }
+  assert.equal(isSameLink(link({ compare: 'choose' }), link({ compare: 'differences' })), false);
+});
+
+test('another link can take the place of the whole one, in a new history entry', () => {
+  withBrowser('https://example.com/app/?ref=chat#db=https://example.com/a.json&filter=arcade&detailed&at=issues', (window) => {
+    pushLink({ compare: 'differences', detailed: true });
+    assert.equal(window.location.href, 'https://example.com/app/?ref=chat#compare&detailed');
+    pushLink(EMPTY_LINK);
+    assert.equal(window.location.href, 'https://example.com/app/?ref=chat');
+    assert.equal(window.history.length, 3);
+    // It is there already.
+    pushLink({});
+    assert.equal(window.history.length, 3);
   });
-  withBrowser('https://example.com/app/', (window) => {
-    writeLinkCompareDialog(true);
-    assert.equal(window.location.href, 'https://example.com/app/#compare');
-    writeLinkCompareDialog(false);
-    assert.equal(window.location.href, 'https://example.com/app/');
+});
+
+test('who listens to the link hears what the page writes in it, and nothing once it stops', () => {
+  withBrowser('https://example.com/app/#db=https://example.com/a.json', (window) => {
+    const heard = [];
+    const stop = onLinkWritten((written) => heard.push(formatLink(written)));
+    writeLinkFilter('arcade');
+    writeLinkFilter('arcade');
+    pushLink({ compare: 'differences' });
+    // Neither where the browser goes nor what it writes after that is news.
+    window.navigate('#db=https://example.com/b.json');
+    stop();
+    writeLinkFilter('console');
+    assert.deepEqual(heard, ['db=https://example.com/a.json&filter=arcade', 'compare']);
   });
 });
 

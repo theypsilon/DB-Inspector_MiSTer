@@ -5,29 +5,30 @@ import { buildListChoice } from '../lib/selection.js';
 // Values derived from the app model's state, shared by the React view and the reactions of the
 // model. Values whose identity matters (a list's choice, the catalog) are cached per input.
 
+// The only database the inspector has loaded.
 export function selectInspection(state) {
   return state.databases.length === 1 ? state.databases[0].inspection : null;
 }
 
-// Several loaded databases are combined, unless they are compared.
+// The inspector shows several databases combined.
 export function selectIsCombined(state) {
-  return state.databases.length > 1 && state.compare === null;
+  return state.databases.length > 1;
 }
 
-export function selectIsComparing(state) {
-  return state.databases.length > 1 && state.compare !== null;
+function nameSources(databases) {
+  return databases
+    .map(({ inspection: { source, overview } }) => `${source.sourceLabel}:${overview.dbId}:${overview.timestamp}`)
+    .join('|');
 }
 
-// Names what is loaded: a new value means a new source, which resets FILTER.
-export function selectInspectionKeyBase(state) {
-  const inspection = selectInspection(state);
-  if (state.databases.length > 1) {
-    return `${selectIsComparing(state) ? 'compared' : 'combined'}:${state.databases
-      .map(({ inspection: { source, overview } }) => `${source.sourceLabel}:${overview.dbId}:${overview.timestamp}`)
-      .join('|')}`;
-  }
+// Names what the inspector has loaded: a new value means a new source, which resets FILTER.
+export function selectInspectionKeyBase({ databases }) {
+  return databases.length ? nameSources(databases) : 'empty';
+}
 
-  return inspection ? `${inspection.source.sourceLabel}:${inspection.overview.dbId}:${inspection.overview.timestamp}` : 'empty';
+// Names what Compare compares, or '' while its databases are being chosen.
+export function selectComparisonKeyBase({ compare: { databases } }) {
+  return databases.length ? `compared:${nameSources(databases)}` : '';
 }
 
 const listChoices = new WeakMap();
@@ -82,7 +83,7 @@ function selectMergedCatalog(merge) {
 
 // The catalog: session entries merged over the runtime catalog.
 export const selectCatalogOptions = selectMergedCatalog(mergeCatalogEntries);
-// The catalog as the Compare dialog lists it, with the versions of a database opened from other URLs.
+// The catalog as Compare lists it, with the versions of a database opened from other URLs.
 export const selectCatalogVersions = selectMergedCatalog(listCatalogVersions);
 
 export function selectCatalogStatus(state) {

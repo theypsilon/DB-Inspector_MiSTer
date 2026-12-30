@@ -6,7 +6,8 @@ import { expect, test } from '@playwright/test';
 // rows into view. The rows of compared databases, some with what differs in them, and the bars of the
 // runs only one of them has, are painted in the databases' colors, and keep to all of that too; a run
 // compressed from the middle of it leaves its bar on the screen. The explorer renders only the entries
-// near view of a large folder too, and folds its path on a phone.
+// near view of a large folder too, and folds its path on a phone. A tool that comes back to the page has
+// its rows where they were, from its first frame.
 
 const FILE_COUNT = 600;
 const ARCHIVE_COUNT = 220;
@@ -197,11 +198,11 @@ test('large-tree rows fit their tags to their line at any width, follow the page
 });
 
 test('the rows of compared databases are painted in their colors, keep touching whatever they show, and reach the end', async ({ page }) => {
-  await page.goto('/');
-  await page.locator('#database-file-input').setInputFiles(
+  await page.goto('/#compare');
+  await page.getByLabel('Files to compare').setInputFiles(
     buildLargeVersions().map((json, index) => ({ name: `version_${index}.json`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) })),
   );
-  await page.getByRole('button', { name: 'Compare the two databases' }).click();
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
   await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
   // The rows that are the same too, between those that are not.
   await page.getByRole('button', { name: 'Only differences toggle' }).click();
@@ -293,6 +294,43 @@ test('the rows of compared databases are painted in their colors, keep touching 
   await test.step('the last rows can be reached', async () => {
     await scrollUntilSteady(page.locator('.tree-root'), 'end');
     await expect(page.getByRole('heading', { name: 'last_new.rbf' })).toBeInViewport();
+    await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+  });
+});
+
+test('the inspector comes back far down a large list just as it was left, from the first frame it is drawn', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'large.json', buildLargeDatabase());
+  await expect(page.getByRole('heading', { name: 'large_db' })).toBeVisible();
+  const chooser = page.getByRole('heading', { name: 'Choose what to compare' });
+  await page.getByRole('link', { name: 'Compare', exact: true }).click();
+  await expect(chooser).toBeVisible();
+  await page.goBack();
+  // A row with its details and a closed folder, above the row the page is left at.
+  const [first, folder, far] = ['file_00000.rbf', 'folder_01', 'file_00590.rbf'].map((name) => rowNamed(page, name));
+  await first.getByRole('button', { name: 'Show details' }).click();
+  await scrollListBy(page, '.tree-root', 2600);
+  await folder.getByRole('button', { name: '-', exact: true }).click();
+  await scrollUntilSteady(page.locator('.tree-root'), 'end');
+  await scrollUntilSteady(far, 300);
+  const height = await page.locator('.tree-root').evaluate((list) => list.offsetHeight);
+
+  await test.step('Forward shows Compare from its top, and Back the same row in the same place, in every frame', async () => {
+    await page.goForward();
+    await expect(chooser).toBeInViewport();
+    await watchRow(page, 'row-database:file:games/folder_14/file_00590.rbf');
+    await page.goBack();
+    expect(await page.evaluate(() => window.stopWatching())).toEqual([300]);
+    await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
+    expect(await page.locator('.tree-root').evaluate((list) => list.offsetHeight)).toBe(height);
+  });
+
+  await test.step('what was changed above it is as it was', async () => {
+    await scrollListBy(page, '.tree-root', 2600);
+    await expect(folder.getByRole('button', { name: '+', exact: true })).toBeVisible();
+    await expect(rowNamed(page, 'file_00040.rbf')).toHaveCount(0);
+    await scrollUntilSteady(page.locator('.tree-root'), 100);
+    await expect(first.getByRole('button', { name: 'Hide details' })).toBeVisible();
     await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
   });
 });
@@ -595,6 +633,30 @@ function topAtRest(locator) {
     }
     return last;
   });
+}
+
+// Keeps where a row's top is on the screen in every frame that shows its list, from now on, until
+// `stopWatching` finds it has held still for ten frames, and returns the places it had: null for a frame
+// without it.
+function watchRow(page, id) {
+  return page.evaluate((rowId) => {
+    const places = [];
+    let watching = true;
+    const step = () => {
+      if (document.querySelector('.tree-root')) {
+        const row = document.getElementById(rowId);
+        places.push(row ? Math.round(row.getBoundingClientRect().top) : null);
+      }
+      if (watching) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    window.stopWatching = async () => {
+      const steady = () => places.length >= 10 && new Set(places.slice(-10)).size === 1;
+      while (!steady()) await new Promise((resolve) => requestAnimationFrame(resolve));
+      watching = false;
+      return [...new Set(places)];
+    };
+  }, id);
 }
 
 // Waits until the page has drawn twice, so what the last input changed is on screen.

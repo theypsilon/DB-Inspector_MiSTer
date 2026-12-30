@@ -7,11 +7,13 @@ import {
   addIncomingDatabaseFilters,
   buildCombinedLink,
   downloaderFilterInputs,
+  filtersOf,
   findLoadedDbIdConflicts,
   haveDistinctDbIds,
   listAppliedFilters,
   startCombinedFilters,
   startSession,
+  withOwnFilter,
 } from '../../src/lib/combinedFilters.js';
 import { NO_FILTER_DEFAULTS, resolveDownloaderFilter } from '../../src/lib/filterDefaults.js';
 
@@ -64,6 +66,22 @@ test('a database joining from a list keeps the filter its list gives it, only wh
     ...shared,
     overrides: { entry: 'snes' },
   });
+});
+
+test('some databases of several take their own filters with them, and what they join gives them no other', () => {
+  const filters = { shared: { isSet: true, value: 'arcade' }, overrides: { a: '', c: 'console' } };
+  const [a, b] = ['a', 'b'].map((dbId) => ({ inspection: inspection(dbId), filterDefaults: fromList('arcade', 'snes') }));
+  assert.deepEqual(filtersOf(filters, [a, b]), { shared: filters.shared, overrides: { a: '' } });
+  assert.deepEqual(filtersOf(filters, []), { shared: filters.shared, overrides: {} });
+
+  // In place of the one its list gives it, even an empty one; without one, its list's.
+  const joined = [withOwnFilter(a, filters), withOwnFilter(b, filters)];
+  const session = joined.reduce(
+    (all, database) => addIncomingDatabaseFilters(all, database.inspection, database.filterDefaults),
+    { shared: { isSet: true, value: 'nes' }, overrides: {} },
+  );
+  assert.deepEqual(session.overrides, { a: '', b: 'snes' });
+  assert.equal(joined[1].filterDefaults, b.filterDefaults);
 });
 
 test('only databases loaded from a URL go in the link, with their own filters', () => {

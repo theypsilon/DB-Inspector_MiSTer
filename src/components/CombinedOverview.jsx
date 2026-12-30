@@ -43,28 +43,21 @@ function InstallButton({ inspection, onInstall }) {
 
 /**
  * Several combined databases: a card for each, or a compact list when there are many, with the
- * Detailed toggle for all of them, Compare, when they are few enough to compare, and Clear, which goes
- * back to the start page.
+ * Detailed toggle for all of them, and Clear, which goes back to the start page.
  * @param {{
  *   databases: { inspection: any }[],
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onInstall: (dbId: string) => void,
- *   onCompare?: () => void,
  *   onClear: () => void,
  * }} props
  */
-function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, onCompare, onClear }) {
+function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, onClear }) {
   const title = `${databases.length} combined databases`;
   // In the compact list they sit in the section's summary, so they stay at hand while collapsed.
   const controls = (
     <div className="overview-controls">
       <DetailedToggle detailed={detailed} onDetailedChange={onDetailedChange} />
-      {onCompare ? (
-        <button type="button" className="secondary-button" onClick={onCompare}>
-          Compare
-        </button>
-      ) : null}
       <button type="button" className="secondary-button" onClick={onClear}>
         Clear databases
       </button>

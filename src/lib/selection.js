@@ -130,14 +130,6 @@ export function findLoadedKeys(entries, databases) {
   );
 }
 
-// The selected entries that join the loaded databases in a comparison: those that are not loaded, or
-// all of them when they all are, to compare the loaded databases with what their sources hold now.
-export function entriesToCompare(entries, databases) {
-  const loadedKeys = findLoadedKeys(entries, databases);
-  const others = entries.filter((entry) => !loadedKeys.has(entry.key));
-  return others.length ? others : entries;
-}
-
 // Whether `url` is where a loaded database ({ inspection }) came from.
 export function isLoadedUrl(databases, url) {
   const key = normalizeComparableUrl(url);
@@ -157,8 +149,16 @@ export function isReloadOf(loaded, incoming) {
 
 // Whether opening `entries` alone would open every loaded database again.
 export function selectionIncludesLoadedDatabases(entries, databases) {
-  const selectedKeys = new Set(entries.flatMap((entry) => entryKeys(entry)));
-  return databases.every(({ inspection }) => loadedSourceKeys(inspection).some((key) => selectedKeys.has(key)));
+  return areAllAmong(databases, new Set(entries.flatMap((entry) => entryKeys(entry))));
+}
+
+// Whether every loaded database is one of `databases`, or another reading of what one came from.
+export function databasesIncludeLoaded(databases, loaded) {
+  return areAllAmong(loaded, new Set(databases.flatMap(({ inspection }) => loadedSourceKeys(inspection))));
+}
+
+function areAllAmong(databases, sourceKeys) {
+  return databases.every(({ inspection }) => loadedSourceKeys(inspection).some((key) => sourceKeys.has(key)));
 }
 
 // Sorts the settled loads of selected entries into the databases they opened and the errors to
@@ -178,6 +178,36 @@ export function collectSelectedDatabases(entries, results) {
     } else {
       loaded.push({ entry, loadedSource: result.value });
     }
+  });
+
+  return { loaded, errors };
+}
+
+// Sorts what reading the databases of a link settled to into the ones it opened and the errors to
+// show. Those to combine (`distinct`) cannot share a db_id, as those to compare can.
+export function collectLinkedDatabases(urls, results, { distinct }) {
+  const loaded = [];
+  const errors = [];
+  results.forEach((result, index) => {
+    const url = urls[index];
+    if (result.status === 'rejected') {
+      errors.push(result.reason?.message || `Could not load ${url}.`);
+      return;
+    }
+
+    const source = result.value;
+    if (source.kind !== 'database') {
+      errors.push(`${url} is a database list. Open it alone to choose one of its databases.`);
+      return;
+    }
+
+    const { dbId } = source.inspection.overview;
+    if (distinct && loaded.some(({ inspection }) => inspection.overview.dbId === dbId)) {
+      errors.push(`A database with db_id ${dbId} is already loaded, so ${url} was not combined.`);
+      return;
+    }
+
+    loaded.push(source);
   });
 
   return { loaded, errors };

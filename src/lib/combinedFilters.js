@@ -63,6 +63,36 @@ export function downloaderFilterInputs(filters, inspection) {
   };
 }
 
+// The filters `databases` have among those of more, or of a link: the shared one and their own.
+export function filtersOf({ shared, overrides }, databases) {
+  return {
+    shared,
+    overrides: Object.fromEntries(
+      databases
+        .map(({ inspection }) => inspection.overview.dbId)
+        .filter((dbId) => Object.hasOwn(overrides, dbId))
+        .map((dbId) => [dbId, overrides[dbId]]),
+    ),
+  };
+}
+
+// A database that joins others with the own filter it has among `filters`, if any, in place of the one
+// its list gives it.
+export function withOwnFilter({ inspection, filterDefaults }, { overrides }) {
+  const { dbId } = inspection.overview;
+  return {
+    inspection,
+    filterDefaults: Object.hasOwn(overrides, dbId)
+      ? {
+          ...NO_FILTER_DEFAULTS,
+          sourceDefaultFilter: overrides[dbId],
+          sourceDefaultFilterPresent: true,
+          sourceDefaultFilterOverridesDatabaseDefault: true,
+        }
+      : filterDefaults,
+  };
+}
+
 // The link of combined databases (see urlState.js): the URLs of those loaded from one, in order,
 // the shared filter, and their own filters. Uploaded databases cannot be shared. A link with only
 // one database shows it alone, so when only one can be shared, it keeps the filter it gets among the

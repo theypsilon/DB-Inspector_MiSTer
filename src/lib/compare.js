@@ -16,7 +16,7 @@ import { formatCounts, readThroughFields } from './utils.js';
 // letter instead of a sign, and the last ones are yellow and blue. Nothing here is made for two of them: a
 // database is a side by its place, and any set of sides is a group (see SideGroup).
 
-// How many databases the page compares at once: as many as there are letters below and colors in the
+// How many databases Compare takes at once: as many as there are letters below and colors in the
 // themes (--side-a to --side-d in app.css).
 export const MAX_COMPARED_DATABASES = 4;
 
@@ -783,7 +783,8 @@ function typedFilter(database, filterInput) {
 
 /**
  * The link of a comparison (see urlState.js): the URLs of the databases loaded from one, in order,
- * and their FILTER. Uploaded databases cannot be shared: with only one left, the link shows it alone.
+ * and their FILTER. Uploaded databases cannot be shared: with fewer than two others, the link opens
+ * Compare to choose what to compare them with.
  * @param {any[]} databases
  * @param {{ shared: { isSet: boolean, value: string } }} filters
  * @param {CompareMode} compare
@@ -793,5 +794,5 @@ export function buildComparisonLink(databases, filters, compare) {
     .map(({ inspection }) => inspection.source)
     .filter(({ sourceKind }) => sourceKind === 'url')
     .map(({ sourceLabel }) => sourceLabel);
-  return { databases: urls, filter: filters.shared, overrides: {}, compare: urls.length > 1 ? compare : null };
+  return { databases: urls, filter: filters.shared, overrides: {}, compare };
 }

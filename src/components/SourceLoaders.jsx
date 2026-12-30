@@ -13,7 +13,6 @@ function SourceLoaders({
   uploads = [],
   onRemoveUpload,
   onClearUploads,
-  onCompareUploads,
   onOpenUploads,
   databaseUrl,
   onDatabaseUrlChange,
@@ -74,7 +73,6 @@ function SourceLoaders({
               onAddFiles={chooseFiles}
               onRemove={onRemoveUpload}
               onClear={onClearUploads}
-              onCompare={onCompareUploads}
               onOpen={onOpenUploads}
             />
           ) : (

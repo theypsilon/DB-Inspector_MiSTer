@@ -748,7 +748,13 @@ code { font-family: var(--mono); font-size: 0.92rem; }
 button, summary, a, label, [role='button'] { touch-action: manipulation; }
 
 .app-shell { position: relative; width: min(1380px, calc(100% - 2rem)); margin: 0 auto; padding: 2.75rem 0 4rem; }
-/* The theme menu, in the page's top corner, above the header: its button shows the mode, and the
+/* The switch between the page's tools, in its top left corner, above the header, across from the theme
+   menu, and as tall as its button. */
+.tool-switch { position: absolute; top: 0.45rem; left: 0; display: flex; gap: 0.15rem; height: 1.85rem; padding: 0.15rem; border-radius: var(--radius-button); background: var(--quiet); box-shadow: inset 0 0 0 1px var(--panel-line); }
+.tool-switch a { display: flex; align-items: center; padding: 0 0.85rem; border-radius: var(--radius-button); color: var(--on-quiet); font-size: 0.86rem; font-weight: 700; text-decoration: none; }
+.tool-switch a:hover { background: var(--quiet-hover); }
+.tool-switch a[aria-current] { color: var(--on-toggle-on); background: var(--toggle-on); }
+/* The theme menu, in the page's top right corner, above the header: its button shows the mode, and the
    menu opens below it, over the page. */
 .theme-menu { position: absolute; top: 0.45rem; right: 0; z-index: 20; }
 .theme-menu-button { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; padding: 0; border-radius: var(--radius-button); color: var(--on-quiet); background: var(--quiet); box-shadow: inset 0 0 0 1px var(--panel-line); }
@@ -1544,9 +1550,30 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
   .comparison-table tbody td { padding-top: 0.1rem; }
 }
 
-/* The Compare dialog: a place for each database, in the color it gets in the comparison, over the
-   ways to add them. They go two to a line, where there is room, and what a place holds wraps, so its
-   URL can be told from another version's. */
+/* Compare, while its databases are being chosen: the chosen ones and the button that compares them, with
+   the catalog beside them, which fills the screen and scrolls apart. */
+.compare-panel { display: grid; grid-template: auto auto 1fr / minmax(0, 2fr) minmax(0, 3fr); gap: 1rem 1.5rem; }
+.compare-panel .helper-copy { margin: 0.6rem 0 0; }
+.compare-panel .compare-chosen, .compare-panel .compare-listed { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1rem; }
+.compare-panel .compare-listed { grid-area: 1 / 2 / span 3; }
+.compare-panel .compare-ways { grid-template-columns: minmax(0, 1fr); }
+.compare-panel .modal-list { max-height: max(20rem, 100vh - 17.5rem); margin-top: 0; }
+.compare-bar { display: grid; align-content: start; gap: 0.75rem; }
+@media (max-width: 960px), (max-height: 600px) {
+  /* One under the other, and the page scrolls through the catalog, with the button in a bar at the
+     bottom of the screen. */
+  .compare-panel { grid-template: none / minmax(0, 1fr); }
+  .compare-panel .compare-listed { grid-area: auto; }
+  .compare-panel .modal-list { max-height: none; padding-right: 0; overflow: visible; }
+  .compare-bar { position: sticky; bottom: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin: 0 -1.35rem -1.35rem; padding: 0.75rem 1.35rem; border-top: 1px solid var(--panel-line); border-radius: 0 0 calc(var(--panel-corner) - 1px) calc(var(--radius-lg) - 1px); background: var(--dialog); }
+}
+@media (max-width: 720px) {
+  .compare-bar { margin: 0 -1rem -1rem; padding: 0.75rem 1rem; border-radius: 0 0 min(var(--panel-corner) - 1px, 21px) min(var(--radius-lg) - 1px, 21px); }
+}
+/* The chooser, there and in the dialog that adds to a comparison: a place for each database, in the
+   color it gets in the comparison, over the ways to add them. They go two to a line, where there is
+   room, and what a place holds wraps, so its URL can be told from another version's. */
+.picker-panel .compare-chosen, .picker-panel .compare-listed { display: contents; }
 .compare-places { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 18rem), 50% - 0.375rem), 1fr)); gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
 .compare-place { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; padding: 0.7rem 0.8rem 0.7rem 1rem; border: 1px solid var(--card-line); border-radius: var(--radius-md); background: var(--card); box-shadow: inset 4px 0 0 var(--diff, transparent); overflow: hidden; }
 .compare-place-empty { border-style: dashed; background: none; color: var(--muted); }

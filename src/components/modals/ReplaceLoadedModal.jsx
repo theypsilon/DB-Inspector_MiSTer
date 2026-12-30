@@ -7,10 +7,11 @@ function describeSource({ source }) {
 
 // Asked when databases being combined have the db_id of loaded ones. Databases that share a db_id
 // cannot be combined, so each new one either replaces the loaded one or stays out; one from the same URL
-// is the loaded database again, so replacing it reloads it. `conflicts` come from
-// findLoadedDbIdConflicts; `onAnswer` gets the db_ids to replace, or null to cancel.
+// is the loaded database again, so replacing it reloads it. The only one can also be compared with the
+// loaded one, as two versions of a database are. `conflicts` come from findLoadedDbIdConflicts;
+// `onAnswer` gets the db_ids to replace, null to cancel, or 'compare'.
 const ReplaceLoadedModal = memo(
-  /** @param {{ conflicts: any[], onAnswer: (answer: Set<string> | null) => void }} props */
+  /** @param {{ conflicts: any[], onAnswer: (answer: Set<string> | 'compare' | null) => void }} props */
   function ReplaceLoadedModal({ conflicts, onAnswer }) {
   const [replaceDbIds, setReplaceDbIds] = useState(() => new Set(conflicts.map(({ dbId }) => dbId)));
 
@@ -27,6 +28,9 @@ const ReplaceLoadedModal = memo(
             <button type="button" className="secondary-button" onClick={keep}>
               Keep the loaded one
             </button>
+            <button type="button" className="secondary-button" onClick={() => onAnswer('compare')}>
+              Compare the two
+            </button>
             <button type="button" onClick={() => onAnswer(new Set([dbId]))}>
               Reload it
             </button>
@@ -35,7 +39,7 @@ const ReplaceLoadedModal = memo(
       >
         <p className="helper-copy">
           The database <code>{dbId}</code> is already loaded from this URL. Reloading it replaces the loaded
-          copy with the one just fetched.
+          copy with the one just fetched. Compare the two to see what changed between them.
         </p>
         <div className="filter-override-grid">
           <div>
@@ -60,6 +64,9 @@ const ReplaceLoadedModal = memo(
             <button type="button" className="secondary-button" onClick={keep}>
               Keep the loaded one
             </button>
+            <button type="button" className="secondary-button" onClick={() => onAnswer('compare')}>
+              Compare the two
+            </button>
             <button type="button" onClick={() => onAnswer(new Set([dbId]))}>
               Replace it
             </button>
@@ -68,7 +75,8 @@ const ReplaceLoadedModal = memo(
       >
         <p className="helper-copy">
           A database with the db_id <code>{dbId}</code> is already loaded. Databases that share a db_id
-          cannot be combined, so the new one either replaces it or stays out.
+          cannot be combined, so the new one either replaces it or stays out. Compare the two to see what
+          differs between them.
         </p>
         <div className="filter-override-grid">
           <div>
