@@ -171,9 +171,15 @@ export function formatCounts(counts) {
   );
 }
 
-// The line a source read through the release mirror adds to its details, or nothing.
-/** @param {{ readThrough?: string | null } | null | undefined} source */
+// The line that says a source was not read from its own URL: through the release mirror, or from the
+// database read in its place. Nothing for the others.
+/** @param {{ readThrough?: string | null, standInUrl?: string | null, requestedUrl?: string } | null | undefined} source */
 export function readThroughFields(source) {
+  if (source?.standInUrl) {
+    const { hostname } = new URL(source.requestedUrl);
+    return [{ label: 'Read from', value: `${source.standInUrl}, since ${hostname} does not let websites read its database` }];
+  }
+
   return source?.readThrough
     ? [{ label: 'Read through', value: `${source.readThrough}, since GitHub does not let websites read release downloads` }]
     : [];

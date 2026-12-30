@@ -73,24 +73,34 @@ function loaded(sourceKind, url, extra = {}) {
   return { inspection: { source: { sourceKind, sourceLabel: url, sourceUrl: url, requestedUrl: url, ...extra } } };
 }
 
-test('entries are marked as loaded by any URL their database was opened from', () => {
+test('entries are marked as loaded by the URL their database was opened from, and the one that led to', () => {
   const pinned = loaded('url', distribution.dbUrl.toUpperCase());
-  const aliased = loaded('url', 'https://example.com/elsewhere.json', { resolvedUrl: jtcores.dbUrl });
+  const redirected = loaded('url', 'https://example.com/elsewhere.json', { sourceUrl: jtcores.dbUrl });
   const upload = { inspection: { source: { sourceKind: 'upload', sourceLabel: 'db.json', sourceUrl: 'blob:https://x/1' } } };
   const entries = [...CATALOG, { key: 'uploaded', dbId: 'mine', dbUrl: 'blob:https://x/1' }];
 
-  assert.deepEqual([...findLoadedKeys(entries, [pinned, aliased, upload])], ['pinned', 'jtcores', 'uploaded']);
+  assert.deepEqual([...findLoadedKeys(entries, [pinned, redirected, upload])], ['pinned', 'jtcores', 'uploaded']);
 });
 
 test('a URL is loaded when a loaded database was opened from it', () => {
   const pinned = loaded('url', distribution.dbUrl);
-  const aliased = loaded('url', 'https://example.com/elsewhere.json', { resolvedUrl: jtcores.dbUrl });
+  const redirected = loaded('url', 'https://example.com/elsewhere.json', { sourceUrl: jtcores.dbUrl });
 
-  assert.equal(isLoadedUrl([pinned, aliased], distribution.dbUrl.toUpperCase()), true);
-  assert.equal(isLoadedUrl([pinned, aliased], jtcores.dbUrl), true);
-  assert.equal(isLoadedUrl([pinned, aliased], updateAll.dbUrl), false);
-  assert.equal(isLoadedUrl([pinned, aliased], 'not a url'), false);
+  assert.equal(isLoadedUrl([pinned, redirected], distribution.dbUrl.toUpperCase()), true);
+  assert.equal(isLoadedUrl([pinned, redirected], jtcores.dbUrl), true);
+  assert.equal(isLoadedUrl([pinned, redirected], updateAll.dbUrl), false);
+  assert.equal(isLoadedUrl([pinned, redirected], 'not a url'), false);
   assert.equal(isLoadedUrl([], distribution.dbUrl), false);
+});
+
+test('a database whose website cannot be read is not the one read in its place', () => {
+  const [devel, , db9] = CATALOG;
+  const standIn = loaded('url', db9.dbUrl, { sourceUrl: devel.dbUrl, standInUrl: devel.dbUrl });
+
+  assert.deepEqual([...findLoadedKeys(CATALOG, [standIn])], ['db9']);
+  assert.equal(isLoadedUrl([standIn], devel.dbUrl), false);
+  assert.equal(selectionIncludesLoadedDatabases([devel], [standIn]), false);
+  assert.deepEqual(entriesToCompare([devel, db9], [standIn]), [devel]);
 });
 
 test('a database opened again from its URL, with its db_id, reloads it', () => {

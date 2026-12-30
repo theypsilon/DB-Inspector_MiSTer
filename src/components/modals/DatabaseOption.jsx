@@ -22,17 +22,18 @@ export function ApproximateDbIdLabel() {
 
 /**
  * A database to choose from the catalog, a list or uploaded files: its db_id, its title, where it comes
- * from, and the filter its list gives it.
- * @param {{ entry: any, selected: boolean, loaded?: boolean, onToggle: () => void }} props
+ * from, and the filter its list gives it. `disabled` while it cannot be chosen.
+ * @param {{ entry: any, selected: boolean, loaded?: boolean, disabled?: boolean, onToggle: () => void }} props
  */
-function DatabaseOption({ entry, selected, loaded = false, onToggle }) {
+function DatabaseOption({ entry, selected, loaded = false, disabled = false, onToggle }) {
   return (
-    <label className={selected ? 'catalog-option catalog-option-selected' : 'catalog-option'}>
+    <label className={['catalog-option', selected && 'catalog-option-selected', disabled && 'catalog-option-disabled'].filter(Boolean).join(' ')}>
       <div className="catalog-option-head">
         <input
           type="checkbox"
           className="catalog-option-check"
           checked={selected}
+          disabled={disabled}
           onChange={onToggle}
           aria-label={describePickerEntry(entry)}
         />

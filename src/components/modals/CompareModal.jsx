@@ -57,18 +57,19 @@ function ComparePlaces({ places, onRemove }) {
 }
 
 // The databases of the catalog, or of the list or files opened in its place, with the chosen ones
-// checked.
+// checked. When every place is taken (`full`), only those can be pressed, to take them out.
 /**
  * @param {{
  *   source: import('../../lib/compareDialog.js').CompareSource | null,
  *   catalog: { options: any[], status: string, error: string },
  *   items: import('../../lib/compareDialog.js').CompareItem[],
+ *   full: boolean,
  *   searchRef: import('react').Ref<HTMLInputElement>,
  *   onToggle: (entry: any) => void,
  *   onShowCatalog: () => void,
  * }} props
  */
-function CompareChoices({ source, catalog, items, searchRef, onToggle, onShowCatalog }) {
+function CompareChoices({ source, catalog, items, full, searchRef, onToggle, onShowCatalog }) {
   const [query, setQuery] = useState('');
   const entries = source ? source.entries : catalog.options;
   const shown = useMemo(() => filterPickerEntries(entries, query.trim().toLowerCase()), [entries, query]);
@@ -112,7 +113,13 @@ function CompareChoices({ source, catalog, items, searchRef, onToggle, onShowCat
         shown.length ? (
           <div className="catalog-list modal-list" role="group" aria-label={source ? 'Databases to choose from' : 'Catalog results'}>
             {shown.map((entry) => (
-              <DatabaseOption key={entry.key} entry={entry} selected={chosenKeys.has(entry.key)} onToggle={() => onToggle(entry)} />
+              <DatabaseOption
+                key={entry.key}
+                entry={entry}
+                selected={chosenKeys.has(entry.key)}
+                disabled={full && !chosenKeys.has(entry.key)}
+                onToggle={() => onToggle(entry)}
+              />
             ))}
           </div>
         ) : (
@@ -130,7 +137,6 @@ function CompareChoices({ source, catalog, items, searchRef, onToggle, onShowCat
  * @param {{
  *   dialog: import('../../lib/compareDialog.js').CompareDialog,
  *   catalog: { options: any[], status: string, error: string },
- *   maxCompared: number,
  *   onToggleEntry: (entry: any) => void,
  *   onUrlChange: (url: string) => void,
  *   onAddUrl: () => void,
@@ -145,7 +151,6 @@ function CompareChoices({ source, catalog, items, searchRef, onToggle, onShowCat
 function CompareModal({
   dialog,
   catalog,
-  maxCompared,
   onToggleEntry,
   onUrlChange,
   onAddUrl,
@@ -157,7 +162,7 @@ function CompareModal({
   onClose,
 }) {
   const { items, url, source, error } = dialog;
-  const status = describeCompareStatus(items, maxCompared);
+  const status = describeCompareStatus(items);
   const dropzone = useFileDropzone(onAddDrop);
   const fileInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const searchRef = useRef(/** @type {HTMLInputElement | null} */ (null));
@@ -210,7 +215,7 @@ function CompareModal({
       }
     >
       <ComparePlaces
-        places={describeComparePlaces(items, maxCompared)}
+        places={describeComparePlaces(items)}
         onRemove={(id) => {
           pressedRef.current = true;
           onRemove(id);
@@ -239,20 +244,20 @@ function CompareModal({
             value={url}
             onChange={(event) => onUrlChange(event.target.value)}
           />
-          <button type="submit" className="secondary-button">
+          <button type="submit" className="secondary-button" disabled={status.full}>
             Add
           </button>
         </form>
         <div
           className={[
             'compare-files',
-            dropzone.isDragActive ? 'dropzone-active' : '',
+            dropzone.isDragActive && !status.full ? 'dropzone-active' : '',
             dropzone.isDropPulseActive ? 'dropzone-drop-feedback' : '',
           ]
             .filter(Boolean)
             .join(' ')}
         >
-          <button type="button" className="dropzone-surface" onClick={() => fileInputRef.current?.click()}>
+          <button type="button" className="dropzone-surface" disabled={status.full} onClick={() => fileInputRef.current?.click()}>
             Choose files, or drop them here
           </button>
           <input
@@ -271,6 +276,7 @@ function CompareModal({
         source={source}
         catalog={catalog}
         items={items}
+        full={status.full}
         searchRef={searchRef}
         onToggle={onToggleEntry}
         onShowCatalog={() => {

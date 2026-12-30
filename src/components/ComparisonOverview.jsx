@@ -148,26 +148,28 @@ function ComparisonOverview({
       {equalContent ? <p className="comparison-verdict">{equalContent}</p> : null}
 
       <div className="comparison-summary">
-        <table className="comparison-table">
-          <thead>
-            <tr>
-              <td />
-              <th scope="col">Files</th>
-              <th scope="col">Folders</th>
-              <th scope="col">Archives</th>
+        {/* On phones its rows are laid out as grids, which some browsers no longer take for a table's
+            without their roles. */}
+        <table className="comparison-table" role="table">
+          <thead role="rowgroup">
+            <tr role="row">
+              <td role="cell" />
+              <th scope="col" role="columnheader">Files</th>
+              <th scope="col" role="columnheader">Folders</th>
+              <th scope="col" role="columnheader">Archives</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {summaryRows(comparison).map(({ key, label, group, changed, counts }) => (
-              <tr key={key} className={group ? 'comparison-row-group' : undefined} style={group?.colors}>
-                <th scope="row">
+              <tr key={key} role="row" className={group ? 'comparison-row-group' : undefined} style={group?.colors}>
+                <th scope="row" role="rowheader">
                   <span className="comparison-row-label">
                     <DiffMark group={group} changed={changed} />
                     <span>{label}</span>
                   </span>
                 </th>
                 {counts.map((count, position) => (
-                  <td key={COUNTED[position]} className={count ? undefined : 'comparison-none'}>
+                  <td key={COUNTED[position]} role="cell" className={count ? undefined : 'comparison-none'}>
                     {count.toLocaleString()}
                   </td>
                 ))}

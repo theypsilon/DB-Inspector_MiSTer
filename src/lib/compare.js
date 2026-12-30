@@ -12,13 +12,13 @@ import { formatCounts, readThroughFields } from './utils.js';
 
 // Compares databases: their filtered trees are merged into one, where each file, folder and archive
 // says which databases have it and what differs between them. Two databases show as a diff does, the
-// first one's side in red with − and the second one's in green with +. Nothing here is limited to
-// two: a database is a side by its place, and any set of sides is a group (see SideGroup), so three
-// or four databases compare the same way, with letters for marks.
+// first one's side in red with − and the second one's in green with +. Among three or four, each has a
+// letter instead of a sign, and the last ones are yellow and blue. Nothing here is made for two of them: a
+// database is a side by its place, and any set of sides is a group (see SideGroup).
 
-// How many databases the page compares at once. The comparison, its rows, its link and the themes'
-// colors (--side-a to --side-d in app.css) work for up to four: raising this offers it.
-export const MAX_COMPARED_DATABASES = 2;
+// How many databases the page compares at once: as many as there are letters below and colors in the
+// themes (--side-a to --side-d in app.css).
+export const MAX_COMPARED_DATABASES = 4;
 
 /** What a comparison shows: only what differs, or everything. @typedef {'differences' | 'all'} CompareMode */
 
@@ -28,9 +28,17 @@ const MARKS_OF_TWO = ['−', '+'];
 // The mark of what every database has, but not alike.
 export const CHANGED_MARK = '≠';
 
-export function canCompareCount(count, max = MAX_COMPARED_DATABASES) {
-  return count >= 2 && count <= max;
+export function canCompareCount(count) {
+  return count >= 2 && count <= MAX_COMPARED_DATABASES;
 }
+
+/** How the page writes a number of compared databases. @param {number} count */
+export function countInWords(count) {
+  return ['none', 'one', 'two', 'three', 'four'][count];
+}
+
+/** How the page writes how many databases can be compared. */
+export const COMPARABLE_COUNT_IN_WORDS = `two to ${countInWords(MAX_COMPARED_DATABASES)}`;
 
 /**
  * One of the compared databases.

@@ -140,12 +140,13 @@ export function getCatalogEntryUrl(loadedSource) {
 }
 
 export function getCatalogMatchUrls(loadedSource) {
-  if (loadedSource.kind !== 'database') {
-    return [];
-  }
+  return loadedSource.kind === 'database' ? getSourceUrls(loadedSource.inspection.source) : [];
+}
 
-  const source = loadedSource.inspection.source;
-  return [...new Set([source.sourceLabel, source.sourceUrl, source.requestedUrl, source.resolvedUrl])]
+// The URLs a loaded source can be opened from: the one it was opened from, and the one that led to. A
+// database read in its place (`standInUrl`) is another one, with a URL of its own.
+export function getSourceUrls({ sourceLabel, sourceUrl, standInUrl }) {
+  return [...new Set([sourceLabel, standInUrl ? '' : sourceUrl])]
     .map((value) => normalizeComparableUrl(value))
     .filter(Boolean);
 }

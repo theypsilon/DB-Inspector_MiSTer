@@ -11,8 +11,8 @@ import {
   mergeCatalogEntries,
   mergeCustomCatalogEntries,
 } from '../lib/catalog.js';
-import { MAX_COMPARED_DATABASES, buildComparisonLink, canCompareCount, startComparisonFilters } from '../lib/compare.js';
-import { describeCompareStatus, findChosenItem } from '../lib/compareDialog.js';
+import { MAX_COMPARED_DATABASES, buildComparisonLink, canCompareCount, countInWords, joinNames, startComparisonFilters } from '../lib/compare.js';
+import { describeCompareStatus, DIALOG_FULL, entriesToJoin, findChosenItem } from '../lib/compareDialog.js';
 import {
   NO_FILTER_DEFAULTS,
   buildListEntryFilterDefaults,
@@ -158,10 +158,8 @@ function initialState() {
 //
 // Loads have a mode: 'replace' shows what they open instead of the loaded databases, 'add' combines
 // it with them, and 'compare' compares it with them. What was opened last decides what the page
-// shows, however long what was opened before it takes to arrive (see startLoad). `maxCompared` is how
-// many databases can be compared; tests raise it.
-/** @param {{ maxCompared?: number }} [options] */
-export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
+// shows, however long what was opened before it takes to arrive (see startLoad).
+export function createAppModel() {
   rewriteOldLink();
   let state = initialState();
   let committed = state;
@@ -499,7 +497,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
       return;
     }
 
-    const canCompare = canCompareCount(ctx.databases.length + incomingCount, maxCompared);
+    const canCompare = canCompareCount(ctx.databases.length + incomingCount);
     ask({ kind: 'loadMode', incomingCount, canCombine: !selectIsComparing(ctx), canCompare }, (mode) => {
       if (mode) {
         start(mode);
@@ -730,7 +728,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // Compares databases with the loaded ones, which come first.
   function compareWithLoaded(items) {
     const databases = [...refs.databases, ...items];
-    if (databases.length > maxCompared) {
+    if (databases.length > MAX_COMPARED_DATABASES) {
       setState({ errorMessage: tooManyComparedMessage(items.map(({ inspection }) => inspection.source.sourceLabel)) });
       return;
     }
@@ -740,7 +738,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   function tooManyComparedMessage(names) {
-    return `Only ${maxCompared} databases can be compared at a time, so ${names.join(' and ')} ${names.length === 1 ? 'was' : 'were'} not opened.`;
+    return `Only ${countInWords(MAX_COMPARED_DATABASES)} databases can be compared at a time, so ${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} not opened.`;
   }
 
   /**
@@ -791,7 +789,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // combined or compared. Own filters go to the loaded databases with their db_id.
   async function loadLinkedSession(ctx, { databases: named, compare, filter: sharedFilter, overrides }) {
     // Compared databases can share a db_id, and are as many as the page compares.
-    const requested = compare ? named.slice(0, maxCompared) : named;
+    const requested = compare ? named.slice(0, MAX_COMPARED_DATABASES) : named;
     const left = named.slice(requested.length);
     const count = requested.length === 1 ? '1 database' : `${requested.length} databases`;
     setState({ loadingMessage: `Fetching ${count}...`, errorMessage: '' });
@@ -1434,7 +1432,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
 
   // Compare, under the uploads: compares the databases found in them, without choosing any.
   function compareUploads(ctx) {
-    const { compare, offer } = describeStagedUploads(committed.uploads, { maxCompared });
+    const { compare, offer } = describeStagedUploads(committed.uploads);
     if (!compare) {
       return;
     }
@@ -1449,7 +1447,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // Compare, in the overview of what is loaded: databases that are combined are compared at once, and
   // the others to compare one with, or to add to a comparison, are chosen in the Compare dialog.
   function compareLoaded() {
-    if (selectIsCombined(committed) && canCompareCount(committed.databases.length, maxCompared)) {
+    if (selectIsCombined(committed) && canCompareCount(committed.databases.length)) {
       showComparison(committed.databases, committed.combinedFilters);
     } else {
       openCompareDialog();
@@ -1460,7 +1458,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // the page's link says it is open, so it can be shared, even with none.
   function openCompareDialog() {
     const { databases } = state;
-    if (databases.length >= maxCompared) {
+    if (databases.length >= MAX_COMPARED_DATABASES) {
       return;
     }
 
@@ -1488,19 +1486,22 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   /** @returns {import('../lib/compareDialog.js').CompareItem} */
-  function createCompareItem({ label, entry = null, database = null, replaced = null }) {
+  function createCompareItem({ label, entry = null, database = null }) {
     compareItemCount += 1;
-    return { id: compareItemCount, label, entry, database, replaced };
+    return { id: compareItemCount, label, entry, database };
   }
 
-  // Reads a database into the dialog's next place or, when all are taken, into the last one, whose
-  // database is back if this one cannot be read. What arrives once its place is gone (its database
-  // was removed or replaced, or the dialog closed) is forgotten. A list, or files, offer their
+  // Reads a database into the dialog's next place, if one is left. What arrives once its place is gone
+  // (its database was removed, or the dialog closed) is forgotten. A list, or files, offer their
   // databases instead. Tells whether it could be read.
-  async function readIntoCompareDialog({ label, entry = null, misterFilter = null, visitedUrls = new Set(), replaced = null }, read) {
-    const before = state.compareDialog.items;
-    const item = createCompareItem({ label, entry, replaced: before.length < maxCompared ? replaced : before.at(-1) });
-    updateCompareDialog(() => ({ items: [...before.slice(0, maxCompared - 1), item], error: '' }));
+  async function readIntoCompareDialog({ label, entry = null, misterFilter = null, visitedUrls = new Set() }, read) {
+    if (state.compareDialog.items.length >= MAX_COMPARED_DATABASES) {
+      updateCompareDialog(() => ({ error: DIALOG_FULL }));
+      return false;
+    }
+
+    const item = createCompareItem({ label, entry });
+    updateCompareDialog(({ items }) => ({ items: [...items, item], error: '' }));
     let loadedSource = null;
     let error = '';
     try {
@@ -1523,30 +1524,25 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
       }
       const database = { inspection, filterDefaults: buildListEntryFilterDefaults(entry ?? {}, misterFilter) };
       updateCompareDialog((dialog) => ({
-        items: dialog.items.map((other) => (other.id === item.id ? { ...item, database, replaced: null } : other)),
+        items: dialog.items.map((other) => (other.id === item.id ? { ...item, database } : other)),
       }));
       return true;
     }
 
     // The databases not chosen yet take the empty places when there is one for each; else they are
     // listed, to choose among them.
-    const chosen = others.flatMap(({ database }) => database ?? []);
-    const joining = loadedSource?.entries.length ? entriesToCompare(loadedSource.entries, chosen) : [];
-    if (joining.length && joining.length <= maxCompared - others.length) {
+    const joining = entriesToJoin(loadedSource?.entries ?? [], others);
+    if (joining.length && joining.length <= MAX_COMPARED_DATABASES - others.length) {
       updateCompareDialog(() => ({ items: others }));
       const visited = addVisitedUrls(visitedUrls, entry?.dbUrl, loadedSource);
-      joining.forEach((next, index) => {
-        void chooseToCompare(next, {
-          misterFilter: loadedSource.misterFilter,
-          visitedUrls: visited,
-          replaced: index === joining.length - 1 ? item.replaced : null,
-        });
-      });
+      for (const next of joining) {
+        void chooseToCompare(next, { misterFilter: loadedSource.misterFilter, visitedUrls: visited });
+      }
       return true;
     }
 
     updateCompareDialog((dialog) => ({
-      items: dialog.items.flatMap((other) => (other.id !== item.id ? other : item.replaced?.database ? item.replaced : [])),
+      items: others,
       ...(joining.length
         ? { source: { label, entries: loadedSource.entries, misterFilter: loadedSource.misterFilter } }
         : { error: [dialog.error, error || `No databases found in ${label}.`].filter(Boolean).join(' ') }),
@@ -1568,12 +1564,12 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // Reads the database of an entry (of the catalog, or of a list or files offered) into the dialog. One
   // that is there already is compared with what its URL holds now, so the browser's cached copy will
   // not do.
-  function chooseToCompare(entry, { misterFilter = null, visitedUrls = new Set(), replaced = null } = {}) {
+  function chooseToCompare(entry, { misterFilter = null, visitedUrls = new Set() } = {}) {
     const url = normalizeComparableUrl(entry.dbUrl);
     const reload = isLoadedUrl(refs.databases.concat(state.compareDialog.items.flatMap(({ database }) => database ?? [])), entry.dbUrl);
     // An uploaded database of the catalog has the address of its file.
     const label = entry.origin ?? uploadedFiles.get(entry.dbUrl)?.label ?? entry.dbUrl;
-    return readIntoCompareDialog({ label, entry, misterFilter, visitedUrls, replaced }, async () => {
+    return readIntoCompareDialog({ label, entry, misterFilter, visitedUrls }, async () => {
       if (url && visitedUrls.has(url)) {
         throw new Error(`Detected a loop while following linked databases from ${entry.dbUrl}.`);
       }
@@ -1633,7 +1629,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // typed. Back returns to the dialog.
   function compareChosen() {
     const items = state.compareDialog?.items ?? [];
-    if (!describeCompareStatus(items, maxCompared).ready) {
+    if (!describeCompareStatus(items).ready) {
       return;
     }
 
@@ -1868,7 +1864,6 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   return {
-    maxCompared,
     getState,
     subscribe,
     commit,

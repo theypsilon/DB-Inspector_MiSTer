@@ -11,7 +11,6 @@ import { describeStagedUploads } from '../lib/uploads.js';
  * databases as can be compared, and Open, which says what it opens (see describeStagedUploads).
  * @param {{
  *   uploads: any[],
- *   maxCompared?: number,
  *   onAddFiles: () => void,
  *   onRemove: (id: number) => void,
  *   onClear: () => void,
@@ -19,8 +18,8 @@ import { describeStagedUploads } from '../lib/uploads.js';
  *   onOpen: () => void,
  * }} props
  */
-function StagedUploads({ uploads, maxCompared, onAddFiles, onRemove, onClear, onCompare, onOpen }) {
-  const { rows, action, compare, summary } = describeStagedUploads(uploads, { maxCompared });
+function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onCompare, onOpen }) {
+  const { rows, action, compare, summary } = describeStagedUploads(uploads);
   const listRef = useRef(/** @type {HTMLUListElement | null} */ (null));
   // A removed item's place: the remove button now there, or the last one, takes the focus.
   const focusAfterRemove = useRef(/** @type {number | null} */ (null));

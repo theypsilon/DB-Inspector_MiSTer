@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { openApp } from '../support/app.js';
+import { openApp, zipJson } from '../support/app.js';
 
 // Mirrors tests/catalog-session-merge.spec.js.
 
@@ -125,6 +125,46 @@ test('loading a URL registered in the catalog uses the existing entry without ad
   assert.deepEqual(picker.loaded, ['Alternate Distribution (distribution_mister)']);
   assert.equal(optionsWith(picker, 'Primary Distribution').length, 1);
   assert.equal(optionsWith(picker, 'Alternate Distribution').length, 1);
+});
+
+test('a fork read from the database it is a fork of, as its website cannot be read, is not taken for that one', async () => {
+  const ORIGINAL_URL = 'https://raw.githubusercontent.com/MiSTer-devel/Distribution_MiSTer/main/db.json.zip';
+  const FORK_URL = 'https://www.aitorgomez.net/static/mistermain/db.json.zip';
+  const catalog = `
+self.original = Database(db_id='distribution_mister', db_url='${ORIGINAL_URL}', title='The original')
+self.fork = Database(db_id='distribution_mister', db_url='${FORK_URL}', title='The fork')
+`;
+  app = await openApp('/', {
+    routes: {
+      [RUNTIME_CATALOG_URL]: { body: catalog, contentType: 'text/plain' },
+      [MULTIDATABASES_CATALOG_URL]: { body: MULTIDATABASES_CATALOG_SOURCE, contentType: 'text/markdown' },
+      [ORIGINAL_URL]: { body: zipJson(buildDatabase('distribution_mister')), contentType: 'application/zip' },
+    },
+  });
+  const [original, fork] = ['The original (distribution_mister)', 'The fork (distribution_mister)'];
+
+  // Opened by its URL, it takes its own place in the catalog.
+  await app.fetch(FORK_URL);
+  assert.equal(app.hash, `#db=${FORK_URL}`);
+  const picker = app.openCatalog();
+  assert.deepEqual(optionsWith(picker, '(distribution_mister)'), [original, fork]);
+  assert.deepEqual(picker.loaded, [fork]);
+  // The other one can join it.
+  picker.click(original);
+  await picker.open();
+  assert.equal(app.prompt.kind, 'loadMode');
+  await app.compare();
+  assert.equal(app.hash, `#db=${FORK_URL}&db=${ORIGINAL_URL}&compare`);
+
+  // In the Compare dialog too, each is checked, and taken out, on its own.
+  await app.openLink('#compare');
+  await app.compareDialog.click('The fork');
+  assert.deepEqual(app.compareDialog.chosen, [fork]);
+  await app.compareDialog.click('The original');
+  assert.deepEqual(app.compareDialog.chosen, [original, fork]);
+  assert.deepEqual(app.compareDialog.sources, [FORK_URL, ORIGINAL_URL]);
+  await app.compareDialog.click('The original');
+  assert.deepEqual(app.compareDialog.sources, [FORK_URL]);
 });
 
 test('catalog selections keep the active filter until the user clears it', async () => {

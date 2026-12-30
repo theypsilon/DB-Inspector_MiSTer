@@ -30,9 +30,9 @@ const UPDATE_ALL_DEFAULTS = [
 ];
 const EDGE_NAME = 'Main Distribution: MiSTer-devel (Edge Linux) (distribution_mister)';
 
-function renderCatalog({ options = CATALOG, loadedDatabases = [], maxCompared = undefined } = {}) {
+function renderCatalog({ options = CATALOG, loadedDatabases = [] } = {}) {
   const props = { onClose: vi.fn(), onOpenDatabases: vi.fn(), onCompareDatabases: vi.fn() };
-  render(<CatalogPickerModal options={options} status="ready" error="" loadedDatabases={loadedDatabases} maxCompared={maxCompared} {...props} />);
+  render(<CatalogPickerModal options={options} status="ready" error="" loadedDatabases={loadedDatabases} {...props} />);
   return { ...props, dialog: screen.getByRole('dialog', { name: 'Browse database catalog' }), user: userEvent.setup() };
 }
 
@@ -114,18 +114,26 @@ describe('the catalog picker', () => {
     expect(selectedNames(dialog)).toEqual([all[0], EDGE_NAME, ...all.slice(2)]);
   });
 
-  test('Compare compares two selected databases with each other after closing, and says so while it cannot', async () => {
+  test('Compare compares two to four selected databases with each other after closing, and says so while it cannot', async () => {
     const { dialog, user, onClose, onOpenDatabases, onCompareDatabases } = renderCatalog();
     const compare = within(dialog).getByRole('button', { name: 'Compare' });
+    const cannot = [true, 'Select two to four databases to compare them.'];
     await user.click(within(dialog).getByRole('checkbox', { name: EDGE_NAME }));
-    expect([compare.disabled, compare.title]).toEqual([true, 'Select two databases to compare them.']);
+    expect([compare.disabled, compare.title]).toEqual(cannot);
     await user.click(within(dialog).getByRole('checkbox', { name: UPDATE_ALL_DEFAULTS[2] }));
+    expect([compare.disabled, compare.title]).toEqual([false, '']);
+    await user.click(within(dialog).getByRole('button', { name: 'Select all' }));
+    expect(selectedNames(dialog)).toHaveLength(6);
+    expect([compare.disabled, compare.title]).toEqual(cannot);
+    for (const name of [UPDATE_ALL_DEFAULTS[0], UPDATE_ALL_DEFAULTS[3], 'Extra (MultiDatabases/extra)']) {
+      await user.click(within(dialog).getByRole('checkbox', { name }));
+    }
     expect([compare.disabled, compare.title]).toEqual([false, '']);
 
     await user.click(compare);
     expect(onClose).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(onCompareDatabases).toHaveBeenCalledTimes(1));
-    expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([EDGE.dbUrl, JTCORES.dbUrl]);
+    expect(onCompareDatabases.mock.calls[0][0].map(({ dbUrl }) => dbUrl)).toEqual([EDGE.dbUrl, JTCORES.dbUrl, ARCADE.dbUrl]);
     expect(onOpenDatabases).not.toHaveBeenCalled();
   });
 

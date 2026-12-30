@@ -45,18 +45,20 @@ test('reviewing lists the entries selected when the review started, unchecked or
   assert.deepEqual(listedPickerEntries(entries, { query: 'delta', reviewKeys }), []);
 });
 
-test('Compare compares two selected databases, and says so while there are more or fewer', () => {
-  const selected = (count, options) => describePickerActions(Array.from({ length: count }, (_, index) => entry(`db_${index}`)), options);
+test('Compare compares two to four selected databases, and says so while there are more or fewer', () => {
+  const selected = (count) => describePickerActions(Array.from({ length: count }, (_, index) => entry(`db_${index}`)));
 
-  assert.deepEqual([0, 1, 2, 3].map((count) => selected(count).compare.disabled), [true, true, false, true]);
-  assert.deepEqual([1, 2].map((count) => selected(count).compare.hint), ['Select two databases to compare them.', '']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((count) => selected(count).compare.disabled), [true, true, false, false, false, true]);
+  assert.deepEqual([1, 2, 4, 5].map((count) => selected(count).compare.hint), [
+    'Select two to four databases to compare them.',
+    '',
+    '',
+    'Select two to four databases to compare them.',
+  ]);
   // Opening them does not depend on it.
   assert.deepEqual([0, 1, 3].map((count) => selected(count).open), [
     { label: 'Open selected databases', disabled: true },
     { label: 'Open selected database', disabled: false },
     { label: 'Open 3 selected databases', disabled: false },
   ]);
-  // Up to four, when that many can be compared.
-  assert.deepEqual([1, 2, 4, 5].map((count) => selected(count, { maxCompared: 4 }).compare.disabled), [true, false, false, true]);
-  assert.equal(selected(1, { maxCompared: 4 }).compare.hint, 'Select two to 4 databases to compare them.');
 });

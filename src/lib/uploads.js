@@ -1,4 +1,4 @@
-import { MAX_COMPARED_DATABASES, canCompareCount } from './compare.js';
+import { canCompareCount, countInWords } from './compare.js';
 import { formatBytes, readUploadCandidate } from './database.js';
 import { countOf } from './selection.js';
 
@@ -268,9 +268,8 @@ export function offerStagedUploads(items) {
  * database Downloader would not accept can still be opened alone ('Open anyway'), with its issues.
  * `compare` is its Compare button, or null unless there are as many databases as can be compared.
  * @param {{ id: number, kind: 'file' | 'folder', name: string, phase: string, visited: number, read: number, total: number, files: number, result: any }[]} items
- * @param {{ maxCompared?: number }} [options]
  */
-export function describeStagedUploads(items, { maxCompared = MAX_COMPARED_DATABASES } = {}) {
+export function describeStagedUploads(items) {
   const offer = offerStagedUploads(items);
   const rows = items.map((item) => describeStagedUpload(item, offer.byItem.get(item.id)));
   const busy = items.filter(({ phase }) => phase !== 'done' && phase !== 'failed').length;
@@ -288,8 +287,7 @@ export function describeStagedUploads(items, { maxCompared = MAX_COMPARED_DATABA
     action = { kind: count === 1 ? 'one' : 'choose', label: count === 1 ? 'Open database' : `Open ${count} databases…`, disabled: false };
   }
 
-  const compare =
-    !busy && canCompareCount(count, maxCompared) ? { label: `Compare the ${count === 2 ? 'two' : count} databases` } : null;
+  const compare = !busy && canCompareCount(count) ? { label: `Compare the ${countInWords(count)} databases` } : null;
   const summary = busy
     ? `Reading ${countOf(busy, 'item')}…`
     : `${countOf(count, 'database')} in ${countOf(items.length, 'item')}, ready to open.`;

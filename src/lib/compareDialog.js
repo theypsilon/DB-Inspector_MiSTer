@@ -1,4 +1,4 @@
-import { canCompareCount, createSideGroups, describeSides } from './compare.js';
+import { COMPARABLE_COUNT_IN_WORDS, MAX_COMPARED_DATABASES, canCompareCount, countInWords, createSideGroups, describeSides } from './compare.js';
 import { countOf, entryKeys, findLoadedKeys } from './selection.js';
 
 // The Compare dialog: the databases to compare, each in its place, chosen from the catalog, by URL or
@@ -13,7 +13,6 @@ import { countOf, entryKeys, findLoadedKeys } from './selection.js';
  * @property {any} entry What it was chosen as: an entry of the catalog, of a list or of files, or just a URL
  *   (`{ dbUrl }`); null for a loaded database and for a file.
  * @property {{ inspection: any, filterDefaults: any } | null} database null while it is being read.
- * @property {CompareItem | null} replaced What was in its place, which is back if it cannot be read.
  */
 
 /**
@@ -28,16 +27,15 @@ import { countOf, entryKeys, findLoadedKeys } from './selection.js';
  * databases need, and one more while more can be compared. `group` has the mark and the colors its
  * database gets in the comparison; the place for one more has none yet.
  * @param {CompareItem[]} items
- * @param {number} maxCompared
  * @returns {{ item: CompareItem | null, group: import('./compare.js').SideGroup | null, name: string, from: string }[]}
  *   `name` is '' while the db_id is not known
  */
-export function describeComparePlaces(items, maxCompared) {
+export function describeComparePlaces(items) {
   const dbIds = items.map(({ database, entry }) => database?.inspection.overview.dbId || entry?.dbId || '');
   const count = Math.max(2, items.length);
   const sides = describeSides(Array.from({ length: count }, (_, index) => dbIds[index] ?? ''));
   const groupOf = createSideGroups(sides);
-  return Array.from({ length: Math.min(maxCompared, Math.max(2, items.length + 1)) }, (_, index) => ({
+  return Array.from({ length: Math.min(MAX_COMPARED_DATABASES, Math.max(2, items.length + 1)) }, (_, index) => ({
     item: items[index] ?? null,
     group: index < count ? groupOf(1 << index) : null,
     name: dbIds[index] ? sides[index].name : '',
@@ -45,20 +43,26 @@ export function describeComparePlaces(items, maxCompared) {
   }));
 }
 
+const MOST = countInWords(MAX_COMPARED_DATABASES);
+/** What the dialog says when every place is taken. */
+export const DIALOG_FULL = `${MOST[0].toUpperCase()}${MOST.slice(1)} is the most: remove one to add another.`;
+
 /**
- * Whether the databases can be compared, and what the dialog says about it.
+ * Whether the databases can be compared, whether every place is taken (`full`), so that none can be added
+ * until one is removed, and what the dialog says about it.
  * @param {CompareItem[]} items
- * @param {number} maxCompared
  */
-export function describeCompareStatus(items, maxCompared) {
+export function describeCompareStatus(items) {
+  const full = items.length >= MAX_COMPARED_DATABASES;
   const reading = items.filter(({ database }) => !database).length;
   if (reading) {
-    return { ready: false, text: `Reading ${countOf(reading, 'database')}…` };
+    return { ready: false, full, text: `Reading ${countOf(reading, 'database')}…` };
   }
-  if (!canCompareCount(items.length, maxCompared)) {
-    return { ready: false, text: items.length ? 'Choose one more database.' : 'Choose two databases.' };
+  if (!canCompareCount(items.length)) {
+    const text = items.length ? 'Choose one more database.' : `Choose ${COMPARABLE_COUNT_IN_WORDS} databases.`;
+    return { ready: false, full, text };
   }
-  return { ready: true, text: items.length < maxCompared ? 'Ready to compare, or add another.' : 'Ready to compare.' };
+  return { ready: true, full, text: full ? `Ready to compare. ${DIALOG_FULL}` : 'Ready to compare, or add another.' };
 }
 
 /**
@@ -76,6 +80,18 @@ export function findChosenKeys(entries, items) {
     }
   }
   return chosen;
+}
+
+/**
+ * The entries of a list, or of files, that join the databases in the dialog: those that are not there, or
+ * all of them when they all are, to compare what is there with what their sources hold now.
+ * @param {any[]} entries
+ * @param {CompareItem[]} items
+ */
+export function entriesToJoin(entries, items) {
+  const chosenKeys = findChosenKeys(entries, items);
+  const others = entries.filter(({ key }) => !chosenKeys.has(key));
+  return others.length ? others : entries;
 }
 
 /**

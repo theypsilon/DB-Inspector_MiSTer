@@ -34,6 +34,8 @@ const LEGACY_ZIP_KIND_TO_ARCHIVE_EXTRACT = {
   extract_single_files: 'selective',
 };
 const SUPPORTED_REMOTE_SOURCE_SUFFIXES = ['.json', '.json.zip', '.ini', '.ini.zip'];
+// Databases whose website does not let browsers read them, and the one read in their place. That is another
+// database: a source read this way says so (`standInUrl`).
 const REMOTE_SOURCE_URL_ALIASES = new Map([
   [
     'https://www.aitorgomez.net/static/mistermain/db.json.zip',
@@ -125,15 +127,15 @@ export function isDownloaderDatabase(json) {
 // cached copy.
 export async function loadDatabaseSourceUrl(input, { reload = false } = {}) {
   const requestedUrl = normalizeSupportedSourceUrl(input);
-  const resolvedUrl = resolveRemoteSourceUrl(requestedUrl);
-  const decoded = await fetchSupportedSource(resolvedUrl, { reload });
+  const standInUrl = REMOTE_SOURCE_URL_ALIASES.get(requestedUrl) ?? null;
+  const decoded = await fetchSupportedSource(standInUrl ?? requestedUrl, { reload });
 
   return buildLoadedSource(decoded, {
     sourceKind: 'url',
     sourceLabel: requestedUrl,
     sourceUrl: decoded.finalUrl,
     requestedUrl,
-    resolvedUrl,
+    standInUrl,
     readThrough: decoded.readThrough,
     containerType: decoded.containerType,
     extractedEntry: decoded.entryName,
@@ -325,10 +327,6 @@ function normalizeSupportedSourceUrl(input, { baseUrl = null } = {}) {
   }
 
   return parsedUrl.toString();
-}
-
-function resolveRemoteSourceUrl(url) {
-  return REMOTE_SOURCE_URL_ALIASES.get(url) ?? url;
 }
 
 async function fetchSupportedSource(url, { reload = false } = {}) {

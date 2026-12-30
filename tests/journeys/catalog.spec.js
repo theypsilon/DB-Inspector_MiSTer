@@ -2,11 +2,12 @@ import { expect, test } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
-// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; nor
-// wider than any screen with a long title, or an issue about a long path, whose message keeps its
-// room; the catalog's tooltip and focus ring; and Clear loading the start page afresh, with Back
-// opening the database again. What the catalog lists and selects, its questions, and the combined
-// databases' list are checked in the component and unit tests.
+// in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; how
+// four compared databases are laid out and colored; nothing wider than any screen with a long title,
+// or an issue about a long path, whose message keeps its room; the catalog's tooltip and focus ring;
+// and Clear loading the start page afresh, with Back opening the database again. What the catalog lists
+// and selects, its questions, and the combined databases' list are checked in the component and unit
+// tests.
 
 const RUNTIME_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/Update_All_MiSTer/master/src/update_all/databases.py';
 const MULTIDATABASES_CATALOG_URL = 'https://raw.githubusercontent.com/theypsilon/MultiDatabases_MiSTer/main/README.md';
@@ -217,33 +218,14 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     const body = Buffer.from(zipSync({ 'db.json': strToU8(JSON.stringify(buildVersion(dbId, version))) }));
     await page.route(versionUrl(version), (route) => route.fulfill({ status: 200, contentType: 'application/zip', body }));
   }
-  const fits = async () => {
-    for (const width of [360, 320]) {
-      await page.setViewportSize({ width, height: 800 });
-      await expect.poll(() => page.evaluate(findWiderThanScreen), `${width}px`).toEqual([]);
-      // The cards, the versions of a field and the bars of runs hide what does not fit in them.
-      await expect.poll(() => page.locator('.comparison-card, .diff-versions, .tree-run').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
-      await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
-      await expect.poll(() => page.evaluate(findNamesInColumns), `${width}px`).toEqual([]);
-    }
-  };
-  const dialogFits = async (dialog) => {
-    for (const width of [360, 320]) {
-      await page.setViewportSize({ width, height: 800 });
-      await expect.poll(() => dialog.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
-    }
-  };
-  // Without its header, whose copy button has a tooltip that reaches past it.
-  const compareDialogFits = async (dialog) => {
-    await dialogFits(dialog.locator('.modal-body, .modal-footer'));
-    expect(await page.evaluate(findNamesInColumns)).toEqual([]);
-  };
 
   await test.step('the dialog that chooses what to compare: with one database, after an address that fails, and with a list and two databases', async () => {
     const listUrl = `https://raw.githubusercontent.com/${dbId}/lists/a_downloader_with_a_long_file_name.ini`;
+    // More databases than there is room for, so some are chosen from it.
+    const listed = [[dbId, versionUrl('newer')], ['jtcores', JTCORES_URL], ['arcade_roms_db', ARCADE_URL], ['update_all_mister', UPDATE_ALL_URL]];
     await page.route(versionUrl('missing'), (route) => route.fulfill({ status: 404, body: 'Not found' }));
     await page.route(listUrl, (route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: `[${dbId}]\ndb_url = ${versionUrl('newer')}\n\n[jtcores]\ndb_url = ${JTCORES_URL}\n` }),
+      route.fulfill({ status: 200, contentType: 'text/plain', body: listed.map(([id, url]) => `[${id}]\ndb_url = ${url}\n`).join('\n') }),
     );
     await page.goto(`/#db=${encodeURIComponent(versionUrl('older'))}`);
     await page.locator('#section-database').getByRole('button', { name: 'Compare' }).click();
@@ -254,24 +236,24 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     };
     await add(versionUrl('missing'));
     await expect(dialog.getByRole('alert')).toContainText(versionUrl('missing'));
-    await compareDialogFits(dialog);
+    await expectCompareDialogFits(page, dialog);
     await add(listUrl);
     await dialog.getByRole('group', { name: 'Databases to choose from' }).getByRole('checkbox', { name: new RegExp(dbId) }).check();
-    await expect(dialog.getByRole('status')).toHaveText('Ready to compare.');
-    await compareDialogFits(dialog);
+    await expect(dialog.getByRole('status')).toHaveText('Ready to compare, or add another.');
+    await expectCompareDialogFits(page, dialog);
     await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
   });
 
   await test.step('the comparison: its cards, its counts, its rows and what differs in one, and its issues', async () => {
     await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
-    await fits();
+    await expectComparisonFits(page);
     await page.locator('#section-files .tree-entry h3', { hasText: 'changed' }).first().click();
     await expect(page.locator('#section-files .diff-version').first()).toBeVisible();
-    await fits();
+    await expectComparisonFits(page);
     // With every detail.
     await page.getByRole('button', { name: 'Detailed toggle' }).click();
     await expect(page.locator('#section-archives .diff-version').first()).toBeAttached();
-    await fits();
+    await expectComparisonFits(page);
   });
 
   await test.step('the bar of a run says all it holds, on as many lines as it takes', async () => {
@@ -282,16 +264,116 @@ test('on a phone, a comparison of two versions of a long db_id, and what leads t
     }
     const said = files.locator('.tree-run-text', { hasText: '10 folders and 11 files' });
     await expect(said).toBeVisible();
-    await fits();
+    await expectComparisonFits(page);
     expect(await said.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
   });
 
-  await test.step('the question before leaving it', async () => {
+  await test.step('the question before comparing one more with them', async () => {
+    await page.getByLabel('URL', { exact: true }).fill(COIN_OP_URL);
+    await page.getByRole('button', { name: 'Fetch database' }).click();
+    const question = page.getByRole('dialog', { name: 'Compare with the loaded databases?' });
+    await expect(question).toBeVisible();
+    await expectDialogFits(page, question);
+  });
+});
+
+// Starts on a fresh page, so it runs beside the others.
+test('four compared databases are laid out two by two until all fit on a line, each in its color, and are no wider than a phone', async ({ page }) => {
+  const dbId = 'Coin-OpCollection/Distribution-MiSTerFPGA';
+  const versions = ['first', 'second', 'third', 'fourth'];
+  // The last one is of a fork, whose name has nowhere to break; its card says it.
+  const fork = 'theypsilon_unofficial_databases/Distribution_with_RetroAchievements';
+  const [first, second, third, fourth] = versions.map((version, index) => `https://raw.githubusercontent.com/${index === 3 ? fork : dbId}/${version}/a_database_with_a_long_file_name.json`);
+  for (const [index, url] of [first, second, third, fourth].entries()) {
+    const database = buildVersion(dbId, versions[index]);
+    // A file for each group of them there can be, named after it: AB.mra is in the first two.
+    for (const group of ['A', 'B', 'C', 'D', 'AB', 'AC', 'AD', 'BC', 'BD', 'CD', 'ABC', 'ABD', 'ACD', 'BCD']) {
+      if (group.includes('ABCD'[index])) {
+        database.files[`_Arcade/${group}.mra`] = { size: 1, hash: 'shared' };
+      }
+    }
+    await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(database) }));
+  }
+  const files = page.locator('#section-files');
+  const rowNamed = (name) => files.locator('.tree-entry', { has: page.getByRole('heading', { name, exact: true }) });
+  const cards = page.locator('.comparison-card');
+  const expectCardsOnLines = async (width, lines) => {
+    await page.setViewportSize({ width, height: 960 });
+    await expect.poll(() => cards.evaluateAll(countOnEachLine), `${width}px`).toEqual(lines);
+    await expect.poll(() => cards.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+  };
+
+  await test.step('the cards go two to a line until four fit in one, and what they hold stays in them', async () => {
+    await page.goto(`/#db=${first}&db=${second}&db=${third}&db=${fourth}&compare`);
+    await expect(page.getByRole('heading', { name: '4 compared databases' })).toBeVisible();
+    await expect(cards.last().getByRole('link', { name: fork, exact: true })).toBeVisible();
+    for (const [width, lines] of [[1440, [4]], [1300, [4]], [1299, [2, 2]], [768, [2, 2]]]) {
+      await expectCardsOnLines(width, lines);
+      // Its icon keeps its size beside a name that takes several lines.
+      expect(await cards.locator('.github-repo-link svg').evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().width))).toEqual([14, 14, 14, 14]);
+    }
+  });
+
+  await test.step('what one of them has is painted in its color, and what several have, in a stripe of each', async () => {
+    const painted = (name) => rowNamed(name).evaluate((row) => getComputedStyle(row, '::before').background);
+    await files.getByRole('button', { name: 'Close all' }).click();
+    await rowNamed('_Arcade').getByRole('button', { name: '+', exact: true }).click();
+    // What the browser makes of a background, to compare it with a row's.
+    const backgrounds = await page.evaluate((values) => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      const read = values.map((value) => {
+        probe.style.background = value;
+        return getComputedStyle(probe).background;
+      });
+      probe.remove();
+      return read;
+    }, ['var(--side-d-row)', 'linear-gradient(90deg, var(--side-a-row) 0% 50%, var(--side-b-row) 50% 100%)']);
+    expect(new Set(backgrounds).size).toBe(2);
+    expect([await painted('fourth'), await painted('AB.mra')]).toEqual(backgrounds);
+  });
+
+  await test.step('the counts of a folder with something for every group take the lines they need, and leave its name its room', async () => {
+    for (const width of [1440, 961, 721, 360, 320]) {
+      await page.setViewportSize({ width, height: 960 });
+      await files.getByRole('button', { name: 'Close all' }).scrollIntoViewIfNeeded();
+      const counts = rowNamed('_Arcade').locator('.diff-count');
+      await expect(counts).toHaveCount(15);
+      await expect.poll(() => files.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
+      expect((await counts.evaluateAll(countOnEachLine)).length, `${width}px`).toBeLessThanOrEqual(4);
+    }
+  });
+
+  await test.step('on a phone nothing is wider than the screen, and each count is under its column’s name, below what it counts', async () => {
+    await expectComparisonFits(page);
+    expect(await page.locator('.comparison-table').evaluate(findMisplacedCounts)).toEqual([]);
+  });
+
+  await test.step('the question before leaving them', async () => {
     await page.getByLabel('URL', { exact: true }).fill(COIN_OP_URL);
     await page.getByRole('button', { name: 'Fetch database' }).click();
     const question = page.getByRole('dialog', { name: 'Close the comparison?' });
     await expect(question).toBeVisible();
-    await dialogFits(question);
+    await expectDialogFits(page, question);
+    await question.getByRole('button', { name: 'Cancel' }).click();
+  });
+
+  await test.step('three share a line; and in the dialog, the four places go two to a line, and what cannot be added is dimmed', async () => {
+    await page.getByRole('button', { name: `Remove ${dbId} (fourth)` }).click();
+    await expect(cards).toHaveCount(3);
+    await expectCardsOnLines(1024, [3]);
+    await page.getByRole('button', { name: 'Add database' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare' });
+    const option = (url) => dialog.locator('.catalog-option', { hasText: url });
+    const controls = [option(fourth), option(ARCADE_URL), dialog.getByRole('button', { name: 'Choose files' })];
+    const opacities = () => Promise.all(controls.map((control) => control.evaluate((element) => getComputedStyle(element).opacity)));
+    expect(await opacities()).toEqual(['1', '1', '1']);
+    await dialog.getByLabel('URL', { exact: true }).fill(fourth);
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Ready to compare. Four is the most: remove one to add another.');
+    // The one just added can be taken out from here too.
+    expect(await opacities()).toEqual(['1', '0.55', '0.55']);
+    expect(await dialog.locator('.compare-place').evaluateAll(countOnEachLine)).toEqual([2, 2]);
+    await expectCompareDialogFits(page, dialog);
   });
 });
 
@@ -397,6 +479,32 @@ test('Clear loads the start page afresh, and Back opens the database again', asy
   });
 });
 
+// The page of a comparison, at a phone's widths: no wider than the screen, nor its parts than theirs.
+async function expectComparisonFits(page) {
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => page.evaluate(findWiderThanScreen), `${width}px`).toEqual([]);
+    // The cards, the versions of a field and the bars of runs hide what does not fit in them.
+    await expect.poll(() => page.locator('.comparison-card, .diff-versions, .tree-run').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+    await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
+    await expect.poll(() => page.evaluate(findNamesInColumns), `${width}px`).toEqual([]);
+  }
+}
+
+// A dialog, or its parts, at the same widths.
+async function expectDialogFits(page, dialog) {
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => dialog.evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+  }
+}
+
+// The Compare dialog without its header, whose copy button has a tooltip that reaches past it.
+async function expectCompareDialogFits(page, dialog) {
+  await expectDialogFits(page, dialog.locator('.modal-body, .modal-footer'));
+  expect(await page.evaluate(findNamesInColumns)).toEqual([]);
+}
+
 // Runs in the page. Nothing when the page fits the screen; otherwise by how much it does not, and
 // each element that sticks out past the screen's edge while its parent does not.
 function findWiderThanScreen() {
@@ -472,20 +580,44 @@ function readIssueLines(lines) {
   });
 }
 
-// Runs in the page, on the lines of folders with counts: those whose counts leave their name less than
-// 7rem, or reach past their line.
+// Runs in the page, on the lines of folders with counts: those that leave their name less than 7rem, cut
+// a count, or have one over something else.
 function findCountsInTheWay(lines) {
   const least = 7 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const overlap = (one, other) => one.left < other.right - 0.5 && other.left < one.right - 0.5 && one.top < other.bottom - 0.5 && other.top < one.bottom - 0.5;
   return lines
     .filter((line) => {
       const name = line.querySelector('h3');
-      const past = line.querySelector('.diff-tally').getBoundingClientRect().right - line.getBoundingClientRect().right;
-      return name.clientWidth < Math.min(least, name.scrollWidth) || past > 0.5;
+      const tally = line.querySelector('.diff-tally');
+      const room = line.getBoundingClientRect();
+      const counts = [...tally.children].map((count) => count.getBoundingClientRect());
+      const others = [...line.children].filter((part) => part !== tally).map((part) => part.getBoundingClientRect());
+      const cut = counts.some(({ left, right, bottom }) => left < room.left - 0.5 || right > room.right + 0.5 || bottom > room.bottom + 0.5);
+      return name.clientWidth < Math.min(least, name.scrollWidth) || cut || counts.some((count) => others.some((other) => overlap(count, other)));
     })
     .map((line) => line.textContent);
 }
 
-// Two versions of a database with a long db_id: files, folders, tags, archives and issues that differ,
+// Runs in the page, on boxes laid out in lines: how many each line has.
+function countOnEachLine(boxes) {
+  const tops = boxes.map((box) => Math.round(box.getBoundingClientRect().top));
+  return [...new Set(tops)].map((top) => tops.filter((other) => other === top).length);
+}
+
+// Runs in the page, on the counts of a comparison: the rows where what is counted does not have the
+// line to itself, or its counts are not on one line below it, each at the end of its column.
+function findMisplacedCounts(table) {
+  const ends = [...table.querySelectorAll('thead th')].map((title) => Math.round(title.getBoundingClientRect().right));
+  return [...table.querySelectorAll('tbody tr')]
+    .filter((row) => {
+      const [name, ...counts] = [...row.cells].map((cell) => cell.getBoundingClientRect());
+      const placed = counts.every(({ top, right }, index) => top >= name.bottom - 0.5 && Math.abs(top - counts[0].top) < 0.5 && Math.round(right) === ends[index]);
+      return !placed || Math.abs(name.width - row.getBoundingClientRect().width) > 0.5;
+    })
+    .map((row) => row.textContent);
+}
+
+// Versions of a database with a long db_id: files, folders, tags, archives and issues that differ,
 // under long names.
 function buildVersion(dbId, version) {
   const newer = version === 'newer';

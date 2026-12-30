@@ -82,6 +82,15 @@ describe('the database overview', () => {
     expect(screen.queryByText('Read through')).toBeNull();
   });
 
+  test('a database read in place of the one of a website that websites cannot read says so, too', async () => {
+    const read = await fromUrl(database('distribution_mister'), 'https://www.example.com/db.json');
+    expect(screen.queryByText('Read from')).toBeNull();
+    const standInUrl = 'https://raw.githubusercontent.com/owner/repo/main/db.json.zip';
+    render(<DatabaseOverview inspection={{ ...read, source: { ...read.source, standInUrl } }} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />);
+    expect(screen.getByText('Read from')).toBeTruthy();
+    expect(screen.getByText(`${standInUrl}, since www.example.com does not let websites read its database`)).toBeTruthy();
+  });
+
   test('Clear database asks to clear it, uploaded or not', async () => {
     const onClear = vi.fn();
     render(<DatabaseOverview inspection={await inspect(database('mine'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} onClear={onClear} />);

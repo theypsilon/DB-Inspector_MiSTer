@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  COMPARABLE_COUNT_IN_WORDS,
   MAX_COMPARED_DATABASES,
   buildComparisonLink,
   canCompareCount,
   compareDatabaseViews,
   compareOverviews,
+  countInWords,
   describeEqualContent,
   describeSides,
   describeTally,
@@ -483,10 +485,12 @@ test('the FILTER panel says how much is compared: all of it, what the filter lea
   assert.equal(await copy('arcade !arcade ('), 'The current filter is invalid, so the full databases are compared.');
 });
 
-test('two databases are compared for now, and never one alone', () => {
-  assert.equal(MAX_COMPARED_DATABASES, 2);
-  assert.deepEqual([0, 1, 2, 3].filter((count) => canCompareCount(count)), [2]);
-  assert.deepEqual([0, 1, 2, 3, 4, 5].filter((count) => canCompareCount(count, 4)), [2, 3, 4]);
+test('two to four databases are compared, and never one alone', () => {
+  assert.equal(MAX_COMPARED_DATABASES, 4);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].filter((count) => canCompareCount(count)), [2, 3, 4]);
+  // As the page writes them.
+  assert.equal(COMPARABLE_COUNT_IN_WORDS, 'two to four');
+  assert.deepEqual([2, 3, 4].map(countInWords), ['two', 'three', 'four']);
 });
 
 test('the cards show the databases side by side, with what differs between them', async () => {
@@ -508,6 +512,11 @@ test('the cards show the databases side by side, with what differs between them'
   const third = await inspect(database('third', { tag_dictionary: { arcade: 0, old_tag: 1, new_tag: 2 } }));
   const ofThree = compareOverviews([...inspections, third], { detailed: false }).map((fields) => fields.at(-1).value);
   assert.deepEqual(ofThree, ['2 tags, 1 not in all of them', '1 tag', '3 tags, 2 not in all of them']);
+  // One that another database was read in place of says so.
+  const standIn = { ...third, source: { ...third.source, requestedUrl: 'https://www.example.com/db.json', standInUrl: 'https://example.com/other.json' } };
+  const [readFrom, ...others] = [standIn, third].map((inspection) => compareOverviews([inspection, inspection], { detailed: false })[0].find(({ label }) => label === 'Read from'));
+  assert.deepEqual(readFrom, { label: 'Read from', value: 'https://example.com/other.json, since www.example.com does not let websites read its database', differs: false });
+  assert.deepEqual(others, [undefined]);
 });
 
 const linux = (version, hash) => ({ linux: { version, hash, size: 1, url: `https://example.com/linux_${version}.7z` } });

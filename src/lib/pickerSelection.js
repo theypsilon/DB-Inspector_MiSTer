@@ -1,4 +1,4 @@
-import { MAX_COMPARED_DATABASES, canCompareCount } from './compare.js';
+import { COMPARABLE_COUNT_IN_WORDS, canCompareCount } from './compare.js';
 import { findDbIdConflict, selectOnePerDbId, selectPreset } from './selection.js';
 
 // The selection of a database picker: the selected entries' keys, and a db_id conflict waiting for
@@ -30,19 +30,18 @@ export function openButtonLabel(count) {
  * The picker's buttons for its selected entries: `open` opens them, and `compare` compares them with
  * each other.
  * @param {any[]} selectedEntries
- * @param {{ maxCompared?: number }} [options]
  * @returns {{ open: { label: string, disabled: boolean }, compare: { label: string, disabled: boolean, hint: string } }}
  *   `hint` says what Compare needs, while it is disabled
  */
-export function describePickerActions(selectedEntries, { maxCompared = MAX_COMPARED_DATABASES } = {}) {
+export function describePickerActions(selectedEntries) {
   const count = selectedEntries.length;
-  const disabled = !canCompareCount(count, maxCompared);
+  const disabled = !canCompareCount(count);
   return {
     open: { label: openButtonLabel(count), disabled: !count },
     compare: {
       label: 'Compare',
       disabled,
-      hint: disabled ? `Select ${maxCompared === 2 ? 'two' : `two to ${maxCompared}`} databases to compare them.` : '',
+      hint: disabled ? `Select ${COMPARABLE_COUNT_IN_WORDS} databases to compare them.` : '',
     },
   };
 }

@@ -6,7 +6,6 @@ import DbIdConflictModal from './DbIdConflictModal.jsx';
 import EmptyState from '../ui/EmptyState.jsx';
 import useDebouncedValue from '../../hooks/useDebouncedValue.js';
 import { findLoadedKeys } from '../../lib/selection.js';
-import { MAX_COMPARED_DATABASES } from '../../lib/compare.js';
 import {
   describePickerActions,
   listedPickerEntries,
@@ -45,7 +44,6 @@ function countDatabases(count) {
  * @property {string} listLabel
  * @property {string} emptyMessage
  * @property {import('react').ReactNode} [intro]
- * @property {number} [maxCompared]
  * @property {() => void} onClose
  * @property {(entries: any[]) => void} onOpen
  * @property {(entries: any[]) => void} onCompare
@@ -64,7 +62,6 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   listLabel,
   emptyMessage,
   intro,
-  maxCompared = MAX_COMPARED_DATABASES,
   onClose,
   onOpen,
   onCompare,
@@ -121,10 +118,7 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   );
   const loadedKeys = useMemo(() => findLoadedKeys(entries, loadedDatabases), [entries, loadedDatabases]);
   const hasApproximateDbIds = useMemo(() => entries.some((entry) => entry.dbIdApproximate), [entries]);
-  const actions = useMemo(
-    () => describePickerActions(selectedEntries, { maxCompared }),
-    [selectedEntries, maxCompared],
-  );
+  const actions = useMemo(() => describePickerActions(selectedEntries), [selectedEntries]);
 
   // Lists only the selected databases (or all of them again), from the top of the list.
   function review(keys) {

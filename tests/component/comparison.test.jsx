@@ -294,6 +294,10 @@ describe('the overview of a comparison', () => {
       ['≠In both, but different', '2', '0', '1'],
       ['The same in both', '1', '3', '0'],
     ]);
+    // Every part of the table says its role, for the browsers that forget it once a phone's CSS lays it out.
+    const table = screen.getByRole('table');
+    expect([table, ...table.querySelectorAll('thead, tbody, tr, th, td')].filter((part) => !part.hasAttribute('role'))).toEqual([]);
+    expect(screen.getAllByRole('rowheader')).toHaveLength(4);
     // Each database's line is in its color.
     expect(screen.getAllByRole('row').slice(1).map((row) => [row.className, sideOf(row)])).toEqual([
       ['comparison-row-group', 'var(--side-a)'],

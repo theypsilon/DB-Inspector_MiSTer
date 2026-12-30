@@ -221,6 +221,7 @@ test('drops and chosen files add up in the Upload card, each read in turn, until
       `copy-of-a.json · ${JSON.stringify(ALPHA).length} B · Already added`,
     ],
     open: 'Open 4 databases…',
+    compare: 'Compare the four databases',
   });
 
   await app.openUploads();

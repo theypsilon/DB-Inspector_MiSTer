@@ -1,10 +1,10 @@
 import { memo } from 'react';
 import ModalFrame from './ModalFrame.jsx';
-import { MAX_COMPARED_DATABASES } from '../../lib/compare.js';
+import { MAX_COMPARED_DATABASES, countInWords } from '../../lib/compare.js';
 
 // Asked before opening databases while others are loaded: open them alone, replacing the loaded
 // ones, or combine or compare them with the loaded ones. Compared databases are not combined with
-// more (`canCombine`), and only so many can be compared (`canCompare`, `maxCompared`). The db_ids of
+// more (`canCombine`), and only so many can be compared (`canCompare`). The db_ids of
 // `loadedDbIds` say their place when compared databases share one (`nameDatabases`).
 /**
  * @typedef {object} LoadModeModalProps
@@ -12,7 +12,6 @@ import { MAX_COMPARED_DATABASES } from '../../lib/compare.js';
  * @property {number} [incomingCount]
  * @property {boolean} [canCombine]
  * @property {boolean} [canCompare]
- * @property {number} [maxCompared]
  * @property {() => void} onLoadAlone
  * @property {() => void} onCombine
  * @property {() => void} onCompare
@@ -23,7 +22,6 @@ const LoadModeModal = memo(/** @param {LoadModeModalProps} props */ function Loa
   incomingCount = 1,
   canCombine = true,
   canCompare = false,
-  maxCompared = MAX_COMPARED_DATABASES,
   onLoadAlone,
   onCombine,
   onCompare,
@@ -86,7 +84,7 @@ const LoadModeModal = memo(/** @param {LoadModeModalProps} props */ function Loa
         </p>
       ) : (
         <p className="helper-copy">
-          Only {maxCompared} databases can be compared at a time. Load {incoming} alone to replace {loaded}.
+          Only {countInWords(MAX_COMPARED_DATABASES)} databases can be compared at a time. Load {incoming} alone to replace {loaded}.
         </p>
       )}
     </ModalFrame>

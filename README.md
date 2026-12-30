@@ -14,7 +14,7 @@ This is a small App for inspecting MiSTer custom downloader databases, including
 - File, folder, and archive tree rendering
 - Filtering with tags
 - Combining several databases, with the paths they share listed as collisions
-- Comparing two databases, such as two versions of one, with what differs colored as in a diff
+- Comparing two to four databases, such as versions of one, with what differs colored as in a diff
 - Choosing several databases at once from the catalog or a `downloader.ini` list
 - Uploading several files or whole folders, and choosing among the databases they hold
 
@@ -28,7 +28,7 @@ A database of the catalog can be named by its `db_id` instead, which is shorter 
 
 https://theypsilon.github.io/DB-Inspector_MiSTer/#db=jtcores
 
-Several databases, each with its own `db=`, open combined: `#db=<url>&db=<url>`. Two of them can be compared instead, by adding `&compare`: `#db=<url>&db=<url>&compare`.
+Several databases, each with its own `db=`, open combined: `#db=<url>&db=<url>`. Two to four of them can be compared instead, by adding `&compare`: `#db=<url>&db=<url>&compare`.
 
 The address follows what you see (the databases, the filter, and the section or row you link to), so you can copy it from the address bar to share the view. Links from older versions, `?database-url=<url>`, still open their database.
 

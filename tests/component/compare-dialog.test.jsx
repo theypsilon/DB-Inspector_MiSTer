@@ -14,11 +14,11 @@ let ids = 0;
 async function item(dbId, { url = `https://example.com/${dbId}.json`, read = true } = {}) {
   ids += 1;
   const inspection = { ...(await inspect({ db_id: dbId, v: 1, timestamp: 1, files: {}, folders: {} })), source: { sourceKind: 'url', sourceLabel: url, sourceUrl: url } };
-  return { id: ids, label: url, entry: { dbUrl: url }, database: read ? { inspection, filterDefaults: {} } : null, replaced: null };
+  return { id: ids, label: url, entry: { dbUrl: url }, database: read ? { inspection, filterDefaults: {} } : null };
 }
 
 // The dialog as the page shows it, over the button that opens it. `show` changes what it has.
-function openDialog(state = {}, { maxCompared = 2, catalog = {} } = {}) {
+function openDialog(state = {}, { catalog = {} } = {}) {
   const handlers = Object.fromEntries(
     ['onToggleEntry', 'onAddUrl', 'onAddFiles', 'onAddDrop', 'onShowCatalog', 'onRemove', 'onCompare', 'onClose'].map((name) => [name, vi.fn()]),
   );
@@ -34,7 +34,6 @@ function openDialog(state = {}, { maxCompared = 2, catalog = {} } = {}) {
           <CompareModal
             dialog={dialog}
             catalog={{ options: CATALOG, status: 'ready', error: '', ...catalog }}
-            maxCompared={maxCompared}
             {...handlers}
             onUrlChange={(url) => tools.show({ url })}
             onShowCatalog={() => tools.show({ source: null })}
@@ -68,31 +67,72 @@ describe('the Compare dialog', () => {
     const { dialog, user, onCompare, show } = openDialog();
     expect(places(dialog).map(text)).toEqual(['−Choose a database', '+Choose a database']);
     const compare = within(dialog).getByRole('button', { name: 'Compare' });
-    expect(text(within(dialog).getByRole('status'))).toBe('Choose two databases.');
+    expect(text(within(dialog).getByRole('status'))).toBe('Choose two to four databases.');
     expect(compare.disabled).toBe(true);
 
     const old = await item('alpha', { url: 'https://example.com/old.json' });
     show({ items: [old, await item('alpha', { url: 'https://example.com/new.json', read: false })] });
-    expect(places(dialog).map(text)).toEqual(['−alphahttps://example.com/old.json', '+Reading https://example.com/new.json…']);
+    expect(places(dialog).map(text)).toEqual(['−alphahttps://example.com/old.json', '+Reading https://example.com/new.json…', 'Add another']);
     expect(text(within(dialog).getByRole('status'))).toBe('Reading 1 database…');
     expect(compare.disabled).toBe(true);
     // The whole of an address cut short on a phone is in its tooltip.
     expect(dialog.querySelector('.compare-place-from').title).toBe('https://example.com/old.json');
 
     show({ items: [old, await item('alpha', { url: 'https://example.com/new.json' })] });
-    expect(places(dialog).map(text)).toEqual(['−alpha (first)https://example.com/old.json', '+alpha (second)https://example.com/new.json']);
-    expect(places(dialog).map((place) => place.style.getPropertyValue('--diff'))).toEqual(['var(--side-a)', 'var(--side-b)']);
-    expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare.');
+    expect(places(dialog).map(text)).toEqual(['−alpha (first)https://example.com/old.json', '+alpha (second)https://example.com/new.json', 'Add another']);
+    // The place for one more has no color until it is taken.
+    expect(places(dialog).map((place) => place.style.getPropertyValue('--diff'))).toEqual(['var(--side-a)', 'var(--side-b)', '']);
+    expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare, or add another.');
     await user.click(compare);
     expect(onCompare).toHaveBeenCalledTimes(1);
   });
 
   test('has room for one more while more can be compared, with letters instead of signs', async () => {
     const items = [await item('alpha'), await item('beta'), await item('gamma')];
-    const { dialog } = openDialog({ items }, { maxCompared: 4 });
+    const { dialog } = openDialog({ items });
     expect(places(dialog).map(text)).toEqual(['Aalphahttps://example.com/alpha.json', 'Bbetahttps://example.com/beta.json', 'Cgammahttps://example.com/gamma.json', 'Add another']);
     expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare, or add another.');
     expect(within(dialog).getByRole('button', { name: 'Compare' }).disabled).toBe(false);
+  });
+
+  test('takes no more once every place is taken, until one is removed', async () => {
+    const items = [await item('alpha'), await item('beta'), await item('gamma'), await item('delta')];
+    const { dialog, user, onToggleEntry, onAddUrl, onAddDrop, onCompare } = openDialog({ items, url: 'https://example.com/new.json' });
+    expect(places(dialog).map((place) => text(place).slice(0, 6))).toEqual(['Aalpha', 'Bbetah', 'Cgamma', 'Ddelta']);
+    expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare. Four is the most: remove one to add another.');
+
+    // The chosen ones can still be taken out by their checkbox. The others cannot be checked.
+    const boxes = () => within(dialog).getAllByRole('checkbox').map((box) => [box.getAttribute('aria-label'), box.checked, box.disabled]);
+    expect(boxes()).toEqual([['Alpha files (alpha)', true, false], ['Beta files (beta)', true, false], [`Coin-Op (${LONG})`, false, true]]);
+    expect([...dialog.querySelectorAll('.catalog-option')].map((option) => option.className)).toEqual([
+      'catalog-option catalog-option-selected',
+      'catalog-option catalog-option-selected',
+      'catalog-option catalog-option-disabled',
+    ]);
+    await user.click(within(dialog).getByRole('checkbox', { name: `Coin-Op (${LONG})` }));
+    expect(onToggleEntry).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Beta files (beta)' }));
+    expect(onToggleEntry.mock.calls).toEqual([[CATALOG[1]]]);
+
+    // Nor does a URL, nor files; those dropped anyway are the page's to answer, not the browser's to open.
+    const add = within(dialog).getByRole('button', { name: 'Add' });
+    const files = within(dialog).getByRole('button', { name: 'Choose files, or drop them here' });
+    expect([add.disabled, files.disabled]).toEqual([true, true]);
+    await user.click(within(dialog).getByLabelText('URL'));
+    await user.keyboard('{Enter}');
+    expect(onAddUrl).not.toHaveBeenCalled();
+    const overlay = document.querySelector('.modal-overlay');
+    fireEvent.dragEnter(overlay, { dataTransfer: { types: ['Files'] } });
+    expect(dialog.querySelector('.compare-files').classList.contains('dropzone-active')).toBe(false);
+    expect(fireEvent.drop(overlay, { dataTransfer: { types: ['Files'], items: [], files: [new File(['{}'], 'a.json')] } })).toBe(false);
+    expect(onAddDrop).toHaveBeenCalledTimes(1);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Remove gamma' }));
+    expect(places(dialog).map((place) => text(place).slice(0, 6))).toEqual(['Aalpha', 'Bbetah', 'Cdelta', 'Add an']);
+    expect(boxes().map(([, , disabled]) => disabled)).toEqual([false, false, false]);
+    expect([add.disabled, files.disabled]).toEqual([false, false]);
+    await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
+    expect(onCompare).toHaveBeenCalledTimes(1);
   });
 
   test('lists the catalog, with the chosen ones checked, and searches it at once', async () => {

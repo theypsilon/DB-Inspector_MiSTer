@@ -146,7 +146,7 @@ describe('the ways to open a database', () => {
     expect(onOpenUploads).toHaveBeenCalledTimes(1);
   });
 
-  test('two databases read in the Upload card can be compared from it', async () => {
+  test('two to four databases read in the Upload card can be compared from it', async () => {
     const done = async (id, dbId) => {
       const name = `${dbId}.json`;
       const result = await readUploadSource({ kind: 'file', name, file: new File([JSON.stringify({ db_id: dbId, timestamp: 1, files: {}, folders: {} })], name) });
@@ -163,10 +163,9 @@ describe('the ways to open a database', () => {
     expect(screen.queryByRole('button', { name: /^Compare/ })).toBeNull();
     cleanup();
 
-    // As many as can be compared.
     const gamma = await done(3, 'gamma');
-    renderLoaders({ uploads: [alpha, beta, gamma], maxCompared: 3, onCompareUploads });
-    expect(screen.getByRole('button', { name: 'Compare the 3 databases' })).toBeTruthy();
+    renderLoaders({ uploads: [alpha, beta, gamma], onCompareUploads });
+    expect(screen.getByRole('button', { name: 'Compare the three databases' })).toBeTruthy();
   });
 
   test('removing an item gives the focus to the one in its place, and once none is left, to Choose files', async () => {

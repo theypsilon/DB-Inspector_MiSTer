@@ -1,4 +1,4 @@
-import { getCatalogComparableUrls } from './catalog.js';
+import { getCatalogComparableUrls, getSourceUrls } from './catalog.js';
 import { normalizeComparableUrl } from './database.js';
 
 // Choosing several databases at once, in the catalog or a database list. A selection holds at most
@@ -113,12 +113,7 @@ export function findDbIdConflict(entries, selectedKeys, entry) {
 // What identifies where a loaded database came from: the URLs it was opened from and, for an
 // upload, the content of its file.
 function loadedSourceKeys({ source }) {
-  return [
-    ...[source.sourceLabel, source.sourceUrl, source.requestedUrl, source.resolvedUrl].map((url) =>
-      normalizeComparableUrl(url),
-    ),
-    source.contentHash,
-  ].filter(Boolean);
+  return [...getSourceUrls(source), source.contentHash].filter(Boolean);
 }
 
 // What identifies what an entry opens: the URLs it is known by, or the content of its file.

@@ -74,7 +74,7 @@ describe('the same question when the databases can be compared, or already are',
   });
 
   test('compared databases are not combined with more: one more is compared with them, while there is room', () => {
-    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} canCompare maxCompared={4} {...answers()} />);
+    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} canCompare {...answers()} />);
     const dialog = screen.getByRole('dialog', { name: 'Compare with the loaded databases?' });
     expect(buttons(dialog)).toEqual(['Cancel', 'Load alone', 'Compare']);
     expect(text(dialog)).toContain('These databases are already loaded: alpha (first), alpha (second).');
@@ -85,10 +85,10 @@ describe('the same question when the databases can be compared, or already are',
 
   test('a full comparison can only be replaced', async () => {
     const given = answers();
-    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)']} canCombine={false} {...given} />);
+    render(<LoadModeModal loadedDbIds={['alpha (first)', 'alpha (second)', 'beta', 'gamma']} canCombine={false} {...given} />);
     const dialog = screen.getByRole('dialog', { name: 'Close the comparison?' });
     expect(buttons(dialog)).toEqual(['Cancel', 'Load alone']);
-    expect(text(dialog)).toContain('Only 2 databases can be compared at a time. Load the new database alone to replace them.');
+    expect(text(dialog)).toContain('Only four databases can be compared at a time. Load the new database alone to replace them.');
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Load alone' }));
     expect(given.onLoadAlone).toHaveBeenCalledTimes(1);
   });

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
+import { strToU8, zipSync } from 'fflate';
+
 import { findGitHubReleaseDownload, findGitHubReleaseDownloads, loadDatabaseSourceUrl } from '../../src/lib/database.js';
 
 const DEGAUSS = 'https://github.com/giancarloerra/Degauss/releases/latest/download/degauss.json.zip';
@@ -123,6 +125,23 @@ test('gh-proxy.com is asked only for release downloads, and only when reading th
     await assert.rejects(loadDatabaseSourceUrl(url));
     assert.deepEqual(requests.map((request) => request.url), [url], url);
   }
+});
+
+test('a website that does not let browsers read its database has another one read in its place, and says so', async () => {
+  const FORK = 'https://www.aitorgomez.net/static/mistermain/db.json.zip';
+  const ORIGINAL = 'https://raw.githubusercontent.com/MiSTer-devel/Distribution_MiSTer/main/db.json.zip';
+  const requests = [];
+  const database = { db_id: 'distribution_mister', v: 1, timestamp: 1710000000, files: {}, folders: {} };
+  globalThis.fetch = recordingFetch(requests, () => new Response(zipSync({ 'db.json': strToU8(JSON.stringify(database)) })));
+
+  const { source } = (await loadDatabaseSourceUrl(FORK)).inspection;
+  assert.deepEqual(requests.map(({ url }) => url), [ORIGINAL]);
+  // It is still the fork, to open it again and to share it.
+  assert.equal(source.sourceLabel, FORK);
+  assert.equal(source.requestedUrl, FORK);
+  assert.equal(source.standInUrl, ORIGINAL);
+
+  assert.equal((await loadDatabaseSourceUrl(ORIGINAL)).inspection.source.standInUrl, null);
 });
 
 test('the release downloads a message names are found once each', () => {

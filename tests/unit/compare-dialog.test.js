@@ -5,6 +5,7 @@ import {
   compareDialogLink,
   describeComparePlaces,
   describeCompareStatus,
+  entriesToJoin,
   findChosenItem,
   findChosenKeys,
 } from '../../src/lib/compareDialog.js';
@@ -16,7 +17,7 @@ let ids = 0;
 function chosen(dbId, { url = urlOf(dbId), source = {} } = {}) {
   ids += 1;
   const inspection = { overview: { dbId }, source: { sourceKind: 'url', sourceLabel: url, sourceUrl: url, ...source } };
-  return { id: ids, label: url, entry: { dbUrl: url }, database: { inspection, filterDefaults: {} }, replaced: null };
+  return { id: ids, label: url, entry: { dbUrl: url }, database: { inspection, filterDefaults: {} } };
 }
 
 // An uploaded one.
@@ -29,66 +30,69 @@ const uploaded = (dbId, file, hash) => ({
 // One being read: an entry with its db_id, or just a URL.
 function reading(entry) {
   ids += 1;
-  return { id: ids, label: entry.dbUrl, entry, database: null, replaced: null };
+  return { id: ids, label: entry.dbUrl, entry, database: null };
 }
 
-const shown = (items, maxCompared) =>
-  describeComparePlaces(items, maxCompared).map(({ item, group, name, from }) => [group?.mark ?? null, name, from, item !== null]);
+const shown = (items) =>
+  describeComparePlaces(items).map(({ item, group, name, from }) => [group?.mark ?? null, name, from, item !== null]);
 
-test('there are places for two databases, each with the mark and colors it gets in the comparison', () => {
-  assert.deepEqual(shown([], 2), [
+test('there are places for two databases at first, each with the mark and colors it gets in the comparison', () => {
+  assert.deepEqual(shown([]), [
     ['−', '', '', false],
     ['+', '', '', false],
   ]);
-  assert.deepEqual(shown([chosen('alpha')], 2), [
+  assert.deepEqual(shown([chosen('alpha')]), [
     ['−', 'alpha', urlOf('alpha'), true],
     ['+', '', '', false],
   ]);
-  const colors = describeComparePlaces([], 2).map(({ group }) => group.colors['--diff']);
+  const colors = describeComparePlaces([]).map(({ group }) => group.colors['--diff']);
   assert.equal(new Set(colors).size, 2);
   assert.ok(colors.every(Boolean));
 });
 
 test('two databases with the same db_id are told apart, and one that is not known yet has only its URL', () => {
   const alphas = [chosen('alpha', { url: urlOf('old') }), chosen('alpha', { url: urlOf('new') })];
-  assert.deepEqual(shown(alphas, 2), [
+  assert.deepEqual(shown(alphas).slice(0, 2), [
     ['−', 'alpha (first)', urlOf('old'), true],
     ['+', 'alpha (second)', urlOf('new'), true],
   ]);
   // Two that are not known are not the same one.
-  assert.deepEqual(shown([reading({ dbUrl: urlOf('one') }), reading({ dbUrl: urlOf('two') })], 2), [
+  assert.deepEqual(shown([reading({ dbUrl: urlOf('one') }), reading({ dbUrl: urlOf('two') })]).slice(0, 2), [
     ['−', '', urlOf('one'), true],
     ['+', '', urlOf('two'), true],
   ]);
   // The catalog knows the db_id of its own.
-  assert.deepEqual(shown([alphas[0], reading({ dbId: 'beta', dbUrl: urlOf('beta') })], 2)[1], ['+', 'beta', urlOf('beta'), true]);
+  assert.deepEqual(shown([alphas[0], reading({ dbId: 'beta', dbUrl: urlOf('beta') })])[1], ['+', 'beta', urlOf('beta'), true]);
 });
 
 test('while more databases can be compared, there is a place for one more', () => {
   const four = ['one', 'two', 'three', 'four'].map((dbId) => chosen(dbId));
-  assert.deepEqual(shown(four.slice(0, 1), 4).map(([mark]) => mark), ['−', '+']);
-  assert.deepEqual(shown(four.slice(0, 2), 4), [
+  assert.deepEqual(shown(four.slice(0, 1)).map(([mark]) => mark), ['−', '+']);
+  assert.deepEqual(shown(four.slice(0, 2)), [
     ['−', 'one', urlOf('one'), true],
     ['+', 'two', urlOf('two'), true],
     [null, '', '', false],
   ]);
-  assert.deepEqual(shown(four.slice(0, 3), 4).map(([mark]) => mark), ['A', 'B', 'C', null]);
-  assert.deepEqual(shown(four, 4).map(([mark]) => mark), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(shown(four.slice(0, 3)).map(([mark]) => mark), ['A', 'B', 'C', null]);
+  assert.deepEqual(shown(four).map(([mark]) => mark), ['A', 'B', 'C', 'D']);
 });
 
-test('the databases can be compared once there are two, and all are read', () => {
-  const status = (items, maxCompared = 2) => {
-    const { ready, text } = describeCompareStatus(items, maxCompared);
-    return `${text}${ready ? ' ✓' : ''}`;
+test('the databases can be compared once there are two, and all are read, and no more can be added once every place is taken', () => {
+  // What the dialog says, with ✓ when they can be compared and "full" when every place is taken.
+  const status = (items) => {
+    const { ready, full, text } = describeCompareStatus(items);
+    return [text, ready && '✓', full && 'full'].filter(Boolean).join(' ');
   };
-  const three = ['one', 'two', 'three'].map((dbId) => chosen(dbId));
-  assert.equal(status([]), 'Choose two databases.');
-  assert.equal(status(three.slice(0, 1)), 'Choose one more database.');
-  assert.equal(status(three.slice(0, 2)), 'Ready to compare. ✓');
-  assert.equal(status(three.slice(0, 2), 4), 'Ready to compare, or add another. ✓');
-  assert.equal(status(three, 3), 'Ready to compare. ✓');
-  assert.equal(status([three[0], reading({ dbUrl: urlOf('two') })]), 'Reading 1 database…');
+  const four = ['one', 'two', 'three', 'four'].map((dbId) => chosen(dbId));
+  assert.equal(status([]), 'Choose two to four databases.');
+  assert.equal(status(four.slice(0, 1)), 'Choose one more database.');
+  assert.equal(status(four.slice(0, 2)), 'Ready to compare, or add another. ✓');
+  assert.equal(status(four.slice(0, 3)), 'Ready to compare, or add another. ✓');
+  assert.equal(status(four), 'Ready to compare. Four is the most: remove one to add another. ✓ full');
+  assert.equal(status([four[0], reading({ dbUrl: urlOf('two') })]), 'Reading 1 database…');
   assert.equal(status([reading({ dbUrl: urlOf('one') }), reading({ dbUrl: urlOf('two') })]), 'Reading 2 databases…');
+  // One being read has its place already.
+  assert.equal(status([...four.slice(0, 3), reading({ dbUrl: urlOf('four') })]), 'Reading 1 database… full');
 });
 
 test('the listed databases that are in the dialog are checked, by their URL or the content of their file', () => {
@@ -107,6 +111,21 @@ test('the listed databases that are in the dialog are checked, by their URL or t
   assert.deepEqual(keys({ ...reading({ hash: 'abc' }) }), ['file']);
   // A file still being read from the dialog itself is no entry's.
   assert.deepEqual(keys({ ...uploaded('file', 'file.json', 'abc'), database: null }), []);
+});
+
+test('the databases of a list that are not in the dialog join it, or all of them when they all are', () => {
+  const entries = [
+    { key: 'one', dbId: 'one', dbUrl: urlOf('one') },
+    { key: 'two', dbId: 'two', dbUrl: urlOf('two') },
+    { key: 'three', dbId: 'three', dbUrl: urlOf('three') },
+  ];
+  const joining = (...items) => entriesToJoin(entries, items).map(({ key }) => key);
+  assert.deepEqual(joining(), ['one', 'two', 'three']);
+  assert.deepEqual(joining(chosen('two')), ['one', 'three']);
+  // One being read is there already.
+  assert.deepEqual(joining(chosen('two'), reading({ dbUrl: urlOf('three') })), ['one']);
+  assert.deepEqual(joining(chosen('one'), chosen('two'), chosen('three')), ['one', 'two', 'three']);
+  assert.deepEqual(entriesToJoin([], [chosen('one')]), []);
 });
 
 test('of several databases that come from one entry, its checkbox takes out the last one', () => {

@@ -531,7 +531,6 @@ export default function App() {
         uploads={uploads}
         onRemoveUpload={model.removeUpload}
         onClearUploads={model.clearUploads}
-        maxCompared={model.maxCompared}
         onCompareUploads={model.compareUploads}
         onOpenUploads={model.openUploads}
         databaseUrl={databaseUrl}
@@ -565,7 +564,7 @@ export default function App() {
               onDetailedChange={handleDatabaseDetailedChange}
               onlyDifferences={compare === 'differences'}
               onOnlyDifferencesChange={model.showComparedDifferences}
-              onAdd={canCompareCount(databases.length + 1, model.maxCompared) ? model.compareLoaded : undefined}
+              onAdd={canCompareCount(databases.length + 1) ? model.compareLoaded : undefined}
               onSwap={databases.length === 2 ? model.swapCompared : undefined}
               onCombine={haveDistinctDbIds(databases) ? model.combineCompared : undefined}
               onRemove={model.removeCompared}
@@ -598,7 +597,7 @@ export default function App() {
               detailed={databaseDetailed}
               onDetailedChange={handleDatabaseDetailedChange}
               onInstall={setInstallDbId}
-              onCompare={canCompareCount(databases.length, model.maxCompared) ? model.compareLoaded : undefined}
+              onCompare={canCompareCount(databases.length) ? model.compareLoaded : undefined}
               onClear={model.clearDatabases}
             />
 
@@ -747,7 +746,6 @@ export default function App() {
           status={catalogDisplayStatus}
           error={runtimeCatalog.error}
           loadedDatabases={databases}
-          maxCompared={model.maxCompared}
           onClose={model.closeCatalog}
           onOpenDatabases={model.openCatalogSelection}
           onCompareDatabases={model.openCatalogComparison}
@@ -758,7 +756,6 @@ export default function App() {
         <SourcePickerModal
           choice={choice}
           loadedDatabases={databases}
-          maxCompared={model.maxCompared}
           onClose={model.closeChoicePicker}
           onOpenDatabases={model.openChoiceSelection}
           onCompareDatabases={model.openChoiceComparison}
@@ -769,7 +766,6 @@ export default function App() {
         <CompareModal
           dialog={compareDialog}
           catalog={{ options: selectCatalogVersions(state), status: catalogDisplayStatus, error: runtimeCatalog.error }}
-          maxCompared={model.maxCompared}
           onToggleEntry={model.toggleCompareEntry}
           onUrlChange={model.setCompareUrl}
           onAddUrl={model.addCompareUrl}
@@ -789,7 +785,6 @@ export default function App() {
           incomingCount={prompt.incomingCount}
           canCombine={prompt.canCombine}
           canCompare={prompt.canCompare}
-          maxCompared={model.maxCompared}
           onLoadAlone={() => model.answerPrompt('replace')}
           onCombine={() => model.answerPrompt('add')}
           onCompare={() => model.answerPrompt('compare')}

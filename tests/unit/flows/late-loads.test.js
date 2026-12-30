@@ -359,6 +359,7 @@ describe('a link ends', () => {
     'one compared with what is loaded': ['third', () => chooseInCatalog('slow').open().then(() => app.compare()), arrives],
     'one opened in place of what is loaded': ['third', () => chooseInCatalog('slow').open().then(app.loadAlone), arrives],
     'several combined with what is loaded': ['third', () => chooseInCatalog('slow', 'fast').open().then(app.combine), arrives],
+    'several compared with what is loaded': ['third', () => chooseInCatalog('slow', 'fast').open().then(() => app.compare()), arrives],
     'the one database of a list, combined': ['third', () => app.fetch(SLOW_LIST_URL).then(app.combine), arrives],
     'the one database of a list, in place of what is loaded': ['third', () => app.fetch(SLOW_LIST_URL).then(app.loadAlone), arrives],
     'the only one chosen from a list': [

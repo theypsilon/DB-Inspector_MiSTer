@@ -196,7 +196,7 @@ describe('the page and the app model', () => {
     await waitFor(() => expect(window.location.hash).toBe(`#db=${OLD_URL}&compare`));
 
     await addToDialog(user, dialog, NEW_URL);
-    await waitFor(() => expect(places()).toEqual([`−versions_db (first)${OLD_URL}`, `+versions_db (second)${NEW_URL}`]));
+    await waitFor(() => expect(places()).toEqual([`−versions_db (first)${OLD_URL}`, `+versions_db (second)${NEW_URL}`, 'Add another']));
     await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
     expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -231,7 +231,7 @@ describe('the page and the app model', () => {
     const newest = await within(dialog).findByRole('checkbox', { name: 'New (versions_db)' });
     expect(within(dialog).getAllByRole('checkbox').filter((box) => box.checked)).toHaveLength(1);
     await user.click(newest);
-    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare.'));
+    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare, or add another.'));
     expect(newest.checked).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: 'Remove versions_db (second)' }));
     expect(newest.checked).toBe(false);
@@ -268,7 +268,7 @@ describe('the page and the app model', () => {
     await user.upload(within(dialog).getByLabelText('Files to compare'), upload('old.json', VERSIONS[0]));
     await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Choose one more database.'));
     fireEvent.drop(dialog, { dataTransfer: { items: [], files: [upload('new.json', VERSIONS[1])], types: ['Files'] } });
-    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare.'));
+    await waitFor(() => expect(text(within(dialog).getByRole('status'))).toBe('Ready to compare, or add another.'));
     await user.click(within(dialog).getByRole('button', { name: 'Compare' }));
     expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
     await waitFor(() => expect(comparedRows()).toContain('+ added.rbf'));
@@ -347,7 +347,7 @@ describe('the page and the app model', () => {
     await waitFor(() => expect(comparedRows()).toEqual(['+ new', '+ added.rbf']));
   });
 
-  test('two versions of a database are told apart in the question before leaving their comparison, and removing one leaves the other', async () => {
+  test('two versions of a database are told apart in the question before comparing one more with them, and removing one leaves the other', async () => {
     const other = 'https://example.com/other.json';
     const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare`, { ...VERSION_ROUTES, [other]: { body: database('other_db') } });
     expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
@@ -355,7 +355,7 @@ describe('the page and the app model', () => {
     expect(screen.queryByRole('button', { name: 'Combine' })).toBeNull();
 
     await fetchFromUrl(user, other);
-    const question = await screen.findByRole('dialog', { name: 'Close the comparison?' });
+    const question = await screen.findByRole('dialog', { name: 'Compare with the loaded databases?' });
     expect(text(question)).toContain('These databases are already loaded: versions_db (first), versions_db (second).');
     await user.click(within(question).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('heading', { name: '2 compared databases' })).toBeTruthy();

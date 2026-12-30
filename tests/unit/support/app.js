@@ -111,11 +111,10 @@ export function droppedEntries(files) {
   return [...root.children.values()].map(toEntry);
 }
 
-// The app, opened at `path` in a fresh browser, driven the way the page drives it. `maxCompared` lets
-// it compare more databases than the page does for now.
-export async function openApp(path = '/', { routes = {}, maxCompared } = {}) {
+// The app, opened at `path` in a fresh browser, driven the way the page drives it.
+export async function openApp(path = '/', { routes = {} } = {}) {
   const browser = installBrowser(new URL(path, ORIGIN).href, { routes });
-  const app = startApp(browser, { maxCompared });
+  const app = startApp(browser);
   await app.settle();
   return app;
 }
@@ -151,8 +150,8 @@ function comparisonMark({ comparison }) {
   return comparison ? { same: '', changed: CHANGED_MARK, partial: comparison.group.mark }[comparison.status] : undefined;
 }
 
-function startApp(browser, modelOptions) {
-  let model = createAppModel(modelOptions);
+function startApp(browser) {
+  let model = createAppModel();
   let unmount = mount(model);
   let picker = null;
   let closed = false;
@@ -216,7 +215,7 @@ function startApp(browser, modelOptions) {
     const dispatch = (action) => {
       selection = reducePickerSelection(selection, action, { entries, preferredKeys });
     };
-    const actions = () => describePickerActions(selectedPickerEntries(entries, selection), { maxCompared: model.maxCompared });
+    const actions = () => describePickerActions(selectedPickerEntries(entries, selection));
     // Closes the picker, then does what its button does after the next paint, as its buttons do.
     const closeAndRun = async (run) => {
       model[kind === 'catalog' ? 'closeCatalog' : 'closeChoicePicker']();
@@ -360,7 +359,7 @@ function startApp(browser, modelOptions) {
     // Each place as `mark name`: with the URL or file while the db_id is not known, ending in … while
     // it is read, and only the mark (or `another`) for an empty one.
     get places() {
-      return describeComparePlaces(compareDialog.dialog.items, model.maxCompared).map(({ item, group, name, from }) =>
+      return describeComparePlaces(compareDialog.dialog.items).map(({ item, group, name, from }) =>
         [group?.mark ?? 'another', item && (name || from), item && !item.database && '…'].filter(Boolean).join(' '),
       );
     },
@@ -369,10 +368,14 @@ function startApp(browser, modelOptions) {
       return compareDialog.dialog.items.map(({ label }) => label);
     },
     get status() {
-      return describeCompareStatus(compareDialog.dialog.items, model.maxCompared).text;
+      return describeCompareStatus(compareDialog.dialog.items).text;
     },
     get canCompare() {
-      return describeCompareStatus(compareDialog.dialog.items, model.maxCompared).ready;
+      return describeCompareStatus(compareDialog.dialog.items).ready;
+    },
+    // Whether every place is taken, which disables what adds a database.
+    get full() {
+      return describeCompareStatus(compareDialog.dialog.items).full;
     },
     get url() {
       return compareDialog.dialog.url;
@@ -598,7 +601,7 @@ function startApp(browser, modelOptions) {
     },
     // What the Upload card shows of its list: each row as `name · size · status`, and its Open button.
     get uploads() {
-      const { rows, action, compare } = describeStagedUploads(model.getState().uploads, { maxCompared: model.maxCompared });
+      const { rows, action, compare } = describeStagedUploads(model.getState().uploads);
       return {
         rows: rows.map(({ name, size, status }) => [name, size, status].filter(Boolean).join(' · ')),
         open: action.disabled ? `${action.label} (disabled)` : action.label,
@@ -729,7 +732,7 @@ function startApp(browser, modelOptions) {
     // A new page at the same address, as a reload.
     async reload() {
       unmount();
-      model = createAppModel(modelOptions);
+      model = createAppModel();
       unmount = mount(model);
       picker = null;
       await settle();
