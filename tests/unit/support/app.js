@@ -61,6 +61,19 @@ export function zipJson(value, name = 'db.json') {
   return zipSync({ [name]: strToU8(JSON.stringify(value)) });
 }
 
+// Routes (see browser.js) whose answers for some URLs are held back: `answer(url)` lets them arrive, and
+// `hold(url)` holds back those of the requests from then on.
+export function holdBack(routes, ...urls) {
+  const held = new Map();
+  const hold = (url) => void held.set(url, Promise.withResolvers());
+  urls.forEach(hold);
+  return {
+    routes: (url) => (held.has(url) ? held.get(url).promise.then(() => routes[url]) : routes[url]),
+    hold,
+    answer: (url) => held.get(url).resolve(),
+  };
+}
+
 // The folders and files of a drop, as browsers list them (FileSystemEntry), from { path: content }.
 export function droppedEntries(files) {
   const root = { children: new Map() };

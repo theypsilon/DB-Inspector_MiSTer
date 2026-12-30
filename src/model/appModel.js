@@ -157,8 +157,9 @@ function initialState() {
 // updates at once.
 //
 // Loads have a mode: 'replace' shows what they open instead of the loaded databases, 'add' combines
-// it with them, and 'compare' compares it with them. `maxCompared` is how many databases can be
-// compared; tests raise it.
+// it with them, and 'compare' compares it with them. What was opened last decides what the page
+// shows, however long what was opened before it takes to arrive (see startLoad). `maxCompared` is how
+// many databases can be compared; tests raise it.
 /** @param {{ maxCompared?: number }} [options] */
 export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   rewriteOldLink();
@@ -185,10 +186,10 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   const uploadedFiles = new Map();
   let pendingPrompt = null;
   let promptCount = 0;
-  // The runtime catalog's load, once started, and the message of a link waiting for it to find its
-  // db_ids.
+  // The number of the last load that replaced what the page shows (see startLoad).
+  let lastLoad = 0;
+  // The runtime catalog's load, once started.
   let runtimeCatalogLoad = null;
-  let linkLookupMessage = '';
   // The last upload's number, and whether uploads are being read.
   let uploadCount = 0;
   let readingUploads = false;
@@ -415,6 +416,39 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     setState((current) => (current.uploadChoice ? { choicePickerOpen: false, uploadChoice: null } : { choicePickerOpen: false }));
   }
 
+  // Ends the loads in progress, when something else decides what the page shows from now on: what they
+  // wait for never arrives (see whenRead). With them go their messages, the question about them, and
+  // the FILTER they kept for what they opened.
+  function endLoads() {
+    lastLoad += 1;
+    pendingPrompt = null;
+    updateFilterSync({ type: 'preserveFilter', filter: null });
+    setState({ loadingMessage: '', addingMessage: '', prompt: null });
+  }
+
+  // Starts a load, and returns its ctx, which says which one it is. In place of what the page shows,
+  // it ends those in progress; adding to it ends none, so several databases can be added at once.
+  function startLoad(actionCtx, mode = 'replace') {
+    if (mode === 'replace') {
+      endLoads();
+    }
+
+    return { ...actionCtx, load: lastLoad };
+  }
+
+  // Waits for what a load reads, unless the load ends meanwhile: then it stops here for good, like a
+  // question that never gets an answer.
+  function whenRead(ctx, reading) {
+    return new Promise((resolve, reject) => {
+      const unlessEnded = (settle) => (result) => {
+        if (ctx.load === lastLoad) {
+          settle(result);
+        }
+      };
+      reading.then(unlessEnded(resolve), unlessEnded(reject));
+    });
+  }
+
   function clearLoadedSource() {
     setState({
       databases: [],
@@ -620,7 +654,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     setState({ errorMessage: '' });
     showUploadChoice(choice);
     if (!ctx.databases.length) {
-      // Uploads cannot be shared, so the address no longer names a database.
+      // Uploads cannot be shared, so the address no longer names a database, not even one on its way.
+      endLoads();
       setState({ databaseUrl: '' });
       writeLinkDatabase('', { pushHistory: true });
     }
@@ -630,11 +665,12 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // entries opens its picker, and anything else asks whether to combine before `open` runs. The only
   // loaded database, read again from its URL, cannot be combined with itself: it opens to be
   // combined, which asks whether to reload it. (The Compare dialog compares it with what it was.)
-  async function readSourceThenAsk(ctx, message, read, open) {
+  async function readSourceThenAsk(actionCtx, message, read, open) {
+    const ctx = startLoad(actionCtx, 'add');
     setState({ addingMessage: message, errorMessage: '' });
     let loadedSource;
     try {
-      loadedSource = await read();
+      loadedSource = await whenRead(ctx, read());
     } catch (error) {
       setState({ errorMessage: error.message });
       return;
@@ -761,7 +797,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     setState({ loadingMessage: `Fetching ${count}...`, errorMessage: '' });
     clearLoadedSource();
 
-    const results = await Promise.allSettled(requested.map((url) => readLinkedDatabase(url)));
+    const results = await whenRead(ctx, Promise.allSettled(requested.map((url) => readLinkedDatabase(url))));
     const loaded = [];
     const errors = left.length ? [tooManyComparedMessage(left)] : [];
     results.forEach((result, index) => {
@@ -821,7 +857,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // compared with them. Databases opened alone share the chosen [mister] filter, or else the current
   // FILTER, and keep their list section's filter as their own. With `compare`, they are compared with
   // each other instead of combined, under the chosen [mister] filter or the FILTER the user typed.
-  async function loadDatabaseSelection(ctx, entries, mode, { misterFilter = null, compare = false } = {}) {
+  async function loadDatabaseSelection(actionCtx, entries, mode, { misterFilter = null, compare = false } = {}) {
+    const ctx = startLoad(actionCtx, mode);
     const adding = mode !== 'replace';
     const filterValue = currentFilterValue(ctx);
     const currentFilter = String(filterValue).trim() ? filterValue : null;
@@ -847,8 +884,12 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
 
     const fetching = `Fetching ${pending.length === 1 ? '1 database' : `${pending.length} databases`}...`;
     showProgress(fetching);
-    const results = await settleWithConcurrency(pending, SELECTION_FETCH_CONCURRENCY, readSelectedEntry, (settled) =>
-      showProgress(`${fetching} ${settled} of ${pending.length} done.`),
+    // Waiting for each one, a load that ends reads no more of them.
+    const results = await settleWithConcurrency(
+      pending,
+      SELECTION_FETCH_CONCURRENCY,
+      (entry) => whenRead(ctx, readSelectedEntry(entry)),
+      (settled) => showProgress(`${fetching} ${settled} of ${pending.length} done.`),
     );
 
     const { loaded, errors } = collectSelectedDatabases(pending, results);
@@ -936,7 +977,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   function startRemoteDatabaseLoad(
-    ctx,
+    actionCtx,
     url,
     { registerInCatalog = false, filterDefaults = NO_FILTER_DEFAULTS, preserveCurrentFilter = false, mode = 'replace' } = {},
   ) {
@@ -945,6 +986,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
       return;
     }
 
+    const ctx = startLoad(actionCtx, mode);
     if (mode !== 'replace') {
       setState({ databaseUrl: requestedUrl });
       void loadRemoteSource(ctx, requestedUrl, { registerInCatalog, filterDefaults, mode });
@@ -1114,7 +1156,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Opens one uploaded database file, alone, or combined or compared with the loaded databases.
-  async function openLocalDatabase(ctx, { file, origin }, mode, misterFilter = null) {
+  async function openLocalDatabase(actionCtx, { file, origin }, mode, misterFilter = null) {
+    const ctx = startLoad(actionCtx, mode);
     const adding = mode !== 'replace';
     const showProgress = (message) => setState(adding ? { addingMessage: message } : { loadingMessage: message });
     if (!adding) {
@@ -1125,7 +1168,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     setState({ errorMessage: '' });
     showProgress(`Loading ${origin}...`);
     try {
-      await handleLoadedSource(ctx, await readUploadedFile(file, origin), {
+      await handleLoadedSource(ctx, await whenRead(ctx, readUploadedFile(file, origin)), {
         origin: 'upload',
         registerInCatalog: true,
         filterDefaults: buildListEntryFilterDefaults({}, misterFilter),
@@ -1139,13 +1182,14 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
   }
 
-  async function loadFile(ctx, file) {
+  async function loadFile(actionCtx, file) {
+    const ctx = startLoad(actionCtx);
     queueCurrentFilterForPreservedLoad(ctx, true);
     setState({ loadingMessage: `Loading ${file.name}...`, errorMessage: '' });
     clearLoadedSource();
 
     try {
-      await handleLoadedSource(ctx, await readUploadedFile(file), {
+      await handleLoadedSource(ctx, await whenRead(ctx, readUploadedFile(file)), {
         origin: 'upload',
         registerInCatalog: true,
         preserveCurrentFilter: true,
@@ -1158,7 +1202,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Opens an upload that was read while databases were loaded, alone or combined with them.
-  async function openUploadedSource(ctx, loadedSource, mode) {
+  async function openUploadedSource(actionCtx, loadedSource, mode) {
+    const ctx = startLoad(actionCtx, mode);
     if (mode === 'replace') {
       queueCurrentFilterForPreservedLoad(ctx, true);
       clearLoadedSource();
@@ -1176,6 +1221,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
   }
 
+  // Reads a URL and opens what it holds, for a load that has started. A list with one database opens
+  // it as part of the same load.
   async function loadRemoteSource(
     ctx,
     input,
@@ -1218,7 +1265,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     try {
       // A loaded URL compared with itself is fetched afresh, so the browser's cached copy will not do.
       const reload = mode === 'compare' && isLoadedUrl(ctx.databases, requestedUrl);
-      const loadedSource = await loadDatabaseSourceUrl(requestedUrl, { reload });
+      const loadedSource = await whenRead(ctx, loadDatabaseSourceUrl(requestedUrl, { reload }));
       await handleLoadedSource(ctx, loadedSource, {
         origin: 'url',
         requestedUrl,
@@ -1237,7 +1284,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Opens a remote source that was fetched while databases were loaded, alone or combined with them.
-  async function openFetchedSource(ctx, requestedUrl, loadedSource, mode) {
+  async function openFetchedSource(actionCtx, requestedUrl, loadedSource, mode) {
+    const ctx = startLoad(actionCtx, mode);
     if (mode === 'replace') {
       queueCurrentFilterForPreservedLoad(ctx, true);
       clearLoadedSource();
@@ -1259,15 +1307,16 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
 
   // The Fetch card: opens the URL in its box.
   function loadUrl(ctx) {
-    if (!ctx.databases.length) {
-      queueCurrentFilterForPreservedLoad(ctx, true);
-      void loadRemoteSource(ctx, ctx.databaseUrl, { preserveCurrentFilter: true });
-      return;
-    }
-
     const requestedUrl = String(ctx.databaseUrl).trim();
     if (!requestedUrl) {
       setState({ errorMessage: 'Enter a URL first.' });
+      return;
+    }
+
+    if (!ctx.databases.length) {
+      const loadCtx = startLoad(ctx);
+      queueCurrentFilterForPreservedLoad(loadCtx, true);
+      void loadRemoteSource(loadCtx, requestedUrl, { preserveCurrentFilter: true });
       return;
     }
 
@@ -1290,7 +1339,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     const filterDefaults = buildListEntryFilterDefaults(entry, misterFilter);
     if (mode !== 'replace') {
       clearChoice();
-      void loadRemoteSource(ctx, entry.dbUrl, { registerInCatalog: false, filterDefaults, mode });
+      void loadRemoteSource(startLoad(ctx, mode), entry.dbUrl, { registerInCatalog: false, filterDefaults, mode });
       return;
     }
 
@@ -1591,6 +1640,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     const databases = items.map(({ database }) => database);
     const loaded = { databases: refs.databases, filterInput: refs.filterInput, combinedFilters: refs.combinedFilters };
     const joining = databases.filter((database) => !refs.databases.includes(database));
+    endLoads();
     clearChoice();
     setState({ errorMessage: '' });
     showComparison(databases, startComparisonFilters(loaded, joining), { show: state.compare ?? 'differences' });
@@ -1621,6 +1671,9 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     }
   }
 
+  // Opens a link: the page's own, or the one Back, Forward or the address bar brought. A link ends the
+  // loads in progress, even one that names no database: the page shows what its address says.
+  //
   // A link written by hand can name databases of the catalog by their db_id rather than their URL
   // (#db=jtcores). Once the catalog has loaded, each becomes the URL of the first database of the
   // catalog with that db_id, ignoring letter case, in the link too, without a new history entry:
@@ -1628,30 +1681,20 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   // (another link was opened, or the page opened something else). A db_id the catalog does not
   // have stays, and fails to open (missingDbIdMessage).
   function openLink(link, open) {
-    endLinkLookup();
+    const ctx = startLoad(INITIAL_CTX);
     const dbIds = link.databases.filter(isLinkedDbId);
     if (!dbIds.length) {
-      open(link);
+      open(ctx, link);
       return;
     }
 
-    void openLinkDbIds(link, dbIds, open);
+    void openLinkDbIds(ctx, link, dbIds, open);
   }
 
-  // Takes away the message of the link waiting for the catalog, unless something else replaced it.
-  function endLinkLookup() {
-    const message = linkLookupMessage;
-    linkLookupMessage = '';
-    if (message) {
-      setState((current) => (current.loadingMessage === message ? { loadingMessage: '' } : {}));
-    }
-  }
-
-  async function openLinkDbIds(link, dbIds, open) {
-    linkLookupMessage = `Finding ${dbIds.length === 1 ? dbIds[0] : `${dbIds.length} databases`} in the catalog...`;
-    setState({ loadingMessage: linkLookupMessage });
-    await loadRuntimeCatalog();
-    endLinkLookup();
+  async function openLinkDbIds(ctx, link, dbIds, open) {
+    setState({ loadingMessage: `Finding ${dbIds.length === 1 ? dbIds[0] : `${dbIds.length} databases`} in the catalog...` });
+    await whenRead(ctx, loadRuntimeCatalog());
+    setState({ loadingMessage: '' });
     const { databases } = readLink();
     if (databases.length !== link.databases.length || databases.some((value, index) => value !== link.databases[index])) {
       return;
@@ -1661,7 +1704,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     writeLinkDatabases(databases.map((value) => (isLinkedDbId(value) && findCatalogDatabaseUrl(entries, value)) || value));
     const resolved = readLink();
     setState({ databaseUrl: linkedDatabaseUrl(resolved) });
-    open(resolved);
+    // What was read meanwhile was to be added to the databases that the link now takes the place of.
+    open(startLoad(ctx), resolved);
   }
 
   // A db_id left in a link is one the catalog does not have.
@@ -1681,8 +1725,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
   }
 
   // Opens the database a link shows alone and, once it is loaded, with `compare`, the dialog that
-  // chooses what to compare it with, unless another link was opened meanwhile.
-  async function loadLinkedDatabase(url, compare) {
+  // chooses what to compare it with, unless it was opened and closed meanwhile.
+  async function loadLinkedDatabase(ctx, url, compare) {
     if (isLinkedDbId(url)) {
       // As a database that cannot be loaded.
       clearLoadedSource();
@@ -1690,9 +1734,8 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
       return;
     }
 
-    await loadRemoteSource(INITIAL_CTX, url, { syncLink: false });
-    const link = readLink();
-    if (compare && link.compare && linkedDatabaseUrl(link) === url && state.databases.length === 1) {
+    await loadRemoteSource(ctx, url, { syncLink: false });
+    if (compare && readLink().compare && state.databases.length === 1) {
       openCompareDialog();
     }
   }
@@ -1703,9 +1746,9 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     openLink(readLink(), openNavigatedLink);
   }
 
-  function openNavigatedLink(link) {
+  function openNavigatedLink(ctx, link) {
     if (isCombinedLink(link)) {
-      void loadLinkedSession(INITIAL_CTX, link);
+      void loadLinkedSession(ctx, link);
       return;
     }
 
@@ -1718,7 +1761,7 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     });
 
     if (sharedDatabaseUrl) {
-      void loadLinkedDatabase(sharedDatabaseUrl, link.compare);
+      void loadLinkedDatabase(ctx, sharedDatabaseUrl, link.compare);
       return;
     }
 
@@ -1750,15 +1793,15 @@ export function createAppModel({ maxCompared = MAX_COMPARED_DATABASES } = {}) {
     openLink(link, openSharedLink);
   }
 
-  function openSharedLink(link) {
+  function openSharedLink(ctx, link) {
     if (isCombinedLink(link)) {
-      void loadLinkedSession(INITIAL_CTX, link);
+      void loadLinkedSession(ctx, link);
       return;
     }
 
     const sharedDatabaseUrl = linkedDatabaseUrl(link);
     if (sharedDatabaseUrl) {
-      void loadLinkedDatabase(sharedDatabaseUrl, link.compare);
+      void loadLinkedDatabase(ctx, sharedDatabaseUrl, link.compare);
     } else if (link.compare) {
       openCompareDialog();
     }

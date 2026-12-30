@@ -532,12 +532,11 @@ test('the dialog can be closed, which leaves the page as it was, and Back closes
   assert.equal(app.compareDialog, null);
 });
 
-test('what arrives while the dialog is open, in place of the loaded database, closes it', async () => {
+test('what arrives while the dialog is open, to be shown on the page, closes it', async () => {
   const list = Promise.withResolvers();
   app = await openApp('/', { routes: { ...ROUTES, [LIST_URL]: list.promise } });
   await app.fetch(LIST_URL);
-  await app.upload(file('old.json', OLD));
-  await app.press('compareLoaded');
+  await app.press('openCompareDialog');
   list.resolve(ROUTES[LIST_URL]);
   await app.settle();
   assert.equal(app.view.heading, null);
@@ -849,27 +848,29 @@ test('a comparison that is full only offers to load a new database alone', async
   assert.equal(app.view.comparison, null);
 });
 
-test('a database that arrives after the comparison filled up stays out, and says so', async () => {
-  const other = Promise.withResolvers();
-  app = await openApp('/', { routes: { ...ROUTES, [OTHER_URL]: other.promise } });
-  await app.fetch(OLD_URL);
-  // The catalog has the list's databases, chosen or not.
-  await app.fetch(LIST_URL);
-  await app.openChoice().close();
-  const catalog = app.openCatalog();
-  catalog.click(catalog.names.find((name) => name.includes('other')));
-  await catalog.open();
-  await app.compare();
-  assert.equal(app.state.addingMessage, `Fetching ${OTHER_URL}...`);
-  await app.press('compareLoaded');
-  await app.compareDialog.addUrl(NEW_URL);
-  await app.compareDialog.compare();
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
+test('of two databases added to the loaded one at once, to compare them, the one that arrives after the comparison filled up stays out, and says so', async () => {
+  const [next, other] = [Promise.withResolvers(), Promise.withResolvers()];
+  const thirdUrl = 'https://example.com/compare/third.json';
+  app = await openApp('/', {
+    routes: { ...ROUTES, ...CATALOG_ROUTES, [thirdUrl]: { body: database('third', OLD_FILES) }, [NEW_URL]: next.promise, [OTHER_URL]: other.promise },
+  });
+  await app.fetch(thirdUrl);
+  for (const [title, url] of [['Alpha for everyone', NEW_URL], ['Another one', OTHER_URL]]) {
+    const catalog = app.openCatalog();
+    catalog.click(catalog.names.find((name) => name.includes(title)));
+    await catalog.open();
+    await app.compare();
+    assert.equal(app.state.addingMessage, `Fetching ${url}...`);
+  }
 
-  other.resolve({ body: OTHER });
+  other.resolve(ROUTES[OTHER_URL]);
   await app.settle();
-  assert.deepEqual(app.view.compared.files, DIFFERENCES);
-  assert.equal(app.errorMessage, `Only 2 databases can be compared at a time, so ${OTHER_URL} was not opened.`);
+  assert.deepEqual(app.view.cards, ['− third', '+ other']);
+  assert.equal(app.errorMessage, '');
+  next.resolve(ROUTES[NEW_URL]);
+  await app.settle();
+  assert.deepEqual(app.view.cards, ['− third', '+ other']);
+  assert.equal(app.errorMessage, `Only 2 databases can be compared at a time, so ${NEW_URL} was not opened.`);
 });
 
 test('the terms and the tags of a comparison are those of all its databases', async () => {

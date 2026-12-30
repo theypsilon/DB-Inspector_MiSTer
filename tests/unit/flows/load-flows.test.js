@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 
-import { file, openApp } from '../support/app.js';
+import { file, holdBack, openApp } from '../support/app.js';
 import { createRowFlash } from '../../../src/lib/rowFlash.js';
 import { formatBytes } from '../../../src/lib/database.js';
 import { filterHelpClauses } from '../../../src/lib/filterHelp.js';
@@ -74,15 +74,6 @@ self.broken = Database(db_id='broken_db', db_url='${BROKEN_URL}', title='Broken'
     contentType: 'text/markdown; charset=utf-8',
   },
 };
-
-// The catalog's routes, with the answers to `urls` held back until `answer(url)`.
-function heldBack(...urls) {
-  const held = new Map(urls.map((url) => [url, Promise.withResolvers()]));
-  return {
-    routes: (url) => (held.has(url) ? held.get(url).promise.then(() => CATALOG_ROUTES[url]) : CATALOG_ROUTES[url]),
-    answer: (url) => held.get(url).resolve(),
-  };
-}
 
 let app;
 afterEach(() => app?.close());
@@ -412,7 +403,7 @@ describe('links', () => {
   });
 
   test('a link waiting for the catalog says so, and gives way to a link opened meanwhile', async () => {
-    let catalog = heldBack(RUNTIME_CATALOG_URL);
+    let catalog = holdBack(CATALOG_ROUTES, RUNTIME_CATALOG_URL);
     app = await openApp('/', { routes: catalog.routes });
     await app.openLink('#db=without_filter_db');
     assert.equal(app.state.loadingMessage, 'Finding without_filter_db in the catalog...');
@@ -437,7 +428,7 @@ describe('links', () => {
 
     // A shared link waiting for it gives way to a database opened meanwhile, which stays as it is.
     app.close();
-    catalog = heldBack(RUNTIME_CATALOG_URL);
+    catalog = holdBack(CATALOG_ROUTES, RUNTIME_CATALOG_URL);
     app = await openApp('/#db=without_filter_db&db=with_filter_db', { routes: catalog.routes });
     assert.equal(app.state.loadingMessage, 'Finding 2 databases in the catalog...');
     await app.fetch(ENTRY_WITH_FILTER_URL);
@@ -452,17 +443,16 @@ describe('links', () => {
       [ENTRY_WITH_FILTER_URL],
     );
 
-    // Leaving it for another link takes its message away, but not the message of a database the
-    // page is loading meanwhile.
+    // The message of that database, while it loads, stays when the catalog arrives.
     app.close();
-    catalog = heldBack(RUNTIME_CATALOG_URL, ENTRY_WITH_FILTER_URL);
+    catalog = holdBack(CATALOG_ROUTES, RUNTIME_CATALOG_URL, ENTRY_WITH_FILTER_URL);
     app = await openApp('/#db=without_filter_db', { routes: catalog.routes });
     await app.fetch(ENTRY_WITH_FILTER_URL);
     assert.equal(app.state.loadingMessage, `Fetching ${ENTRY_WITH_FILTER_URL}...`);
-    await app.openLink('#');
+    catalog.answer(RUNTIME_CATALOG_URL);
+    await app.settle();
     assert.equal(app.state.loadingMessage, `Fetching ${ENTRY_WITH_FILTER_URL}...`);
     catalog.answer(ENTRY_WITH_FILTER_URL);
-    catalog.answer(RUNTIME_CATALOG_URL);
     await app.settle();
     assert.equal(app.view.heading, 'with_filter_db');
     assert.equal(app.state.loadingMessage, '');
