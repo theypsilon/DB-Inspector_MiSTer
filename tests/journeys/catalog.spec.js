@@ -4,8 +4,8 @@ import { strToU8, zipSync } from 'fflate';
 // What only a real browser shows of the catalog and the databases it opens: nothing on the page or
 // in its dialogs wider than a phone's screen with a long db_id everywhere, combined or compared; how
 // Compare's page lays out what is chosen and the catalog, with its button always on the screen, and how
-// four compared databases are laid out and colored; nothing wider than any screen with a long title,
-// or an issue about a long path, whose message keeps its room; the catalog's tooltip and focus ring;
+// four compared databases are laid out and colored; nothing wider than any screen with a long title or
+// repository, or an issue about a long path, whose message keeps its room; the catalog's tooltip and focus ring;
 // and Clear loading the start page afresh, with Back opening the database again. What the catalog lists
 // and selects, its questions, and the combined databases' list are checked in the component and unit
 // tests.
@@ -333,8 +333,8 @@ test('Compare’s page has the catalog beside what is chosen on a wide screen, a
 test('four compared databases are laid out two by two until all fit on a line, each in its color, and are no wider than a phone', async ({ page }) => {
   const dbId = 'Coin-OpCollection/Distribution-MiSTerFPGA';
   const versions = ['first', 'second', 'third', 'fourth'];
-  // The last one is of a fork, whose name has nowhere to break; its card says it.
-  const fork = 'theypsilon_unofficial_databases/Distribution_with_RetroAchievements';
+  // The last one is of a fork, whose name has nowhere to break in a card; its card says it.
+  const fork = 'theypsilonUnofficialDatabases/DistributionWithRetroAchievements';
   const [first, second, third, fourth] = versions.map((version, index) => `https://raw.githubusercontent.com/${index === 3 ? fork : dbId}/${version}/a_database_with_a_long_file_name.json`);
   for (const [index, url] of [first, second, third, fourth].entries()) {
     const database = buildVersion(dbId, versions[index]);
@@ -424,9 +424,10 @@ test('four compared databases are laid out two by two until all fit on a line, e
 });
 
 // Starts on a fresh page, so it runs beside the others.
-test('a db_id and a path with nowhere to break leave the page no wider than the screen, and an issue’s message its room', async ({ page }) => {
+test('a db_id, a repository and a path with nowhere to break leave the page no wider than the screen, and an issue’s message its room', async ({ page }) => {
   const dbId = 'theypsilon_unofficial_RetroAchievementsDB';
-  const url = 'https://example.com/achievements.json';
+  const repository = 'theypsilon/RetroAchievementsDatabaseForMiSTerFPGADevices';
+  const url = `https://raw.githubusercontent.com/${repository}/db/achievements.json`;
   const [longPath, shortPath] = ['../games/VECTREX/Overlays/Tate/Star_Trek_The_Motion_Picture_90CCW.art', '../outside_newer.txt'];
   const database = buildVersion(dbId, 'newer');
   database.files[longPath] = { size: 1, hash: 'outside' };
@@ -455,7 +456,7 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await issueAbout(longPath)).toMatchObject({ besideLevel: true, messageBeside: true, messageWidth: 224 });
   });
 
-  await test.step('on a phone, the title has the whole width, and so does an issue’s message, on a line of its own', async () => {
+  await test.step('on a phone, the title has the whole width, its repository breaks inside it, and an issue’s message has a line of its own', async () => {
     // 300px stands for larger text on the narrowest phone.
     for (const width of [720, 300, 320]) {
       await page.setViewportSize({ width, height: 800 });
@@ -465,6 +466,7 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     }
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
     expect(await title.evaluate((element) => element.clientWidth === element.closest('.overview-header').clientWidth)).toBe(true);
+    expect(await page.locator('.overview-title').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   });
 
   await test.step('on a phone, with Detailed, the hash and the URL of its Linux break inside their card', async () => {
@@ -499,10 +501,19 @@ test('a db_id and a path with nowhere to break leave the page no wider than the 
     expect(await issueAbout(shortPath)).toMatchObject({ besideLevel: true, messageBeside: true });
   });
 
-  await test.step('on a phone, the warning about the Linux both install, with their hashes, stays inside its issue', async () => {
+  await test.step('on a phone, the warning about the Linux both install, with their hashes, stays inside its issue, and what the cards say in them', async () => {
     await expect(issues.filter({ hasText: '2 databases install Linux' })).toContainText(`${dbId} (261203 · ${'b'.repeat(32)})`);
     await page.setViewportSize({ width: 320, height: 800 });
-    await expectNothingWider('#section-issues .issue, .combined-database-card .metadata-list');
+    await expectNothingWider('#section-issues .issue, .combined-database-card');
+  });
+
+  await test.step('and what the rows of the compact list say, in them', async () => {
+    await page.goto('about:blank');
+    await page.goto(`/#db=${url}&db=${EXTRA_URL}&db=${JTCORES_URL}&db=${ARCADE_URL}`);
+    const row = page.locator('.combined-database-row').first();
+    await row.locator('summary').click();
+    await expect(row.getByRole('link', { name: repository, exact: true })).toBeVisible();
+    await expectNothingWider('.combined-database-row');
   });
 });
 

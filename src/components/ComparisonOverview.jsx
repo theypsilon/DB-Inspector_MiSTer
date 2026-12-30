@@ -123,7 +123,7 @@ function ComparisonOverview({
                 <DiffMark group={group} />
                 <div className="comparison-card-name">
                   <h3 className="db-chip">{breakableId(name)}</h3>
-                  <GitHubRepoLink source={source} dbId={overview.dbId} />
+                  <GitHubRepoLink source={source} dbId={overview.dbId} breakable />
                 </div>
                 <button
                   type="button"

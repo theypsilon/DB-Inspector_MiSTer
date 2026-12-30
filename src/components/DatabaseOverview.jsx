@@ -21,8 +21,8 @@ import { NARROW_SCREEN_QUERY, linuxFields, linuxFileFields, readThroughFields } 
  * }} props
  */
 function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, onCompare, onClear }) {
-  // On a narrow screen the title has the line to itself, and a long db_id breaks after its _ and /.
-  // Beside the cards and the buttons it has no such breaks: they are what makes room.
+  // On a narrow screen the title has the line to itself, and a long db_id breaks after its _ and /, and so
+  // does its repository. Beside the cards and the buttons they have no such breaks: those are what makes room.
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const { dbId, linux } = inspection.overview;
 
@@ -35,7 +35,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
             <SectionAnchor anchor="database" />
             {narrow ? breakableId(dbId) : dbId}
           </h2>
-          <GitHubRepoLink source={inspection.source} dbId={dbId} />
+          <GitHubRepoLink source={inspection.source} dbId={dbId} breakable={narrow} />
         </div>
         <div className="overview-side">
           <div className="highlight-row">

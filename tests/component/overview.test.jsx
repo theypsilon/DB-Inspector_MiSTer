@@ -28,6 +28,9 @@ const database = (dbId, files = {}, extra = {}) => ({
 
 const LINUX = { version: '261203', hash: '1f7bf2a4ae7bfed1b51085efa8bf784e', size: 135177725, url: 'https://github.com/owner/repo/releases/download/all_releases/linux_release_20261203.7z' };
 
+const LONG_REPOSITORY = 'theypsilon/Distribution_Unofficial_MiSTer';
+const LONG_REPOSITORY_URL = `https://raw.githubusercontent.com/${LONG_REPOSITORY}/main/db.json`;
+
 // What a card, or a database's open row, says: its fields' labels and values.
 const fieldsOf = (card) => [...card.querySelectorAll('.metadata-item')].map((item) => [text(item.querySelector('dt')), text(item.querySelector('dd'))]);
 
@@ -63,16 +66,17 @@ describe('the database overview', () => {
     expect(onInstall).toHaveBeenCalledTimes(1);
   });
 
-  test('on a narrow screen, where the title has the line to itself, a db_id breaks after its _ and /; beside the cards it stays whole', async () => {
-    const overview = <DatabaseOverview inspection={await inspect(database('owner/a_database'))} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />;
-    const breaks = () => screen.getByRole('heading', { name: 'owner/a_database' }).querySelectorAll('wbr').length;
+  test('on a narrow screen, where the title has the line to itself, a db_id and its repository break after their _ and /; beside the cards they stay whole', async () => {
+    const inspection = await fromUrl(database('owner/a_database'), LONG_REPOSITORY_URL);
+    const overview = <DatabaseOverview inspection={inspection} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />;
+    const breaks = () => [screen.getByRole('heading', { name: 'owner/a_database' }), screen.getByRole('link', { name: LONG_REPOSITORY })].map((name) => name.querySelectorAll('wbr').length);
     const { unmount } = render(overview);
-    expect(breaks()).toBe(0);
+    expect(breaks()).toEqual([0, 0]);
     unmount();
 
     vi.stubGlobal('matchMedia', (query) => ({ matches: query === NARROW_SCREEN_QUERY, addEventListener() {}, removeEventListener() {} }));
     render(overview);
-    expect(breaks()).toBe(2);
+    expect(breaks()).toEqual([2, 3]);
   });
 
   test('a release download read through gh-proxy.com says so under where it was loaded from', async () => {
@@ -221,25 +225,27 @@ describe('combined databases', () => {
     expect(document.querySelector('#section-database').open).toBe(true);
   });
 
-  test('a long db_id in the compact list keeps its full name in its tooltip, and can break after _ and /', async () => {
-    const [first, ...rest] = await several(4);
+  test('a long db_id in the compact list keeps its full name in its tooltip, and can break after _ and /, as its repository can', async () => {
+    const [, ...rest] = await several(4);
     const dbId = 'chipster6502/artworkdb_neogeopocket';
-    const long = { ...first, inspection: { ...first.inspection, overview: { ...first.inspection.overview, dbId } } };
+    const long = { inspection: await fromUrl(database(dbId), LONG_REPOSITORY_URL), filterDefaults: {} };
     render(<CombinedOverview databases={[long, ...rest]} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />);
     const chip = document.querySelector('.combined-database-row h3');
     expect(text(chip)).toBe(dbId);
     expect(chip.getAttribute('title')).toBe(dbId);
     expect(chip.querySelectorAll('wbr')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: LONG_REPOSITORY, hidden: true }).querySelectorAll('wbr')).toHaveLength(3);
   });
 
-  test('a long db_id on a card can break after _ and /', async () => {
-    const [first, second] = await several(2);
+  test('a long db_id on a card can break after _ and /, as its repository can', async () => {
+    const [, second] = await several(2);
     const dbId = 'chipster6502/artworkdb_neogeopocket';
-    const long = { ...first, inspection: { ...first.inspection, overview: { ...first.inspection.overview, dbId } } };
+    const long = { inspection: await fromUrl(database(dbId), LONG_REPOSITORY_URL), filterDefaults: {} };
     render(<CombinedOverview databases={[long, second]} detailed={false} onDetailedChange={() => {}} onInstall={() => {}} />);
     const chip = document.querySelector('article.combined-database-card h3');
     expect(text(chip)).toBe(dbId);
     expect(chip.querySelectorAll('wbr')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: LONG_REPOSITORY }).querySelectorAll('wbr')).toHaveLength(3);
   });
 
   test('a card says when its database was read through gh-proxy.com', async () => {

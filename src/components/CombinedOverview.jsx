@@ -91,7 +91,7 @@ function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, on
                 <div className="combined-database-row-body">
                   <div className="combined-database-row-actions">
                     <InstallButton inspection={inspection} onInstall={onInstall} />
-                    <GitHubRepoLink source={inspection.source} dbId={inspection.overview.dbId} />
+                    <GitHubRepoLink source={inspection.source} dbId={inspection.overview.dbId} breakable />
                   </div>
                   <MetadataList fields={databaseFields(inspection, detailed)} />
                 </div>
@@ -121,7 +121,7 @@ function CombinedOverview({ databases, detailed, onDetailedChange, onInstall, on
           <article key={inspection.overview.dbId} className="metadata-card combined-database-card">
             <div className="combined-database-heading">
               <h3 className="db-chip">{breakableId(inspection.overview.dbId)}</h3>
-              <GitHubRepoLink source={inspection.source} dbId={inspection.overview.dbId} />
+              <GitHubRepoLink source={inspection.source} dbId={inspection.overview.dbId} breakable />
               <InstallButton inspection={inspection} onInstall={onInstall} />
             </div>
             <MetadataList fields={databaseFields(inspection, detailed)} />

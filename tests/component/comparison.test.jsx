@@ -308,9 +308,10 @@ describe('the overview of a comparison', () => {
       'Coin-OpCollection/Distribution-MiSTerFPGA (second)',
     ]);
     expect(cards().map(sideOf)).toEqual(['var(--side-a)', 'var(--side-b)']);
-    // A long db_id can break after _ and /.
+    // A long db_id can break after _ and /, and so can its repository.
     expect(cards()[0].querySelector('h3 wbr')).toBeTruthy();
-    expect(within(cards()[0]).getByRole('link', { name: 'owner/repo' }).getAttribute('href')).toBe('https://github.com/owner/repo');
+    const repository = within(cards()[0]).getByRole('link', { name: 'owner/repo' });
+    expect([repository.getAttribute('href'), repository.querySelectorAll('wbr').length]).toEqual(['https://github.com/owner/repo', 1]);
     const marked = cards().map((card) => fieldsOf(card).filter(([, value]) => /^[−+] /.test(value)).map(([label]) => label));
     expect(marked).toEqual([['Timestamp', 'Counts', 'Size'], ['Timestamp', 'Counts', 'Size']]);
     expect(fieldsOf(cards()[0])[0]).toEqual(['Version', 'v1']);
