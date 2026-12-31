@@ -206,7 +206,7 @@ test('the rows of compared databases are painted in their colors, keep touching 
   await page.getByRole('button', { name: 'Compare', exact: true }).click();
   await expect(page.getByRole('heading', { name: '2 compared databases' })).toBeVisible();
   // The rows that are the same too, between those that are not.
-  await page.getByRole('button', { name: 'Only differences toggle' }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
   const [changed, same, removed, added] = ['file_00001.rbf', 'file_00002.rbf', 'file_00003.rbf', 'file_00004_new.rbf'].map((name) => rowNamed(page, name));
   const run = page.locator('.tree-run', { hasText: '13 files' });
 
@@ -297,6 +297,15 @@ test('the rows of compared databases are painted in their colors, keep touching 
     await expect(page.getByRole('heading', { name: 'last_new.rbf' })).toBeInViewport();
     await expect.poll(() => rowsOffTheirPlace(page)).toEqual([]);
   });
+
+  await test.step('and so can those of the lists with only what is modified, or the same, whose rows touch too', async () => {
+    for (const [show, last] of [['Modified', 'file_00596.rbf'], ['Same', 'file_00559.rbf']]) {
+      await page.getByRole('button', { name: show, exact: true }).click();
+      await scrollUntilSteady(page.locator('.tree-root'), 'end');
+      await expect(rowNamed(page, last)).toBeInViewport();
+      await expect.poll(() => rowsOffTheirPlace(page), show).toEqual([]);
+    }
+  });
 });
 
 test('the inspector comes back far down a large list just as it was left, from the first frame it is drawn', async ({ page }) => {
@@ -356,6 +365,9 @@ test('the top of a section is where its button and a link to it leave the page, 
   await test.step('a dialog leaves the rows behind it, and the page once it closes, in the same place in every frame', async () => {
     const id = 'row-database:file:games/folder_09/picture.png';
     const row = page.locator(`[id="${id}"]`);
+    // The jump to the section lets go of the page as soon as somebody uses it. Until it settles, it would
+    // take the page back there, if rows measured on the way down the list moved the section.
+    await page.keyboard.press('Shift');
     // Two thirds down the list, after ten of its fifteen folders.
     await scrollListBy(page, '.tree-root', await page.locator('.tree-root').evaluate((list) => (list.offsetHeight * 2) / 3));
     await scrollUntilSteady(row, 300);

@@ -29,25 +29,29 @@ import { findTreeRuns } from './treeRuns.js';
 /** @typedef {{ rootIds: string[], rowsById: Map<string, EntryRow>, collapsibleIds: string[] }} EntryRows */
 /** @typedef {EntryRows & { runs: TreeRuns | null, closedAtFirst: Set<string>, listedById: RowLookup }} RowIndex */
 
+/** @typedef {{ withoutRuns?: boolean }} IndexOptions */
+
 /**
  * @param {ShownNode[]} nodes
+ * @param {IndexOptions} [options]
  * @returns {RowIndex}
  */
-export function buildFlatNodeIndex(nodes) {
+export function buildFlatNodeIndex(nodes, options) {
   const index = createRowIndex();
 
   nodes.forEach((node, nodeIndex) => {
     index.rootIds.push(addNodeRows(index, node, 0, [], nodeIndex, nodes.length, null));
   });
 
-  return addRuns(index);
+  return addRuns(index, options);
 }
 
 /**
  * @param {ShownArchive[]} archiveViews
+ * @param {IndexOptions} [options]
  * @returns {RowIndex}
  */
-export function buildFlatArchiveIndex(archiveViews) {
+export function buildFlatArchiveIndex(archiveViews, options) {
   const index = createRowIndex();
 
   archiveViews.forEach((archive, archiveIndex) => {
@@ -88,7 +92,7 @@ export function buildFlatArchiveIndex(archiveViews) {
     });
   });
 
-  return addRuns(index);
+  return addRuns(index, options);
 }
 
 /** @returns {EntryRows} */
@@ -102,10 +106,12 @@ function createRowIndex() {
 
 /**
  * @param {EntryRows} index
+ * @param {IndexOptions} [options]
  * @returns {RowIndex}
  */
-function addRuns(index) {
-  const { runs, closedAtFirst } = findTreeRuns(index);
+function addRuns(index, { withoutRuns = false } = {}) {
+  /** @type {ReturnType<typeof findTreeRuns>} */
+  const { runs, closedAtFirst } = withoutRuns ? { runs: null, closedAtFirst: new Set() } : findTreeRuns(index);
   return {
     ...index,
     runs,

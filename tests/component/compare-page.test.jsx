@@ -53,7 +53,7 @@ test('Compare with…, on a loaded database, takes it to Compare to choose the o
   await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
 
   // Everything, on request.
-  await user.click(screen.getByRole('button', { name: 'Only differences toggle' }));
+  await user.click(screen.getByRole('button', { name: 'All' }));
   await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', 'essential.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
   expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
 
@@ -61,6 +61,30 @@ test('Compare with…, on a loaded database, takes it to Compare to choose the o
   await user.click(screen.getByRole('button', { name: 'Swap' }));
   await waitFor(() => expect(comparedRows()).toContain('− added.rbf'));
   expect(window.location.hash).toBe(`#db=${NEW_URL}&db=${OLD_URL}&compare=all`);
+});
+
+test('of what both databases have, the page shows only what is modified, or only what is the same, from its buttons or its link', async () => {
+  const shown = () => text(screen.getAllByRole('button', { pressed: true }).find((button) => button.classList.contains('toggle-chip')));
+  const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare=modified`, VERSION_ROUTES);
+  expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+  await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf']));
+  expect(shown()).toBe('Modified');
+  // The folder counts what is shown in it, and the databases everything they have.
+  expect([...document.querySelectorAll('#section-files .diff-tally')].map(text)).toEqual(['≠1']);
+  expect(screen.getAllByRole('row').slice(1).map((row) => text(row.querySelector('td')))).toEqual(['1', '1', '1', '1']);
+
+  await user.click(screen.getByRole('button', { name: 'Same' }));
+  await waitFor(() => expect(comparedRows()).toEqual(['cores', 'essential.rbf']));
+  expect(shown()).toBe('Same');
+  expect(document.querySelector('#section-files .diff-tally')).toBeNull();
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=same`);
+
+  await user.click(screen.getByRole('button', { name: 'Modified' }));
+  await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf']));
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=modified`);
+  await user.click(screen.getByRole('button', { name: 'Differences' }));
+  await waitFor(() => expect(comparedRows()).toEqual(['cores', '≠ arcade.rbf', '+ new', '+ added.rbf', '− old', '− gone.rbf']));
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare`);
 });
 
 test('Compare’s catalog checks the databases that are chosen, and Clear asks before closing the compared ones', async () => {
@@ -202,6 +226,71 @@ test('a section of a comparison with nothing to show says why', async () => {
 
   await user.type(screen.getByLabelText('FILTER'), '!arcade');
   await waitFor(() => expect(text(document.getElementById('section-files'))).toContain('No files or folders match the current filter.'), { timeout: 3000 });
+});
+
+test('of what is modified, the page shows only the files, or only the folders, from its buttons or its link', async () => {
+  // The second version took a tag from two folders, and changed a file in one of them.
+  const version = (hash, tags) =>
+    database('tags_db', { files: { 'games/CoCo2/boot.rom': { size: 1, hash } }, folders: { games: {}, 'games/3DO': { tags }, 'games/CoCo2': { tags } } });
+  const routes = { [OLD_URL]: { body: version('one', [1]) }, [NEW_URL]: { body: version('two', []) } };
+  const user = openPage(`/#db=${OLD_URL}&db=${NEW_URL}&compare=modified-files`, routes);
+  expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+  const row = (name) => [...document.querySelectorAll('#section-files .tree-entry')].find((entry) => text(entry.querySelector('h3')) === name);
+  const tagsOf = (name) => [...row(name).querySelectorAll('.tag-chip')].map((chip) => chip.firstChild.textContent);
+  const which = (name) => user.click(within(screen.getByRole('group', { name: 'Modified' })).getByRole('button', { name }));
+
+  await waitFor(() => expect(comparedRows()).toEqual(['games', '≠ CoCo2', '≠ boot.rom']));
+  expect([...document.querySelectorAll('#section-files .diff-tally')].map(text)).toEqual(['≠1', '≠1']);
+  // The folder is there for its file: what differs in it waits for its details.
+  expect(tagsOf('CoCo2')).toEqual([]);
+  await user.click(within(row('CoCo2')).getByRole('button', { name: 'Show details' }));
+  await waitFor(() => expect(tagsOf('CoCo2')).toEqual(['− arcade']));
+
+  await which('Folders');
+  await waitFor(() => expect(comparedRows()).toEqual(['games', '≠ 3DO', '≠ CoCo2']));
+  expect([tagsOf('3DO'), tagsOf('CoCo2')]).toEqual([['− arcade'], ['− arcade']]);
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=modified-folders`);
+  await which('Files');
+  await waitFor(() => expect(comparedRows()).toEqual(['games', '≠ CoCo2', '≠ boot.rom']));
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=modified-files`);
+
+  // It is of what is modified alone, and Modified starts with everything that is.
+  await user.click(screen.getByRole('button', { name: 'Same' }));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Modified' })).toBeNull());
+  await user.click(screen.getByRole('button', { name: 'Modified' }));
+  await waitFor(() => expect(comparedRows()).toEqual(['games', '≠ 3DO', '≠ CoCo2', '≠ boot.rom']));
+  expect(window.location.hash).toBe(`#db=${OLD_URL}&db=${NEW_URL}&compare=modified`);
+});
+
+test('a section with nothing modified, or nothing the same, to show says so, and Archives goes', async () => {
+  const archive = {
+    description: 'Bundle',
+    extract: 'all',
+    target_folder: 'games/',
+    archive_file: { url: 'https://example.com/a.zip', size: 1, hash: 'h' },
+    summary_inline: { files: {}, folders: {} },
+  };
+  const [one, two] = ['https://example.com/one.json', 'https://example.com/two.json'];
+  // Each has an issue and an archive of its own, a file that the other has not, and another version of the
+  // file inside an archive of both.
+  const both = (name) => ({ ...archive, summary_inline: { files: { 'games/a.bin': { arc_id: 'both', arc_at: 'a.bin', size: 1, hash: name } }, folders: { games: { arc_id: 'both' } } } });
+  const own = (name) => ({ files: { [`${name}.rbf`]: { size: 1, hash: 'o' }, [`/${name}.rbf`]: { size: 1, hash: 'o' } }, folders: { [name]: {} }, archives: { [name]: archive, both: both(name) } });
+  const user = openPage(`/#db=${one}&db=${two}&compare`, { [one]: { body: database('one', own('one')) }, [two]: { body: database('two', own('two')) } });
+  expect(await screen.findByRole('heading', { name: '2 compared databases' })).toBeTruthy();
+  const section = (name) => document.getElementById(`section-${name}`);
+  expect(section('archives')).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Modified' }));
+  // What is modified is in Archives, in the one of both: the archives of each are gone.
+  await waitFor(() => expect(text(section('files'))).toContain('The modified files and folders are all inside archives.'));
+  expect(within(section('archives')).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['both', 'games', 'a.bin']);
+  await user.click(screen.getByRole('button', { name: 'Folders' }));
+  await waitFor(() => expect(text(section('files'))).toContain('The folders that the compared databases share are the same.'));
+  expect(section('archives')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Same' }));
+  await waitFor(() => expect(text(section('files'))).toContain('Nothing here is the same in both databases.'));
+  expect(text(section('issues'))).toContain('Nothing here is the same in both databases.');
+  expect(section('archives')).toBeNull();
 });
 
 test('a compared file whose tags differ keeps them on its line on a narrow screen, and for its details on a phone', async () => {

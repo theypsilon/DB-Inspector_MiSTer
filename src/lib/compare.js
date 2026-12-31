@@ -26,7 +26,12 @@ import { formatCounts, nameLinux, readThroughFields } from './utils.js';
 // themes (--side-a to --side-d in app.css).
 export const MAX_COMPARED_DATABASES = 4;
 
-/** What a comparison shows: only what differs, or everything. @typedef {'differences' | 'all'} CompareMode */
+/**
+ * What a comparison shows: only what differs; of what the databases have in common, only what is modified (or
+ * only the files or the folders that are), or only what is the same; or everything (see onlyDifferences,
+ * onlyModified and onlySame).
+ * @typedef {'differences' | 'modified' | 'modified-files' | 'modified-folders' | 'same' | 'all'} CompareMode
+ */
 
 const PLACES = ['first', 'second', 'third', 'fourth'];
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -211,6 +216,7 @@ export function createSideGroups(sides) {
  * @property {{ files: DifferenceTally, folders: DifferenceTally, archives: DifferenceTally }} summary
  * @property {boolean} isFiltering
  * @property {boolean} hasFilterError
+ * @property {boolean} [withoutRuns] Whether its rows make no runs (see treeRuns.js).
  */
 
 /**
@@ -285,7 +291,7 @@ export function compareDatabaseViews(entries) {
         ? { primaryFields: first.primaryFields, details: first.details, ...UNCHANGED_DESCRIPTION }
         : mergeFields(held, mask);
     /** @type {EntryComparison['status']} */
-    const status = mask !== everySide ? 'partial' : description.differences.length || description.tagDifferences.length ? 'changed' : 'same';
+    const status = mask !== everySide ? 'partial' : isModified(description) ? 'changed' : 'same';
     return { first, mask, description, status };
   }
 
@@ -811,6 +817,14 @@ function mergeIssues(lists, groupOf, presentMask) {
   return [...merged.values()].map(({ mask, issue }) => (mask === presentMask ? issue : { ...issue, group: groupOf(mask) }));
 }
 
+/**
+ * Whether the databases that have an entry do not have it alike.
+ * @param {Pick<EntryComparison, 'differences' | 'tagDifferences'>} entry
+ */
+function isModified({ differences, tagDifferences }) {
+  return differences.length > 0 || tagDifferences.length > 0;
+}
+
 /** Whether an entry, or anything inside it, differs. @param {Pick<ComparedNode, 'comparison'>} entry */
 function holdsDifferences({ comparison: { status, inside } }) {
   return status !== 'same' || (inside !== null && inside.same !== inside.total);
@@ -842,6 +856,124 @@ export function onlyDifferences(comparison) {
       .map((archive) => ({ ...archive, tree: { ...archive.tree, children: keepDifferences(archive.tree.children) } })),
     issues: comparison.issues.filter((issue) => issue.group),
   };
+}
+
+/**
+ * A comparison with only some of its entries: those `isShown` says, for what each is itself, and the folders
+ * and archives that hold any of them, which count nothing else. What differs in one that is there only for
+ * what it holds waits for its details.
+ * @param {Comparison} comparison
+ * @param {(entry: ComparedNode | ComparedArchive) => boolean} isShown
+ * @returns {Comparison}
+ */
+function keepOnly(comparison, isShown) {
+  /**
+   * @param {ComparedNode[]} nodes
+   * @returns {ComparedNode[]}
+   */
+  const keep = (nodes) =>
+    nodes.flatMap((node) => {
+      if (!node.children) {
+        return isShown(node) ? [node] : [];
+      }
+      const children = keep(node.children);
+      return children.length || isShown(node) ? [{ ...node, children, comparison: holderOf(node, children) }] : [];
+    });
+
+  /**
+   * What a folder or an archive says of the comparison when only `left` is inside it.
+   * @param {ComparedNode | ComparedArchive} entry
+   * @param {ComparedNode[]} left
+   * @returns {EntryComparison}
+   */
+  const holderOf = (entry, left) => {
+    /** @type {Map<EntryComparison['status'] | SideGroup, number>} */
+    const counts = new Map();
+    /** @param {EntryComparison['status'] | SideGroup} kind @param {number} count */
+    const add = (kind, count) => counts.set(kind, (counts.get(kind) ?? 0) + count);
+    for (const node of left) {
+      const { status, group: holders, inside } = node.comparison;
+      if (isShown(node)) {
+        add(status === 'partial' ? holders : status, 1);
+      }
+      if (inside) {
+        add('same', inside.same);
+        add('changed', inside.changed);
+        inside.partial.forEach(({ group, count }) => add(group, count));
+      }
+    }
+    const groups = entry.comparison.inside?.partial.map(({ group }) => group) ?? [];
+    return {
+      ...entry.comparison,
+      ...(isShown(entry) ? null : UNCHANGED_DESCRIPTION),
+      inside: {
+        total: [...counts.values()].reduce((sum, count) => sum + count, 0),
+        same: counts.get('same') ?? 0,
+        changed: counts.get('changed') ?? 0,
+        partial: groups.map((group) => ({ group, count: counts.get(group) ?? 0 })).filter(({ count }) => count),
+      },
+    };
+  };
+
+  return {
+    ...comparison,
+    filesystemTree: { ...comparison.filesystemTree, children: keep(comparison.filesystemTree.children) },
+    archiveViews: comparison.archiveViews.flatMap((archive) => {
+      const children = keep(archive.tree.children);
+      return children.length || isShown(archive)
+        ? [{ ...archive, tree: { ...archive.tree, children }, comparison: holderOf(archive, children) }]
+        : [];
+    }),
+  };
+}
+
+/**
+ * A comparison with only what is modified: what several databases have, but not alike. Of two, that is what
+ * both have but different; of more, also what only some of them have, when it differs among those. Every
+ * entry has a difference to show, so none of them waits in a compressed run.
+ * @param {Comparison} comparison
+ * @param {ComparedNode['kind']} [kind] Only the files, or only the folders, that are. An archive is neither.
+ * @returns {Comparison}
+ */
+export function onlyModified(comparison, kind) {
+  /** @param {{ kind?: ComparedNode['kind'], comparison: EntryComparison }} entry */
+  const isShown = (entry) => isModified(entry.comparison) && (!kind || entry.kind === kind);
+  return { ...keepOnly(onlyDifferences(comparison), isShown), withoutRuns: true };
+}
+
+/**
+ * A comparison with only what every database has alike. A folder or an archive that is the same, but holds
+ * nothing that is, is not there: it would look empty.
+ * @param {Comparison} comparison
+ * @returns {Comparison}
+ */
+export function onlySame(comparison) {
+  return {
+    ...keepOnly(comparison, ({ comparison: { status, inside } }) => status === 'same' && !inside?.total),
+    issues: comparison.issues.filter((issue) => !issue.group),
+  };
+}
+
+/**
+ * Why the lists of the page are empty, when a comparison has something for them but shows none of it. What
+ * archives hold is in a list of their own.
+ * @param {Pick<Comparison, 'sides' | 'summary'>} comparison
+ * @param {CompareMode} show
+ * @param {{ tree: { children: unknown[] } }[]} archives Those the page shows, with what it shows of them.
+ */
+export function describeNothingShown({ sides, summary }, show, archives) {
+  if (show === 'same') {
+    const nothing = `Nothing here is the same in ${sides.length === 2 ? 'both' : 'all the'} databases.`;
+    return { files: nothing, issues: nothing };
+  }
+  const kinds = show === 'modified-files' ? 'files' : show === 'modified-folders' ? 'folders' : 'files and folders';
+  let files = 'The compared databases have the same files and folders.';
+  if (archives.some(({ tree }) => tree.children.length)) {
+    files = `The ${show === 'differences' ? `${kinds} that differ` : `modified ${kinds}`} are all inside archives.`;
+  } else if ([summary.files, summary.folders].some(({ same, total }) => same !== total)) {
+    files = `The ${kinds} that the compared databases share are the same.`;
+  }
+  return { files, issues: 'The compared databases have the same issues and warnings.' };
 }
 
 // How a tally reads, for tooltips and screen readers: "3 only in jtcores, 4 different".

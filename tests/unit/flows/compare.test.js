@@ -151,6 +151,11 @@ test('the page keeps its choice in the link, to share it or load it again', asyn
   await reloaded(`#db=${OLD_URL}&compare`, ['− alpha', '+']);
   await app.chooser.addUrl(NEW_URL);
   await reloaded(CHOSEN, ['− alpha (first)', '+ alpha (second)', 'another']);
+  // Compared from there, they show what differs, as any others do.
+  await app.chooser.compare();
+  assert.deepEqual(app.view.compared.files, DIFFERENCES);
+  assert.equal(app.hash, COMPARED);
+  await app.back();
   await app.chooser.remove(0);
   await reloaded(`#db=${NEW_URL}&compare`, ['− alpha', '+']);
 
@@ -671,10 +676,10 @@ test('a link opens a comparison, which can show everything, and hold databases w
   await app.clearCompareFilter();
   assert.deepEqual(app.view.compared.files, EVERYTHING);
   assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
-  await app.press('compare.showOnlyDifferences', true);
+  await app.press('compare.setShow', 'differences');
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
   assert.equal(app.hash, COMPARED);
-  await app.press('compare.showOnlyDifferences', false);
+  await app.press('compare.setShow', 'all');
   assert.equal(app.hash, `#db=${OLD_URL}&db=${NEW_URL}&compare=all`);
   // How much of it shows is not a step to go back to.
   assert.equal(app.historyLength, 1);
@@ -683,6 +688,75 @@ test('a link opens a comparison, which can show everything, and hold databases w
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
   await app.reload();
   assert.deepEqual(app.view.compared.files, DIFFERENCES);
+});
+
+test('of what is modified, the page can show only the files, or only the folders, and its link says which', async () => {
+  // The second version changed a file, and took a tag from a folder that holds one that is the same.
+  const version = (hash, tags) =>
+    database('alpha', { 'cores/kept.rbf': { hash: 'k', size: 1 }, 'games/changed.rom': { hash, size: 1 } }, { folders: { cores: { tags }, games: {} } });
+  const routes = { [OLD_URL]: { body: version('one', ['arcade']) }, [NEW_URL]: { body: version('two', []) } };
+  const shown = { modified: ['≠ cores', 'games', '≠ changed.rom'], 'modified-files': ['games', '≠ changed.rom'], 'modified-folders': ['≠ cores'] };
+  app = await openApp(`/${COMPARED}=modified-files`, { routes });
+  assert.deepEqual(app.view.compared.files, shown['modified-files']);
+
+  for (const [show, rows] of Object.entries(shown)) {
+    const { historyLength } = app;
+    await app.press('compare.setShow', show);
+    assert.deepEqual(app.view.compared.files, rows);
+    assert.deepEqual([app.hash, app.historyLength], [`${COMPARED}=${show}`, historyLength]);
+    await app.reload();
+    assert.deepEqual(app.view.compared.files, rows);
+    // The other way around too.
+    await app.press('compare.swap');
+    assert.deepEqual([app.view.compared.files, app.hash], [rows, `#db=${NEW_URL}&db=${OLD_URL}&compare=${show}`]);
+    await app.press('compare.swap');
+  }
+});
+
+test('of what the databases have in common, the page can show only what is modified, or only what is the same, and its link says which', async () => {
+  await openComparison();
+  const { historyLength } = app;
+  const shown = { modified: ['games', '≠ changed.rom'], same: ['cores', 'kept.rbf'] };
+  for (const [show, rows] of Object.entries(shown)) {
+    await app.press('compare.setShow', show);
+    assert.deepEqual(app.view.compared.files, rows);
+    assert.equal(app.hash, `${COMPARED}=${show}`);
+    // The counts of the databases stay those of everything.
+    assert.equal(app.view.comparison.summary.files.total, 4);
+    // It is what the link shows when it is loaded again, or opened from another one.
+    await app.reload();
+    assert.deepEqual(app.view.compared.files, rows);
+    await app.openLink(`${COMPARED}=all`);
+    assert.deepEqual(app.view.compared.files, EVERYTHING);
+    await app.openLink(`${COMPARED}=${show}`);
+    assert.deepEqual(app.view.compared.files, rows);
+  }
+  assert.ok(app.historyLength > historyLength);
+
+  // What it shows of them, it shows filtered, the other way around, and with another one.
+  await app.press('compare.setShow', 'modified');
+  await app.typeCompareFilter('arcade');
+  assert.deepEqual(app.view.compared.files, []);
+  assert.equal(app.hash, `${COMPARED}=modified&filter=arcade`);
+  await app.clearCompareFilter();
+  await app.press('compare.swap');
+  assert.equal(app.hash, `#db=${NEW_URL}&db=${OLD_URL}&compare=modified`);
+  await app.press('compare.openAdding');
+  await app.chooser.addUrl(ONE_URL);
+  await app.chooser.compare();
+  // The third one has no file of that name.
+  assert.deepEqual(app.view.compared.files, ['AB games', 'AB changed.rom']);
+  assert.equal(app.hash, `#db=${NEW_URL}&db=${OLD_URL}&db=${ONE_URL}&compare=modified`);
+  await app.press('compare.setShow', 'same');
+  assert.deepEqual(app.view.compared.files, ['cores', 'kept.rbf']);
+
+  // Another comparison starts with what differs.
+  await clearCompared();
+  await app.chooser.addUrl(OLD_URL);
+  await app.chooser.addUrl(NEW_URL);
+  await app.chooser.compare();
+  assert.deepEqual(app.view.compared.files, DIFFERENCES);
+  assert.equal(app.hash, COMPARED);
 });
 
 test('a linked comparison says what it left out, and keeps the only database it could open for another choice', async () => {
@@ -764,7 +838,7 @@ test('the FILTER of a comparison waits for the typing to pause', async () => {
 test('the databases can trade places, without a new step in the history', async () => {
   await openComparison();
   const { historyLength } = app;
-  await app.press('compare.showOnlyDifferences', false);
+  await app.press('compare.setShow', 'all');
   await app.press('compare.swap');
 
   assert.deepEqual(app.view.compared.files, ['cores', '+ gone.rbf', 'kept.rbf', 'games', '− hacks', '− new.rom', '≠ changed.rom']);
@@ -772,12 +846,16 @@ test('the databases can trade places, without a new step in the history', async 
   assert.equal(app.historyLength, historyLength);
 });
 
-test('the page gets fresh rows for each view of the databases: only what differs, all of it, or filtered', async () => {
+test('the page gets fresh rows for each view of the databases: what differs, some of it, all of it, or filtered', async () => {
   await openComparison();
   const keys = [selectComparisonKey(app.state)];
   const bases = [selectComparisonKeyBase(app.state)];
   const steps = [
-    () => app.press('compare.showOnlyDifferences', false),
+    () => app.press('compare.setShow', 'modified'),
+    () => app.press('compare.setShow', 'modified-files'),
+    () => app.press('compare.setShow', 'modified-folders'),
+    () => app.press('compare.setShow', 'same'),
+    () => app.press('compare.setShow', 'all'),
     () => app.typeCompareFilter('arcade'),
     () => app.press('compare.swap'),
   ];
@@ -786,10 +864,10 @@ test('the page gets fresh rows for each view of the databases: only what differs
     keys.push(selectComparisonKey(app.state));
     bases.push(selectComparisonKeyBase(app.state));
   }
-  assert.equal(new Set(keys).size, 4);
+  assert.equal(new Set(keys).size, 8);
   // Other databases are something else to look at, which the link's anchor is followed in again; how much
   // of them shows, and their FILTER, are not.
-  assert.deepEqual(bases.map((base) => bases.indexOf(base)), [0, 0, 0, 3]);
+  assert.deepEqual(bases.map((base) => bases.indexOf(base)), [0, 0, 0, 0, 0, 0, 0, 7]);
   await app.back();
   assert.equal(selectComparisonKeyBase(app.state), '');
 });
@@ -808,7 +886,7 @@ test('what a comparison offers does nothing once it is gone', async () => {
   // Back leaves it a moment before the page draws the chooser.
   app = await openApp('/#compare', { routes: ROUTES });
   const { compare } = app.state;
-  for (const [action, ...args] of [['openAdding'], ['swap'], ['remove', 0], ['showOnlyDifferences', false]]) {
+  for (const [action, ...args] of [['openAdding'], ['swap'], ['remove', 0], ['setShow', 'all']]) {
     await app.press(`compare.${action}`, ...args);
     assert.equal(app.state.compare, compare, action);
   }
@@ -837,7 +915,7 @@ test('the terms and the tags of a comparison are those of all its databases', as
 
 test('three and four databases are compared the same way, one added after another or from their link', async () => {
   await openComparison();
-  await app.press('compare.showOnlyDifferences', false);
+  await app.press('compare.setShow', 'all');
   await app.press('compare.openAdding');
   await app.chooser.addUrl(OTHER_URL);
   assert.deepEqual(app.chooser.places, ['A alpha (first)', 'B alpha (second)', 'C other', 'another']);
@@ -848,7 +926,7 @@ test('three and four databases are compared the same way, one added after anothe
   assert.equal(app.historyLength, historyLength + 1);
   // What it showed of them, it shows of them all.
   assert.equal(app.state.compare.show, 'all');
-  await app.press('compare.showOnlyDifferences', true);
+  await app.press('compare.setShow', 'differences');
   assert.deepEqual(app.view.compared.files, ['cores', 'A gone.rbf', 'games', 'BC hacks', 'BC new.rom', '≠ changed.rom']);
 
   await app.press('compare.openAdding');

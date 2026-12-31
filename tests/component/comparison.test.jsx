@@ -285,8 +285,8 @@ test('without issues to list, the section can say why', () => {
 describe('the overview of a comparison', () => {
   async function renderOverview(databases, props = {}) {
     const { databases: loaded, comparison } = await compared(databases);
-    const handlers = { onDetailedChange: vi.fn(), onOnlyDifferencesChange: vi.fn(), onRemove: vi.fn(), onClear: vi.fn() };
-    render(<ComparisonOverview databases={loaded} comparison={comparison} detailed={false} onlyDifferences {...handlers} {...props} />);
+    const handlers = { onDetailedChange: vi.fn(), onShowChange: vi.fn(), onRemove: vi.fn(), onClear: vi.fn() };
+    render(<ComparisonOverview databases={loaded} comparison={comparison} detailed={false} show="differences" {...handlers} {...props} />);
     return { ...handlers, user: userEvent.setup() };
   }
   const cards = () => screen.getAllByRole('article');
@@ -386,7 +386,7 @@ describe('the overview of a comparison', () => {
 
   test('its buttons do what they say, and only those it is given show', async () => {
     const optional = { onAdd: vi.fn(), onSwap: vi.fn(), onCombine: vi.fn() };
-    const { user, onDetailedChange, onOnlyDifferencesChange, onRemove, onClear } = await renderOverview([OLD, NEW], optional);
+    const { user, onDetailedChange, onRemove, onClear } = await renderOverview([OLD, NEW], optional);
     const press = (name) => user.click(screen.getByRole('button', { name }));
 
     await press('Add database');
@@ -399,16 +399,64 @@ describe('the overview of a comparison', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
     await press('Detailed toggle');
     expect(onDetailedChange.mock.calls).toEqual([[true]]);
-    expect(screen.getByRole('button', { name: 'Only differences toggle' }).getAttribute('aria-pressed')).toBe('true');
-    await press('Only differences toggle');
-    expect(onOnlyDifferencesChange.mock.calls).toEqual([[false]]);
+  });
+
+  test('chooses what the page shows of the databases: a button for each, with the one it shows lit, and what it means in its tooltip', async () => {
+    const choices = () => within(screen.getByRole('group', { name: 'Show' })).getAllByRole('button');
+    const lit = () => choices().filter((button) => button.classList.contains('active')).map(text);
+    const pressed = () => choices().filter((button) => button.getAttribute('aria-pressed') === 'true').map(text);
+    const { user, onShowChange } = await renderOverview([OLD, NEW]);
+    expect([lit(), pressed()]).toEqual([['Differences'], ['Differences']]);
+    expect(choices().map((button) => [text(button), button.title])).toEqual([
+      ['Differences', 'Only what differs'],
+      ['Modified', 'Only what both databases have, but different'],
+      ['Same', 'Only what is the same in both databases'],
+      ['All', 'Everything, the same or not'],
+    ]);
+    for (const button of choices()) {
+      await user.click(button);
+    }
+    expect(onShowChange.mock.calls).toEqual([['differences'], ['modified'], ['same'], ['all']]);
+    expect(screen.queryByRole('group', { name: 'Modified' })).toBeNull();
+    cleanup();
+
+    // Of more than two, some can have what others do not.
+    await renderOverview([OLD, NEW, NEW], { show: 'same' });
+    expect([lit(), pressed()]).toEqual([['Same'], ['Same']]);
+    expect(choices().slice(1, 3).map((button) => button.title)).toEqual(['Only what several databases have, but different', 'Only what is the same in all the databases']);
+  });
+
+  test('with what is modified on view, chooses which of it: everything, only its files, or only its folders', async () => {
+    const choices = (name) => within(screen.getByRole('group', { name })).getAllByRole('button');
+    const pressed = (name) => choices(name).filter((button) => button.getAttribute('aria-pressed') === 'true').map(text);
+    for (const [show, which] of [['modified', 'Everything'], ['modified-files', 'Files'], ['modified-folders', 'Folders']]) {
+      const { user, onShowChange } = await renderOverview([OLD, NEW], { show });
+      expect([pressed('Show'), pressed('Modified')], show).toEqual([['Modified'], [which]]);
+      for (const button of choices('Modified')) {
+        await user.click(button);
+      }
+      expect(onShowChange.mock.calls).toEqual([['modified'], ['modified-files'], ['modified-folders']]);
+      cleanup();
+    }
+
+    await renderOverview([OLD, NEW], { show: 'modified' });
+    expect(choices('Modified').map((button) => [text(button), button.title])).toEqual([
+      ['Everything', 'Files, folders and archives'],
+      ['Files', 'Only files, in the folders and archives that hold them'],
+      ['Folders', 'Only folders, in the folders and archives that hold them'],
+    ]);
+    cleanup();
+    for (const show of ['same', 'all']) {
+      await renderOverview([OLD, NEW], { show });
+      expect([pressed('Show').length, screen.queryByRole('group', { name: 'Modified' })], show).toEqual([1, null]);
+      cleanup();
+    }
   });
 
   test('has no Add, Swap or Combine when they do not apply', async () => {
-    await renderOverview([OLD, NEW], { onlyDifferences: false });
+    await renderOverview([OLD, NEW]);
     for (const name of ['Add database', 'Swap', 'Combine']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
-    expect(screen.getByRole('button', { name: 'Only differences toggle' }).getAttribute('aria-pressed')).toBe('false');
   });
 });

@@ -346,7 +346,7 @@ export function createCompareTool(app) {
    */
   function openLink(ctx, link) {
     const { databases: urls, filter: shared } = link;
-    const show = link.compare === 'all' ? 'all' : 'differences';
+    const show = link.compare && link.compare !== 'choose' ? link.compare : 'differences';
     const { items, filters } = held();
     const chosen = chosenUrls(items);
     if (items.length && items.every(({ database }) => database) && chosen.length === urls.length && chosen.every((url, index) => url === urls[index])) {
@@ -654,8 +654,8 @@ export function createCompareTool(app) {
     compareChosen: () => compareChosen(),
     openAdding,
     closeAdding,
-    /** @param {boolean} only */
-    showOnlyDifferences: (only) => update(({ databases }) => (databases.length ? { show: only ? 'differences' : 'all' } : {})),
+    /** @param {CompareState['show']} show */
+    setShow: (show) => update(({ databases }) => (databases.length ? { show } : {})),
     swap,
     remove,
     /** @param {string} value */

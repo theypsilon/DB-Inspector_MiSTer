@@ -1,5 +1,6 @@
 import { Inflate, deflateSync } from 'fflate';
 
+/** @import { CompareMode } from './compare.js' */
 /** @import { FilterValue } from './filterDefaults.js' */
 /** @import { EntryRow } from './treeIndex.js' */
 
@@ -11,7 +12,9 @@ import { Inflate, deflateSync } from 'fflate';
 //   alone, unless the link gives it its own filter (see isCombinedLink). A link written by hand can
 //   name a database of the catalog by its db_id instead (see isLinkedDbId); the page writes URLs.
 // - compare: the link is Compare's, not the inspector's. Its databases are compared, showing only what
-//   differs, or everything with compare=all. With compare=choose they are still being chosen, as they
+//   differs; or, of what they have in common, only what is modified with compare=modified (or only its files
+//   with compare=modified-files, or its folders with compare=modified-folders), or only what is the same with
+//   compare=same; or everything with compare=all. With compare=choose they are still being chosen, as they
 //   always are with fewer than two: `compare` alone opens Compare with none.
 // - filter=<terms>: FILTER of a database shown alone, or the shared ([mister]) filter of combined
 //   databases. Without it defaults apply; empty, nothing is filtered. Compared databases have only
@@ -34,12 +37,14 @@ const DAMAGED_LINK_MESSAGE = 'This link is damaged, so what it names could not b
 /** @type {Readonly<FilterValue>} */
 const UNSET = Object.freeze({ isSet: false, value: '' });
 const OWN_FILTER_KEY = 'filter.';
+/** The values of `compare`, but for what differs, which needs none. @type {(CompareMode | 'choose')[]} */
+const COMPARE_VALUES = ['modified', 'modified-files', 'modified-folders', 'same', 'all', 'choose'];
 
 /**
  * @typedef {object} Link
  * @property {string[]} databases The URLs of its databases.
- * @property {'differences' | 'all' | 'choose' | null} compare What Compare shows: what differs between its databases, or
- *   everything, or that they are still being chosen; null in the inspector's links.
+ * @property {CompareMode | 'choose' | null} compare What Compare shows of its databases, or that they are still being
+ *   chosen; null in the inspector's links.
  * @property {FilterValue} filter
  * @property {Record<string, string>} overrides Own filters, by db_id.
  * @property {boolean} detailed
@@ -74,7 +79,7 @@ function readPairs(link, pairs, { packed }) {
         link.databases.push(value);
       }
     } else if (key === 'compare') {
-      link.compare = value === 'all' || value === 'choose' ? value : 'differences';
+      link.compare = COMPARE_VALUES.find((known) => known === value) ?? 'differences';
     } else if (key === 'filter') {
       link.filter = { isSet: true, value };
     } else if (key.startsWith(OWN_FILTER_KEY) && key.length > OWN_FILTER_KEY.length) {

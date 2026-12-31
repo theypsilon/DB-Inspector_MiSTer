@@ -5,12 +5,12 @@ import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 import MetadataList from './ui/MetadataList.jsx';
 import RemoveIcon from './ui/RemoveIcon.jsx';
 import SectionAnchor from './ui/SectionAnchor.jsx';
-import ToggleButton from './ui/ToggleButton.jsx';
+import ToggleChoice from './ui/ToggleChoice.jsx';
 import { compareOverviews, describeEqualContent } from '../lib/compare.js';
 import { breakableId } from './ui/breakableId.jsx';
 
 /** @import { SessionDatabase } from '../lib/combinedFilters.js' */
-/** @import { Comparison, SideGroup } from '../lib/compare.js' */
+/** @import { CompareMode, Comparison, SideGroup } from '../lib/compare.js' */
 
 /** @type {(keyof Comparison['summary'])[]} */
 const COUNTED = ['files', 'folders', 'archives'];
@@ -46,16 +46,38 @@ function summaryRows({ sides, summary }) {
 }
 
 /**
+ * What the page can show of so many compared databases.
+ * @param {number} count
+ * @returns {{ value: CompareMode, label: string, hint: string }[]}
+ */
+function showOptions(count) {
+  const [several, all] = count === 2 ? ['both databases', 'both databases'] : ['several databases', 'all the databases'];
+  return [
+    { value: 'differences', label: 'Differences', hint: 'Only what differs' },
+    { value: 'modified', label: 'Modified', hint: `Only what ${several} have, but different` },
+    { value: 'same', label: 'Same', hint: `Only what is the same in ${all}` },
+    { value: 'all', label: 'All', hint: 'Everything, the same or not' },
+  ];
+}
+
+/** What the page can show of what is modified. @type {{ value: CompareMode, label: string, hint: string }[]} */
+const MODIFIED_OPTIONS = [
+  { value: 'modified', label: 'Everything', hint: 'Files, folders and archives' },
+  { value: 'modified-files', label: 'Files', hint: 'Only files, in the folders and archives that hold them' },
+  { value: 'modified-folders', label: 'Folders', hint: 'Only folders, in the folders and archives that hold them' },
+];
+
+/**
  * The compared databases: a card for each, in its color, with what is not the same in the others
  * marked as in the trees; then how many files, folders and archives differ (when none does, whether
- * anything else does), and whether the page shows only those.
+ * anything else does), and which of them the page shows.
  * @param {{
  *   databases: SessionDatabase[],
  *   comparison: Comparison,
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
- *   onlyDifferences: boolean,
- *   onOnlyDifferencesChange: (only: boolean) => void,
+ *   show: CompareMode,
+ *   onShowChange: (show: CompareMode) => void,
  *   onAdd?: () => void,
  *   onSwap?: () => void,
  *   onCombine?: () => void,
@@ -69,8 +91,8 @@ function ComparisonOverview({
   comparison,
   detailed,
   onDetailedChange,
-  onlyDifferences,
-  onOnlyDifferencesChange,
+  show,
+  onShowChange,
   onAdd,
   onSwap,
   onCombine,
@@ -82,6 +104,7 @@ function ComparisonOverview({
     [databases, detailed],
   );
   const equalContent = describeEqualContent(comparison, cards);
+  const showsModified = MODIFIED_OPTIONS.some(({ value }) => value === show);
 
   return (
     <section id="section-database" className="panel overview-panel comparison-overview">
@@ -181,7 +204,15 @@ function ComparisonOverview({
             ))}
           </tbody>
         </table>
-        <ToggleButton label="Only differences" on={onlyDifferences} onChange={onOnlyDifferencesChange} />
+        <div className="comparison-show">
+          <ToggleChoice
+            label="Show"
+            options={showOptions(databases.length)}
+            value={showsModified ? 'modified' : show}
+            onChange={onShowChange}
+          />
+          {showsModified ? <ToggleChoice label="Modified" options={MODIFIED_OPTIONS} value={show} onChange={onShowChange} /> : null}
+        </div>
       </div>
     </section>
   );

@@ -2127,7 +2127,7 @@ export function createAppModel() {
       compareChosen: compare.compareChosen,
       openAdding: compare.openAdding,
       closeAdding: compare.closeAdding,
-      showOnlyDifferences: compare.showOnlyDifferences,
+      setShow: compare.setShow,
       swap: compare.swap,
       remove: compare.remove,
       setFilter: compare.setFilter,

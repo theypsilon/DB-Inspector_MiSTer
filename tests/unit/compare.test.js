@@ -10,17 +10,21 @@ import {
   compareOverviews,
   countInWords,
   describeEqualContent,
+  describeNothingShown,
   describeSides,
   describeTally,
   markChangedParts,
   nameDatabases,
   onlyDifferences,
+  onlyModified,
+  onlySame,
   startComparisonFilters,
 } from '../../src/lib/compare.js';
 import { NO_COMBINED_FILTERS, UNSET_FILTER } from '../../src/lib/combinedFilters.js';
 import { applyInspectionFilter, loadDatabaseSourceFile } from '../../src/lib/database.js';
 import { NO_FILTER_DEFAULTS, buildListEntryFilterDefaults } from '../../src/lib/filterDefaults.js';
 import { buildComparisonSummaryCopy } from '../../src/lib/utils.js';
+import { buildShownComparison } from '../../src/model/views.js';
 
 const COMMIT_ONE = '1'.repeat(40);
 const COMMIT_TWO = '2'.repeat(40);
@@ -377,6 +381,224 @@ test('only the differences, with the folders and archives that hold them', async
   assert.deepEqual(rowsOf(differences.archiveViews[0].tree), ['= cheats', '  − b.zip']);
   // The counts stay those of everything.
   assert.equal(differences.summary, comparison.summary);
+});
+
+// The rows of a comparison's trees, and of each of its archives, which come first by their title.
+const archivesOf = (comparison) => comparison.archiveViews.map(({ title, comparison: entry, tree }) => [`${markOf(entry)} ${title}`, ...rowsOf(tree)]);
+
+test('of what both databases have, only what is modified, or only what is the same, with the folders and archives that hold it', async () => {
+  const comparison = await compare([
+    database('old', {
+      files: {
+        'a/b/changed.txt': { hash: 'x', size: 1 },
+        'a/b/same.txt': { hash: 'y', size: 1 },
+        'a/gone.txt': { hash: 'g', size: 1 },
+        'c/same.txt': { hash: 'z', size: 1 },
+        'd/tagged.txt': { hash: 't', size: 1, tags: ['one'] },
+      },
+      folders: { a: {}, 'a/b': {}, c: { tags: ['mine'] }, d: {}, empty: {} },
+      archives: {
+        changed: archive({ summaryFiles: { 'cheats/a.zip': summaryFile('a.zip', 'a') } }),
+        holds: archive({ summaryFiles: { 'cheats/a.zip': summaryFile('a.zip', 'a'), 'cheats/b.zip': summaryFile('b.zip', 'b') } }),
+        same: archive(),
+        less: archive({ summaryFiles: { 'cheats/a.zip': summaryFile('a.zip', 'a') } }),
+      },
+    }),
+    database('new', {
+      files: {
+        'a/b/changed.txt': { hash: 'X2', size: 1 },
+        'a/b/same.txt': { hash: 'y', size: 1 },
+        'a/b/new.txt': { hash: 'n', size: 1 },
+        'c/same.txt': { hash: 'z', size: 1 },
+        'd/tagged.txt': { hash: 't', size: 1, tags: ['two'] },
+        'e/new.txt': { hash: 'n', size: 1 },
+      },
+      folders: { a: {}, 'a/b': {}, c: { tags: ['yours'] }, d: {}, e: {}, empty: {} },
+      archives: {
+        changed: archive({ hash: 'zz', summaryFiles: { 'cheats/a.zip': summaryFile('a.zip', 'a') } }),
+        holds: archive({ summaryFiles: { 'cheats/a.zip': summaryFile('a.zip', 'a2'), 'cheats/b.zip': summaryFile('b.zip', 'b') } }),
+        same: archive(),
+        less: archive(),
+      },
+    }),
+  ]);
+  const [modified, same] = [onlyModified(comparison), onlySame(comparison)];
+
+  // What only one has is in neither, and a folder can be there for what it holds, or for its own tags.
+  assert.deepEqual(rowsOf(modified.filesystemTree), ['= a', '  = b', '    ≠ changed.txt', '≠ c', '= d', '  ≠ tagged.txt']);
+  // A folder that is the same but holds nothing that is, as d, would look empty; an empty one is the same.
+  assert.deepEqual(rowsOf(same.filesystemTree), ['= a', '  = b', '    = same.txt', '≠ c', '  = same.txt', '= empty']);
+  // So it is with archives: the listing of `less` has nothing in both.
+  assert.deepEqual(archivesOf(modified), [['≠ changed'], ['= holds', '= cheats', '  ≠ a.zip']]);
+  assert.deepEqual(archivesOf(same), [['≠ changed', '= cheats', '  = a.zip'], ['= holds', '= cheats', '  = b.zip'], ['= same']]);
+
+  // They count what is shown inside them, at every level, and nothing else.
+  assert.deepEqual(tallyOf(nodeAt(comparison, 'a').comparison.inside), { total: 5, same: 2, changed: 1, '−': 1, '+': 1 });
+  assert.deepEqual(tallyOf(nodeAt(modified, 'a').comparison.inside), { total: 1, same: 0, changed: 1 });
+  assert.deepEqual(tallyOf(nodeAt(modified, 'c').comparison.inside), { total: 0, same: 0, changed: 0 });
+  assert.deepEqual(tallyOf(nodeAt(same, 'a').comparison.inside), { total: 1, same: 1, changed: 0 });
+  assert.equal(describeTally(nodeAt(same, 'a').comparison.inside), '');
+  assert.deepEqual(tallyOf(modified.archiveViews[1].comparison.inside), { total: 1, same: 0, changed: 1 });
+  // An entry says of itself what it always did. One that is there only for what it holds leaves what differs in
+  // it to its details. The counts of the databases stay those of everything.
+  assert.equal(nodeAt(modified, 'a/b/changed.txt'), nodeAt(comparison, 'a/b/changed.txt'));
+  assert.equal(nodeAt(modified, 'c').comparison.tagDifferences, nodeAt(comparison, 'c').comparison.tagDifferences);
+  assert.deepEqual([nodeAt(same, 'c').comparison.tagDifferences, tagsOf(nodeAt(same, 'c'))], [[], ['− mine', '+ yours']]);
+  const [changed] = same.archiveViews;
+  assert.deepEqual([differencesOf(changed), detailOf(changed, 'MD5 HASH')], [[], ['− z', '+ zz']]);
+  for (const { summary } of [modified, same]) {
+    assert.equal(summary, comparison.summary);
+  }
+});
+
+test('of what is modified, only the files, or only the folders, with the folders and archives that hold them', async () => {
+  // Two versions of a database: the second one's folders have lost a tag, and its files changed.
+  const version = (hash, tags) => {
+    const listing = (files, folders = {}) => archive({ summary_inline: { files, folders } });
+    return database('db', {
+      files: { 'docs/readme.txt': { hash, size: 1 }, 'games/CoCo2/boot.rom': { hash, size: 1 }, 'games/NES/same.txt': { hash: 's', size: 1 } },
+      folders: { docs: {}, games: {}, 'games/3DO': { tags }, 'games/CoCo2': { tags }, 'games/NES': {}, 'games/NES/saves': { tags } },
+      archives: {
+        file: { ...listing({ 'cheats/a.zip': summaryFile('a.zip', hash) }), archive_file: { url: 'https://example.com/file.zip', size: 10, hash } },
+        folder: listing({ 'cheats/b.zip': summaryFile('b.zip', 'b') }, { cheats: { arc_id: 'folder', tags } }),
+        own: archive({ hash, summaryFiles: { 'cheats/c.zip': summaryFile('c.zip', 'c') } }),
+      },
+    });
+  };
+  const [first, second] = [version('x', ['computer']), version('x2', [])];
+  const comparison = await compare([first, second]);
+  const [files, folders] = [onlyModified(comparison, 'file'), onlyModified(comparison, 'folder')];
+
+  assert.deepEqual(rowsOf(onlyModified(comparison).filesystemTree), [
+    ...['= docs', '  ≠ readme.txt'],
+    ...['= games', '  ≠ 3DO', '  ≠ CoCo2', '    ≠ boot.rom', '  = NES', '    ≠ saves'],
+  ]);
+  assert.deepEqual(rowsOf(files.filesystemTree), ['= docs', '  ≠ readme.txt', '= games', '  ≠ CoCo2', '    ≠ boot.rom']);
+  assert.deepEqual(rowsOf(folders.filesystemTree), ['= games', '  ≠ 3DO', '  ≠ CoCo2', '  = NES', '    ≠ saves']);
+  // An archive is neither: one is there only when it holds some.
+  assert.deepEqual(archivesOf(onlyModified(comparison)).map(([title]) => title), ['≠ file', '= folder', '≠ own']);
+  assert.deepEqual(archivesOf(files), [['≠ file', '= cheats', '  ≠ a.zip']]);
+  assert.deepEqual(archivesOf(folders), [['= folder', '≠ cheats']]);
+
+  // They count what is shown inside them.
+  const countIn = (view) => tallyOf(nodeAt(view, 'games').comparison.inside);
+  assert.deepEqual([countIn(onlyModified(comparison)), countIn(files), countIn(folders)], [4, 1, 3].map((changed) => ({ total: changed, same: 0, changed })));
+
+  // Among the files, a folder that is modified too is there for those it holds: its details say what differs in it.
+  const tagsLost = nodeAt(comparison, 'games/CoCo2').comparison.tagDifferences;
+  assert.deepEqual([tagsLost.length, nodeAt(files, 'games/CoCo2').comparison.tagDifferences, tagsOf(nodeAt(files, 'games/CoCo2'))], [1, [], ['− computer']]);
+  assert.equal(nodeAt(folders, 'games/CoCo2').comparison.tagDifferences, tagsLost);
+  assert.deepEqual([differencesOf(files.archiveViews[0]), detailOf(files.archiveViews[0], 'MD5 HASH')], [[], ['− x', '+ x2']]);
+
+  // Of four databases, two of which have them all.
+  const several = await compare([first, second, database('three'), database('four')]);
+  const [filesOfTwo, foldersOfTwo] = [onlyModified(several, 'file'), onlyModified(several, 'folder')];
+  assert.deepEqual(rowsOf(filesOfTwo.filesystemTree), ['AB docs', '  AB readme.txt', 'AB games', '  AB CoCo2', '    AB boot.rom']);
+  assert.deepEqual(rowsOf(foldersOfTwo.filesystemTree), ['AB games', '  AB 3DO', '  AB CoCo2', '  AB NES', '    AB saves']);
+  assert.deepEqual([filesOfTwo, foldersOfTwo].map((view) => tallyOf(nodeAt(view, 'games').comparison.inside)), [{ total: 1, same: 0, changed: 0, AB: 1 }, { total: 3, same: 0, changed: 0, AB: 3 }]);
+  assert.deepEqual([filesOfTwo, foldersOfTwo].map((view) => nodeAt(view, 'games/CoCo2').comparison.tagDifferences.length), [0, 1]);
+});
+
+test('of more databases, what some of them have is modified when it differs among those, and only what they all have alike is the same', async () => {
+  const alike = { hash: 's', size: 1 };
+  const versions = (path, ...hashes) => hashes.map((hash) => (hash ? { [path]: { hash, size: 1 } } : {}));
+  // In all four, in the first three, in two alike and in two not alike, and in one.
+  const paths = [
+    versions('f/all.txt', '1', '2', '1', '1'),
+    versions('f/three.txt', '1', '1', '2'),
+    versions('f/pair.txt', 's', 's'),
+    versions('f/in/pair.txt', '', '', '1', '2'),
+    versions('f/own.txt', '', '', '', '1'),
+  ];
+  const comparison = await compare(
+    ['one', 'two', 'three', 'four'].map((dbId, index) =>
+      database(dbId, { files: Object.assign({ 'g/same.txt': alike }, ...paths.map((files) => files[index])), folders: { f: {}, 'f/in': {}, g: {} } }),
+    ),
+  );
+  const modified = onlyModified(comparison);
+  assert.deepEqual(rowsOf(modified.filesystemTree), ['= f', '  = in', '    CD pair.txt', '  ≠ all.txt', '  ABC three.txt']);
+  // Counted by the databases that have it, in the order of the whole comparison.
+  assert.deepEqual(nodeAt(comparison, 'f').comparison.inside.partial.map(({ group, count }) => [group.mark, count]), [['D', 1], ['AB', 1], ['CD', 1], ['ABC', 1]]);
+  assert.deepEqual(nodeAt(modified, 'f').comparison.inside.partial.map(({ group, count }) => [group.mark, count]), [['CD', 1], ['ABC', 1]]);
+  assert.deepEqual(tallyOf(nodeAt(modified, 'f').comparison.inside), { total: 3, same: 0, changed: 1, CD: 1, ABC: 1 });
+
+  assert.deepEqual(rowsOf(onlySame(comparison).filesystemTree), ['= g', '  = same.txt']);
+});
+
+test('the issues that every database has show with what is the same, and the others with what differs', async () => {
+  const comparison = await compare([files({ '../outside.txt': { hash: 'a', size: 1 } }), files({ '../outside.txt': { hash: 'a', size: 1 }, '/absolute.txt': { hash: 'b', size: 1 } })]);
+  const contexts = ({ issues }) => [...new Set(issues.map(({ context }) => context))];
+  assert.deepEqual(contexts(comparison), ['../outside.txt', 'folders', '/absolute.txt']);
+  assert.deepEqual(contexts(onlySame(comparison)), ['../outside.txt', 'folders']);
+  assert.deepEqual(contexts(onlyModified(comparison)), ['/absolute.txt']);
+  assert.equal(onlySame(comparison).issues.length + onlyDifferences(comparison).issues.length, comparison.issues.length);
+});
+
+test('a list with nothing to show says why', async () => {
+  const [one, two, three] = [files({ 'x.txt': { hash: 'a', size: 1 } }), files({ 'x.txt': { hash: 'b', size: 1 } }), files({ 'x.txt': { hash: 'a', size: 1 }, 'y.txt': { hash: 'a', size: 1 } })];
+  const [equal, different, added, many] = await Promise.all([compare([one, one]), compare([one, two]), compare([one, three]), compare([one, two, three])]);
+  const reason = (comparison, show) => describeNothingShown(comparison, show, buildShownComparison(comparison, show).archiveViews);
+  const reasons = (comparison, ...shown) => shown.map((show) => reason(comparison, show).files);
+
+  const modified = ['modified', 'modified-files', 'modified-folders'];
+  assert.deepEqual(reasons(equal, 'differences', ...modified), Array(4).fill('The compared databases have the same files and folders.'));
+  // There are others, that only one of them has.
+  assert.deepEqual(reasons(added, ...modified), [
+    'The files and folders that the compared databases share are the same.',
+    'The files that the compared databases share are the same.',
+    'The folders that the compared databases share are the same.',
+  ]);
+  assert.deepEqual(reasons(different, 'same'), ['Nothing here is the same in both databases.']);
+  assert.deepEqual(reasons(many, 'same'), ['Nothing here is the same in all the databases.']);
+  assert.deepEqual(
+    ['differences', ...modified, 'same'].map((show) => reason(different, show).issues),
+    [...Array(4).fill('The compared databases have the same issues and warnings.'), 'Nothing here is the same in both databases.'],
+  );
+});
+
+test('a list with nothing to show says when it is all inside archives, which the table counts', async () => {
+  // Nothing outside the archive differs. Inside it, a file and a folder may, or one of them may be of one only.
+  const holding = ({ hash = 'a', tags = [], more = {}, ...own } = {}) =>
+    database('db', {
+      files: { 'x.txt': { hash: 'a', size: 1 } },
+      archives: {
+        cheats: archive({ ...own, summary_inline: { files: { 'cheats/a.zip': summaryFile('a.zip', hash), ...more }, folders: { cheats: { arc_id: 'cheats', tags } } } }),
+      },
+    });
+  const reasonsOf = async (one, two) => {
+    const comparison = await compare([holding(one), holding(two)]);
+    return ['differences', 'modified', 'modified-files', 'modified-folders'].map((show) => describeNothingShown(comparison, show, buildShownComparison(comparison, show).archiveViews).files);
+  };
+
+  assert.deepEqual(await reasonsOf({}, { hash: 'b', tags: ['cheats'] }), [
+    'The files and folders that differ are all inside archives.',
+    'The modified files and folders are all inside archives.',
+    'The modified files are all inside archives.',
+    'The modified folders are all inside archives.',
+  ]);
+  // Its file alone: no folder differs anywhere, but not everything is the same.
+  assert.deepEqual(await reasonsOf({}, { hash: 'b' }), [
+    'The files and folders that differ are all inside archives.',
+    'The modified files and folders are all inside archives.',
+    'The modified files are all inside archives.',
+    'The folders that the compared databases share are the same.',
+  ]);
+  // Its folder alone.
+  assert.deepEqual(await reasonsOf({}, { tags: ['cheats'] }), [
+    'The files and folders that differ are all inside archives.',
+    'The modified files and folders are all inside archives.',
+    'The files that the compared databases share are the same.',
+    'The modified folders are all inside archives.',
+  ]);
+  // A file that only one has.
+  assert.deepEqual(await reasonsOf({}, { more: { 'cheats/b.zip': summaryFile('b.zip', 'b') } }), [
+    'The files and folders that differ are all inside archives.',
+    'The files and folders that the compared databases share are the same.',
+    'The files that the compared databases share are the same.',
+    'The folders that the compared databases share are the same.',
+  ]);
+  // The archive itself, with the same inside.
+  assert.deepEqual(await reasonsOf({}, { description: 'Others' }), Array(4).fill('The compared databases have the same files and folders.'));
 });
 
 test('a database compared with itself has no differences', async () => {

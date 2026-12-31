@@ -65,6 +65,38 @@ test('three databases, and a fourth, are compared as two are, with a letter and 
   expect(screen.queryByRole('button', { name: 'Add database' })).toBeNull();
 });
 
+test('of four databases, what some of them have but not alike is modified too, all of it on view, and only what they all have alike is the same', async () => {
+  const names = Array.from({ length: 6 }, (_, index) => `core_${index}.rbf`);
+  const versions = (hash) => Object.fromEntries(names.map((name) => [name, hash]));
+  const alike = { 'all.rbf': 'same' };
+  const bodies = [
+    { ...database('alpha', { ...alike, ...versions('one'), 'pair.rbf': 'p' }), folders: { saves: { tags: ['first'] } } },
+    { ...database('beta', { ...alike, ...versions('two'), 'pair.rbf': 'p' }), folders: { saves: { tags: ['second'] } } },
+    database('gamma', { ...alike, 'own.rbf': 'o' }),
+    database('delta', alike),
+  ];
+  const link = bodies.map(({ db_id: dbId }) => `db=${urlOf(dbId)}`).join('&');
+  const user = openPage(`/#${link}&compare`, Object.fromEntries(bodies.map((body) => [urlOf(body.db_id), { body }])));
+  expect(await screen.findByRole('heading', { name: '4 compared databases' })).toBeTruthy();
+  // Among what differs they are a run, which starts compressed.
+  await waitFor(() => expect(document.querySelectorAll('.tree-run')).toHaveLength(1));
+
+  await user.click(screen.getByRole('button', { name: 'Modified' }));
+  await waitFor(() => expect(rows()).toEqual(['AB saves', ...names.map((name) => `AB ${name}`)]));
+  expect(document.querySelector('.tree-run')).toBeNull();
+  const ofFirstRow = (part) => [...document.querySelector('#section-files .tree-entry').querySelectorAll(part)].map((element) => element.firstChild.textContent);
+  expect(ofFirstRow('.tag-chip')).toEqual(['A first', 'B second']);
+  // Only the files of it, or only the folders.
+  await user.click(screen.getByRole('button', { name: 'Files' }));
+  await waitFor(() => expect(rows()).toEqual(names.map((name) => `AB ${name}`)));
+  expect([...document.querySelector('#section-files .tree-entry').querySelectorAll('.diff-version')].map(text)).toEqual(['Aone', 'Btwo']);
+  await user.click(screen.getByRole('button', { name: 'Folders' }));
+  await waitFor(() => expect(rows()).toEqual(['AB saves']));
+  await user.click(screen.getByRole('button', { name: 'Same' }));
+  await waitFor(() => expect(rows()).toEqual([' all.rbf']));
+  expect(window.location.hash).toBe(`#${link}&compare=same`);
+});
+
 test('removing one of four gives the others new letters, and room for another', async () => {
   const user = await openFirst(4);
   await user.click(screen.getByRole('button', { name: 'Remove beta' }));

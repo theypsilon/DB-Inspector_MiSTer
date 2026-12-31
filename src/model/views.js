@@ -1,14 +1,14 @@
 import { applyInspectionFilter, summarizeInspectionStorage } from '../lib/database.js';
 import { buildCollisionTree, combineDatabaseViews, countCombinedFiles } from '../lib/combine.js';
 import { UNSET_FILTER, downloaderFilterInputs } from '../lib/combinedFilters.js';
-import { compareDatabaseViews, onlyDifferences } from '../lib/compare.js';
+import { compareDatabaseViews, onlyDifferences, onlyModified, onlySame } from '../lib/compare.js';
 import { normalizeFilterPromptValue, resolveDownloaderFilter, resolveDownloaderFilterSource } from '../lib/filterDefaults.js';
 import { buildFlatArchiveIndex, buildFlatNodeIndex } from '../lib/treeIndex.js';
 import { selectComparisonKeyBase, selectInspectionKeyBase, selectIsCombined } from './selectors.js';
 
 /** @import { CombinedView } from '../lib/combine.js' */
 /** @import { CombinedFilters, SessionDatabase } from '../lib/combinedFilters.js' */
-/** @import { Comparison, ShownArchive, ShownNode } from '../lib/compare.js' */
+/** @import { CompareMode, Comparison, ShownArchive, ShownNode } from '../lib/compare.js' */
 /** @import { DatabaseOverview, FilteredInspection, Inspection } from '../lib/database.js' */
 /** @import { RowIndex } from '../lib/treeIndex.js' */
 /** @import { AppState } from './appModel.js' */
@@ -20,7 +20,7 @@ import { selectComparisonKeyBase, selectInspectionKeyBase, selectIsCombined } fr
 /** The tags of a database, which has no db_id here when it is alone. @typedef {{ dbId: string | null, tags: TagDictionary }} TagGroup */
 /**
  * What the page shows in its lists: a database, or several combined or compared.
- * @typedef {{ filesystemTree: { children: ShownNode[] }, archiveViews: ShownArchive[] }} ShownView
+ * @typedef {{ filesystemTree: { children: ShownNode[] }, archiveViews: ShownArchive[], withoutRuns?: boolean }} ShownView
  */
 
 /** @type {TagDictionary} */
@@ -75,13 +75,22 @@ export function buildComparison(databases, { shared }) {
   );
 }
 
+/** What each CompareMode but `all` keeps of a comparison. @type {Record<Exclude<CompareMode, 'all'>, (comparison: Comparison) => Comparison>} */
+const ONLY = {
+  differences: onlyDifferences,
+  modified: (comparison) => onlyModified(comparison),
+  'modified-files': (comparison) => onlyModified(comparison, 'file'),
+  'modified-folders': (comparison) => onlyModified(comparison, 'folder'),
+  same: onlySame,
+};
+
 /**
- * What the page shows of a comparison: only what differs, or everything.
+ * What the page shows of a comparison: some of it, or everything (see CompareMode).
  * @param {Comparison | null} comparison
  * @param {AppState['compare']['show']} show
  */
 export function buildShownComparison(comparison, show) {
-  return comparison && show === 'differences' ? onlyDifferences(comparison) : comparison;
+  return comparison && show !== 'all' ? ONLY[show](comparison) : comparison;
 }
 
 /**
@@ -104,12 +113,12 @@ export function countLoadedFiles(databases, { comparing = false } = {}) {
 
 /** @param {ShownView | null} activeView */
 export function buildFilesystemIndex(activeView) {
-  return activeView ? buildFlatNodeIndex(activeView.filesystemTree.children) : null;
+  return activeView ? buildFlatNodeIndex(activeView.filesystemTree.children, { withoutRuns: activeView.withoutRuns }) : null;
 }
 
 /** @param {ShownView | null} activeView */
 export function buildArchivesIndex(activeView) {
-  return activeView?.archiveViews.length ? buildFlatArchiveIndex(activeView.archiveViews) : null;
+  return activeView?.archiveViews.length ? buildFlatArchiveIndex(activeView.archiveViews, { withoutRuns: activeView.withoutRuns }) : null;
 }
 
 /** @param {CombinedView | null} combinedView */

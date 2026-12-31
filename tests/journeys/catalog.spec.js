@@ -116,7 +116,9 @@ test('on a phone, nothing on the page, in the catalog, in the filter terms or in
     await expect(page.getByLabel(`FILTER for ${dbId}`)).toBeVisible();
     await expect.poll(() => page.evaluate(findWiderThanScreen)).toEqual([]);
 
-    // A tree row of the long db_id, opened with a tap: its database wraps inside the row.
+    // A tree row of the long db_id, opened with a tap: its database wraps inside the row. The list starts
+    // afresh once the filter of its own reaches it, which would close a row opened before.
+    await expect(page.getByText('Updating preview...')).toHaveCount(0);
     const row = page.locator('#section-files .tree-entry', { has: page.getByRole('heading', { name: `${dbId.replaceAll('/', '_')}.rbf`, exact: true }) });
     await row.scrollIntoViewIfNeeded();
     await row.locator('h3').click();
@@ -275,6 +277,13 @@ test('on a phone, Compare’s page, a comparison of two versions of a long db_id
     expect(await said.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
   });
 
+  await test.step('only what is modified, with the choice of its files or its folders', async () => {
+    await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Modified' }).click();
+    await page.getByRole('group', { name: 'Modified' }).getByRole('button', { name: 'Files' }).click();
+    await expect(page.locator('#section-files .diff-version').first()).toBeVisible();
+    await expectComparisonFits(page, [4, 3]);
+  });
+
   await test.step('the questions about another version of the database loaded in the inspector', async () => {
     await page.getByRole('link', { name: 'Inspect', exact: true }).click();
     await page.getByLabel('URL', { exact: true }).fill(versionUrl('newer'));
@@ -364,6 +373,28 @@ test('four compared databases are laid out two by two until all fit on a line, e
       await expectCardsOnLines(width, lines);
       // Its icon keeps its size beside a name that takes several lines.
       expect(await cards.locator('.github-repo-link svg').evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().width))).toEqual([14, 14, 14, 14]);
+    }
+  });
+
+  await test.step('the choice of what to show is at the end of the counts while they leave it room, and under them when they do not; Modified adds a line to it, and moves nothing', async () => {
+    const [choice, ofModified] = ['Show', 'Modified'].map((name) => page.getByRole('group', { name }));
+    const summary = page.locator('.comparison-summary');
+    const place = () => summary.evaluate((element) => ['left', 'top'].map((side) => Math.round(element.querySelector('.toggle-choice').getBoundingClientRect()[side] - element.getBoundingClientRect()[side])));
+    const height = () => summary.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+    for (const [width, beside] of [[1440, true], [1110, true], [1024, false], [768, false]]) {
+      await page.setViewportSize({ width, height: 960 });
+      await expect.poll(() => summary.evaluate(readSummaryLayout), `${width}px`).toEqual({ beside, inPlace: true, linesUnder: 0 });
+      await expect(choice.getByText('Show', { exact: true })).toBeVisible();
+      expect(await choice.getByRole('button').evaluateAll(countOnEachLine)).toEqual([4]);
+
+      const [placeBefore, heightBefore] = [await place(), await height()];
+      await choice.getByRole('button', { name: 'Modified' }).click();
+      await expect.poll(() => summary.evaluate(readSummaryLayout), `${width}px`).toEqual({ beside, inPlace: true, linesUnder: 1 });
+      expect(await ofModified.getByRole('button').evaluateAll(countOnEachLine)).toEqual([3]);
+      expect(await place(), `${width}px`).toEqual(placeBefore);
+      // Beside the counts, its room was there.
+      expect(await height() > heightBefore, `${width}px`).toBe(!beside);
+      await choice.getByRole('button', { name: 'Differences' }).click();
     }
   });
 
@@ -550,13 +581,17 @@ test('Clear loads the start page afresh, and Back opens the database again', asy
   });
 });
 
-// The page of a comparison, at a phone's widths: no wider than the screen, nor its parts than theirs.
-async function expectComparisonFits(page) {
+// The page of a comparison, at a phone's widths: no wider than the screen, nor its parts than theirs. What to show
+// of it takes a line as wide as the counts, and so does what Modified adds: `choices` is the buttons of each.
+async function expectComparisonFits(page, choices = [4]) {
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await expect.poll(() => page.evaluate(findWiderThanScreen), `${width}px`).toEqual([]);
     // The cards, the versions of a field and the bars of runs hide what does not fit in them.
-    await expect.poll(() => page.locator('.comparison-card, .diff-versions, .tree-run').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+    await expect.poll(() => page.locator('.comparison-card, .diff-versions, .tree-run, .toggle-choice').evaluateAll(findWiderThanTheirBox), `${width}px`).toEqual([]);
+    const shown = page.locator('.comparison-summary .toggle-choice');
+    await expect.poll(() => shown.locator('button').evaluateAll(countOnEachLine), `${width}px`).toEqual(choices);
+    expect(await shown.evaluateAll((all) => all.map((choice) => choice.offsetWidth - choice.closest('.comparison-summary').clientWidth)), `${width}px`).toEqual(choices.map(() => 0));
     await expect.poll(() => page.locator('.tree-title-row:has(> .diff-tally)').evaluateAll(findCountsInTheWay), `${width}px`).toEqual([]);
     await expect.poll(() => page.evaluate(findNamesInColumns), `${width}px`).toEqual([]);
   }
@@ -710,6 +745,22 @@ function findCountsInTheWay(lines) {
       return name.clientWidth < Math.min(least, name.scrollWidth) || cut || counts.some((count) => others.some((other) => overlap(count, other)));
     })
     .map((line) => line.textContent);
+}
+
+// Runs in the page, on the counts of a comparison and the choice of what to show of it: whether the choice is
+// beside the counts, and at the end of their line, or at the start of one of its own.
+function readSummaryLayout(summary) {
+  const boxOf = (element) => element.getBoundingClientRect();
+  const [table, { left, right }] = [boxOf(summary.querySelector('.comparison-table')), boxOf(summary)];
+  const [choice, ...others] = [...summary.querySelectorAll('.toggle-choice')].map(boxOf);
+  const beside = choice.left > table.right;
+  const near = (one, other) => Math.abs(one - other) < 1;
+  // Each of the others on a line of its own under it, as wide as it is; the last one, beside the table, down to its end.
+  const under = others.every((box) => box.top > choice.bottom && near(box.left, choice.left) && near(box.right, choice.right)) && (!beside || !others.length || near(others.at(-1).bottom, table.bottom));
+  // The buttons of each fill it, but for the few pixels around them.
+  const filled = [...summary.querySelectorAll('.toggle-choice')].every((group) => boxOf(group).right - boxOf(group.lastElementChild).right < 6);
+  const inPlace = beside ? near(choice.right, right) && choice.bottom < table.bottom : near(choice.left, left) && choice.top > table.bottom;
+  return { beside, inPlace: under && filled && inPlace, linesUnder: others.length };
 }
 
 // Runs in the page, on boxes laid out in lines: how many each line has.

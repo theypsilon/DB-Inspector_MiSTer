@@ -1203,6 +1203,16 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .toggle-label { padding: 0 0.55rem 0 0.35rem; font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .toggle-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 3.1rem; padding: 0.5rem 0.9rem; border-radius: var(--radius-button); color: var(--ink); background: transparent; box-shadow: none; }
 .toggle-chip.active { color: var(--on-toggle-on); background: var(--toggle-on); }
+/* One of several values, each a button, with its focus ring around it. */
+.toggle-choice { overflow: visible; }
+.toggle-choice .toggle-chip:hover { filter: none; }
+.toggle-choice .toggle-chip:not(.active):hover { background: var(--quiet-hover); }
+@media (max-width: 560px) {
+  /* The buttons share a line, which leaves no room for the label. */
+  .toggle-choice { gap: 0.15rem; width: 100%; }
+  .toggle-choice .toggle-label { display: none; }
+  .toggle-choice .toggle-chip { flex: 1 1 auto; min-width: 0; padding-inline: 0.2rem; }
+}
 
 /* Collapsible */
 .collapsible-panel { padding: 1.1rem 1.35rem; }
@@ -1534,7 +1544,16 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 .comparison-card-heading .comparison-remove { align-self: start; }
 .comparison-verdict { font-weight: 700; }
 .comparison-summary { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; }
-.comparison-table { flex: 0 1 46rem; border-spacing: 0; font-size: 0.92rem; }
+/* It narrows before what to show goes under it. */
+.comparison-table { flex: 1 1 36rem; max-width: 46rem; border-spacing: 0; font-size: 0.92rem; }
+.comparison-show { display: flex; flex-direction: column; align-self: stretch; }
+/* Beside the table, the choice of what to show leaves room for the line that Modified adds under it, so that
+   it does not move as it is picked; under the table there is no height to spare, and it takes none. */
+.comparison-show > :first-child { margin-top: auto; }
+.comparison-show > * + * { margin-top: 0.5rem; }
+.comparison-show::after { content: ''; flex: 1 1 0; max-height: 3.6rem; }
+.comparison-show:has(> :nth-child(2))::after { content: none; }
+.comparison-show .toggle-chip { flex: 1 1 auto; }
 .comparison-table th, .comparison-table td { padding: 0.38rem 0.7rem; text-align: right; font-variant-numeric: tabular-nums; }
 .comparison-table thead th { font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 .comparison-table tbody th { width: 100%; padding-left: 0.3rem; font-weight: 500; text-align: left; }
@@ -1547,6 +1566,7 @@ fieldset.mister-option legend { float: left; width: 100%; padding: 0; }
 @media (max-width: 560px) {
   /* A name has a line to itself, over its counts: beside them, a db_id would wrap every few letters. */
   .comparison-table, .comparison-table thead, .comparison-table tbody { display: block; }
+  .comparison-show { width: 100%; }
   .comparison-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .comparison-table thead td { grid-column: 1 / -1; padding: 0; }
   .comparison-table tbody th { grid-column: 1 / -1; padding-bottom: 0; }

@@ -11,7 +11,7 @@ import {
 } from './lib/urlState.js';
 import { buildExplorerTree } from './lib/explorer.js';
 import { INSTALL_ALL_ANCHOR, sessionInstallFilters, splitInstallableDatabases } from './lib/downloaderIni.js';
-import { MAX_COMPARED_DATABASES } from './lib/compare.js';
+import { MAX_COMPARED_DATABASES, describeNothingShown } from './lib/compare.js';
 import { holdPage } from './lib/pageScroll.js';
 import { jumpToSection } from './lib/sectionJump.js';
 import { haveDistinctDbIds } from './lib/combinedFilters.js';
@@ -525,10 +525,10 @@ export default function App() {
     if (!globalSearch.open) globalSearch.openSearch();
   }
 
-  // Only differences are shown, and the files and folders hold none.
-  const sameFiles =
+  // Only some of what is compared is shown, and the files and folders have none of it.
+  const noneShown =
     comparing &&
-    compare.show === 'differences' &&
+    compare.show !== 'all' &&
     comparison !== null &&
     comparison.summary.files.total + comparison.summary.folders.total > 0 &&
     /** @type {Comparison} */ (activeView).filesystemTree.children.length === 0;
@@ -589,8 +589,8 @@ export default function App() {
               comparison={comparison}
               detailed={databaseDetailed}
               onDetailedChange={handleDatabaseDetailedChange}
-              onlyDifferences={compare.show === 'differences'}
-              onOnlyDifferencesChange={model.compare.showOnlyDifferences}
+              show={compare.show}
+              onShowChange={model.compare.setShow}
               onAdd={compare.databases.length < MAX_COMPARED_DATABASES ? model.compare.openAdding : undefined}
               onSwap={compare.databases.length === 2 ? model.compare.swap : undefined}
               onCombine={haveDistinctDbIds(compare.databases) ? model.combineCompared : undefined}
@@ -685,8 +685,8 @@ export default function App() {
               key={`filesystem:${shown.key}`}
               index={/** @type {RowIndex} */ (filesystemIndex)}
               emptyMessage={
-                sameFiles
-                  ? 'The compared databases have the same files and folders.'
+                noneShown
+                  ? describeNothingShown(comparison, compare.show, activeView.archiveViews).files
                   : isFiltering
                     ? 'No files or folders match the current filter.'
                     : 'No top-level files or folders were found.'
@@ -742,8 +742,8 @@ export default function App() {
             <IssuesSection
               issues={activeView.issues}
               emptyMessage={
-                comparing && /** @type {Comparison} */ (comparison).issues.length
-                  ? 'The compared databases have the same issues and warnings.'
+                comparing && comparison?.issues.length
+                  ? describeNothingShown(comparison, compare.show, activeView.archiveViews).issues
                   : undefined
               }
             />

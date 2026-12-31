@@ -28,7 +28,7 @@ A database of the catalog can be named by its `db_id` instead, which is shorter 
 
 https://theypsilon.github.io/DB-Inspector_MiSTer/#db=jtcores
 
-Several databases, each with its own `db=`, open combined: `#db=<url>&db=<url>`. Two to four of them can be compared instead, by adding `&compare`: `#db=<url>&db=<url>&compare`. `#compare` alone opens the page that compares, to choose them there.
+Several databases, each with its own `db=`, open combined: `#db=<url>&db=<url>`. Two to four of them can be compared instead, by adding `&compare`: `#db=<url>&db=<url>&compare`. That shows what differs; `&compare=modified`, only what they have in common that is not the same (`&compare=modified-files` and `&compare=modified-folders`, only its files or its folders); `&compare=same`, only what is the same; and `&compare=all`, everything. `#compare` alone opens the page that compares, to choose them there.
 
 The address follows what you see (the databases, the filter, and the section or row you link to), so you can copy it from the address bar to share the view. Links from older versions, `?database-url=<url>`, still open their database.
 

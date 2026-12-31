@@ -103,6 +103,42 @@ test('with only the differences shown, a run goes on over what was between its r
   assert.deepEqual(runsOf(await compare(databases, { show: 'differences' })), ['23 files only in one']);
 });
 
+test('with only what is modified, or the same, shown there are no runs, and nothing starts closed', async () => {
+  // The same two of three databases have them all, twelve alike and twelve not.
+  const [alike, versions] = ['alike', 'versions'].map((folder) => listed(12, (number) => `${folder}/file_${number}.rbf`));
+  const newer = Object.fromEntries(versions.map((path) => [path, { hash: 'newer', size: 1 }]));
+  const databases = [{ files: filesAt(alike, versions, 'top.txt') }, { files: { ...filesAt(alike, 'top.txt'), ...newer } }, { files: filesAt('top.txt') }];
+  assert.deepEqual(runsOf(await compare(databases, { show: 'differences' })), ['2 folders and 24 files only in one and two']);
+
+  const modified = await compare(databases, { show: 'modified' });
+  assert.deepEqual(list(modified, modified.closedAtFirst), ['versions', ...listed(12, (number) => `file_${number}.rbf`)]);
+  const files = await compare(databases, { show: 'modified-files' });
+  assert.deepEqual(list(files, files.closedAtFirst), list(modified));
+  const same = await compare(databases, { show: 'same' });
+  assert.deepEqual(list(same, same.closedAtFirst), ['top.txt']);
+  for (const index of [modified, files, same]) {
+    assert.equal(index.runs, null);
+    assert.equal(index.listedById, index.rowsById);
+  }
+
+  // Nor in the archives.
+  const archive = (hash) => ({
+    archives: {
+      bundle: {
+        description: 'Bundle',
+        extract: 'all',
+        target_folder: 'games/',
+        archive_file: { url: 'https://example.com/a.zip', size: 1, hash: 'h' },
+        summary_inline: { files: Object.fromEntries(listed(5, (number) => [`games/${number}.bin`, { arc_id: 'bundle', size: 1, hash }])), folders: {} },
+      },
+    },
+  });
+  const inArchives = (show) => compare([archive('older'), archive('newer'), {}], { show, build: buildArchivesIndex });
+  assert.deepEqual(runsOf(await inArchives('differences')), ['5 files only in one and two']);
+  const archives = await inArchives('modified');
+  assert.deepEqual(list(archives, archives.closedAtFirst), ['bundle', 'games', ...listed(5, (number) => `${number}.bin`)]);
+});
+
 test('with more than two databases, a run is of what the same ones have, with nothing inside that only some of those do', async () => {
   const shared = listed(12, (number) => `shared/file_${number}.rbf`);
   const mixed = listed(12, (number) => `mixed_${number}/file.rbf`);

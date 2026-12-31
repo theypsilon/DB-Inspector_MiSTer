@@ -187,7 +187,7 @@ describe('the switch', () => {
   test('keeps what each tool has: other databases in one leave the other as it was', async () => {
     await openWith(`/${linkOf(OLD_URL, NEW_URL)}&compare&filter=arcade`);
     const compared = app.hash;
-    await app.press('compare.showOnlyDifferences', false);
+    await app.press('compare.setShow', 'all');
     await app.switchTo('inspect');
     assert.equal(app.view.heading, null);
     assert.equal(app.hash, '');
@@ -274,7 +274,7 @@ describe('the switch', () => {
 
     await openWith(`/${linkOf(OLD_URL, OTHER_URL)}`);
     await app.switchTo('compare');
-    await app.press('compare.showOnlyDifferences', false);
+    await app.press('compare.setShow', 'all');
     await comeBack();
     assert.deepEqual(app.view.cards, ['− alpha', '+ other']);
     app.close();

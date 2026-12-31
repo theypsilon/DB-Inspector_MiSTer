@@ -193,7 +193,7 @@ test('one database is shown alone unless the link gives it its own filter; sever
   assert.equal(linkedDatabaseUrl(parseLink('filter=arcade')), '');
 });
 
-test('a comparison is a flag after its databases, or compare=all when it shows everything', () => {
+test('a comparison is a flag after its databases, or says what it shows of them when it is not what differs', () => {
   const compared = link({
     databases: ['https://example.com/old.json', 'https://example.com/new.json'],
     compare: 'differences',
@@ -204,8 +204,10 @@ test('a comparison is a flag after its databases, or compare=all when it shows e
 
   assert.equal(formatLink(compared), fragment);
   assert.deepEqual(parseLink(fragment), { ...compared, error: '' });
-  assert.equal(formatLink({ ...compared, compare: 'all' }), fragment.replace('&compare&', '&compare=all&'));
-  assert.equal(parseLink('compare=all').compare, 'all');
+  for (const show of ['modified', 'modified-files', 'modified-folders', 'same', 'all']) {
+    assert.equal(formatLink({ ...compared, compare: show }), fragment.replace('&compare&', `&compare=${show}&`));
+    assert.equal(parseLink(`compare=${show}`).compare, show);
+  }
   // Any other value written by hand still compares.
   assert.equal(parseLink('compare=1').compare, 'differences');
   assert.equal(parseLink('compare=').compare, 'differences');
