@@ -23,6 +23,17 @@ import { collectLinkedDatabases, countOf, isLoadedUrl } from '../lib/selection.j
 import { offerUploads, readUploadSource } from '../lib/uploads.js';
 import { pushLink, writeLinkSession } from '../lib/urlState.js';
 
+/** @import { CatalogSource } from '../lib/catalog.js' */
+/** @import { CombinedFilters, SessionDatabase } from '../lib/combinedFilters.js' */
+/** @import { CompareMode } from '../lib/compare.js' */
+/** @import { CompareItem, CompareSource } from '../lib/compareChooser.js' */
+/** @import { DatabaseSource, LoadedDatabase, LoadedSource } from '../lib/database.js' */
+/** @import { FilterValue } from '../lib/filterDefaults.js' */
+/** @import { ChoiceEntry } from '../lib/selection.js' */
+/** @import { UploadRecord, UploadSource } from '../lib/uploads.js' */
+/** @import { Link, readLink } from '../lib/urlState.js' */
+/** @import { AppState, LoadCtx, StateUpdate, Tool } from './appModel.js' */
+
 // Compare, the page's other tool: it compares databases of its own, apart from the ones the inspector
 // has loaded, so each tool stays as it was left while the other one shows (docs/design.md, 17).
 //
@@ -37,16 +48,15 @@ import { pushLink, writeLinkSession } from '../lib/urlState.js';
 /**
  * What Compare holds.
  * @typedef {object} CompareState
- * @property {{ inspection: any, filterDefaults: any }[]} databases The compared databases, in their places; none while
- *   they are being chosen.
- * @property {import('../lib/compare.js').CompareMode} show What the page shows of them.
- * @property {{ shared: { isSet: boolean, value: string }, overrides: Record<string, string> }} filters The FILTER they
- *   share, and own filters for Combine, by db_id: those they had, and maybe others.
- * @property {CompareState['filters']} debouncedFilters
- * @property {import('../lib/compareChooser.js').CompareItem[]} items The databases in the chooser's places: the
- *   compared ones, until some are added to them.
+ * @property {SessionDatabase[]} databases The compared databases, in their places; none while they are being chosen.
+ * @property {CompareMode} show What the page shows of them.
+ * @property {CombinedFilters} filters The FILTER they share, and own filters for Combine, by db_id: those they had,
+ *   and maybe others.
+ * @property {CombinedFilters} debouncedFilters
+ * @property {CompareItem[]} items The databases in the chooser's places: the compared ones, until some are added to
+ *   them.
  * @property {string} url The chooser's URL box.
- * @property {import('../lib/compareChooser.js').CompareSource | null} source What the chooser lists instead of the catalog.
+ * @property {CompareSource | null} source What the chooser lists instead of the catalog.
  * @property {string} search What the chooser's list is searched for.
  * @property {boolean} adding Whether the chooser is open over the comparison.
  * @property {string} error What could not be opened.
@@ -68,18 +78,22 @@ export const NOTHING_COMPARED = Object.freeze({
   loadingMessage: '',
 });
 
-// Whether one of Compare's links names a comparison, rather than databases still being chosen.
+/**
+ * Whether one of Compare's links names a comparison, rather than databases still being chosen.
+ * @param {Pick<Link, 'compare' | 'databases'>} link
+ */
 function namesComparison({ compare, databases }) {
   return compare !== null && compare !== 'choose' && databases.length > 1;
 }
 
+/** @param {string[]} urls */
 function fetchingMessage(urls) {
   return `Fetching ${countOf(urls.length, 'database')}...`;
 }
 
 /**
  * What Compare holds as the page opens with a link, which it reads once the page is drawn.
- * @param {import('../lib/urlState.js').Link} link
+ * @param {Link} link
  * @returns {CompareState}
  */
 export function openedByLink(link) {
@@ -88,22 +102,38 @@ export function openedByLink(link) {
     : NOTHING_COMPARED;
 }
 
-// What the inspector has loaded, for the tool to start with.
-/** @typedef {{ databases: any[], filterInput: string, combinedFilters: any }} LoadedInInspector */
+/**
+ * What the inspector has loaded, for the tool to start with.
+ * @typedef {{ databases: SessionDatabase[], filterInput: string, combinedFilters: CombinedFilters }} LoadedInInspector
+ */
+/** A database of the chooser, once it was read. @typedef {CompareItem & { database: SessionDatabase }} ReadItem */
+/**
+ * What the switch brought from the inspector (`loaded`), and what Compare held then.
+ * @typedef {{ loaded: LoadedInInspector, compare: CompareState }} Brought
+ */
+
+/**
+ * The databases that a list, or several files, offer to the chooser, with the [mister] filter that goes with them.
+ * @typedef {object} OfferedDatabases
+ * @property {'ini' | 'uploads'} kind
+ * @property {Pick<DatabaseSource, 'sourceLabel'>} source
+ * @property {ChoiceEntry[]} entries
+ * @property {string | null} misterFilter
+ */
 
 /**
  * @param {{
- *   getState: () => any,
- *   setState: (update: any) => void,
- *   showTool: (tool: 'compare', options?: { afresh?: boolean }) => void,
- *   endLoads: (tool: 'compare') => void,
- *   whenRead: (ctx: any, reading: Promise<any>) => Promise<any>,
- *   whenShown: (tool: 'compare', reading: Promise<any>) => Promise<any>,
+ *   getState: () => AppState,
+ *   setState: (update: StateUpdate) => void,
+ *   showTool: (tool: Tool, options?: { afresh?: boolean }) => void,
+ *   endLoads: (tool: Tool) => void,
+ *   whenRead: <T>(ctx: LoadCtx, reading: Promise<T>) => Promise<T>,
+ *   whenShown: <T>(tool: Tool, reading: Promise<T>) => Promise<T>,
  *   showFromTop: () => void,
- *   addToCatalog: (loadedSource: any) => void,
- *   readEntry: (entry: any, options?: { reload?: boolean }) => Promise<any>,
- *   readLinked: (url: string) => Promise<any>,
- *   readFile: (file: File) => Promise<any>,
+ *   addToCatalog: (loadedSource: CatalogSource) => void,
+ *   readEntry: (entry: Partial<ChoiceEntry>, options?: { reload?: boolean }) => Promise<LoadedSource>,
+ *   readLinked: (url: string) => Promise<LoadedSource>,
+ *   readFile: (file: File) => Promise<LoadedSource>,
  *   nameUpload: (url: string) => string | undefined,
  * }} app
  */
@@ -112,8 +142,8 @@ export function createCompareTool(app) {
     app;
   // The last number of a database in the chooser.
   let itemCount = 0;
-  // What the switch brought here from the inspector (`loaded`), and what this held then (`compare`).
-  /** @type {{ loaded: LoadedInInspector, compare: CompareState } | null} */
+  // What the switch brought here from the inspector.
+  /** @type {Brought | null} */
   let brought = null;
 
   /** @returns {CompareState} */
@@ -123,16 +153,22 @@ export function createCompareTool(app) {
   function update(change) {
     setState(({ compare }) => {
       const changes = typeof change === 'function' ? change(compare) : change;
-      return Object.keys(changes).every((key) => Object.is(compare[key], changes[key])) ? {} : { compare: { ...compare, ...changes } };
+      return /** @type {(keyof CompareState)[]} */ (Object.keys(changes)).every((key) => Object.is(compare[key], changes[key]))
+        ? {}
+        : { compare: { ...compare, ...changes } };
     });
   }
 
-  /** @returns {import('../lib/compareChooser.js').CompareItem} */
+  /**
+   * @param {Pick<CompareItem, 'label'> & Partial<CompareItem>} item
+   * @returns {CompareItem}
+   */
   function createItem({ label, entry = null, database = null }) {
     itemCount += 1;
     return { id: itemCount, label, entry, database };
   }
 
+  /** @param {SessionDatabase[]} databases */
   function createItems(databases) {
     return databases.map((database) => createItem({ label: database.inspection.source.sourceLabel, database }));
   }
@@ -142,9 +178,9 @@ export function createCompareTool(app) {
     const compare = held();
     return (
       brought !== null &&
-      ['databases', 'filters', 'show'].every((key) => compare[key] === brought.compare[key]) &&
+      /** @type {(keyof CompareState)[]} */ (['databases', 'filters', 'show']).every((key) => compare[key] === /** @type {Brought} */ (brought).compare[key]) &&
       compare.items.length === brought.compare.items.length &&
-      compare.items.every(({ database }, index) => database === brought.compare.items[index].database)
+      compare.items.every(({ database }, index) => database === /** @type {Brought} */ (brought).compare.items[index].database)
     );
   }
 
@@ -154,13 +190,14 @@ export function createCompareTool(app) {
     return (items.length > 0 || loadingMessage !== '') && !isAsBrought();
   }
 
+  /** @param {string[]} names */
   function tooManyMessage(names) {
     return `Only ${countInWords(MAX_COMPARED_DATABASES)} databases can be compared at a time, so ${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} not opened.`;
   }
 
   /**
    * Shows databases compared with each other (see compare.js).
-   * @param {any[]} databases
+   * @param {SessionDatabase[]} databases
    * @param {CompareState['filters']} filters
    * @param {{ show?: CompareState['show'], pushHistory?: boolean, error?: string }} [options]
    */
@@ -190,8 +227,11 @@ export function createCompareTool(app) {
     writeChosen({ pushHistory });
   }
 
-  // The page's link names what is chosen, to share it or to load the page again. While adding to a
-  // comparison, it keeps naming the comparison.
+  /**
+   * The page's link names what is chosen, to share it or to load the page again. While adding to a
+   * comparison, it keeps naming the comparison.
+   * @param {{ pushHistory?: boolean }} [options]
+   */
   function writeChosen({ pushHistory = false } = {}) {
     const { databases, items, filters } = held();
     if (!databases.length) {
@@ -213,7 +253,9 @@ export function createCompareTool(app) {
    */
   function arrive(loaded) {
     const { databases } = loaded;
-    const isSame = isAsBrought() && Object.keys(loaded).every((key) => loaded[key] === brought.loaded[key]);
+    const isSame =
+      isAsBrought() &&
+      /** @type {(keyof LoadedInInspector)[]} */ (Object.keys(loaded)).every((key) => loaded[key] === /** @type {Brought} */ (brought).loaded[key]);
     if (!databases.length || hasItsOwn() || isSame) {
       showTool('compare');
       return;
@@ -260,7 +302,7 @@ export function createCompareTool(app) {
   /**
    * "Compare the two", of a database of the inspector and one that could not be combined with it.
    * @param {LoadedInInspector} loaded
-   * @param {any[]} two
+   * @param {SessionDatabase[]} two
    */
   function compareTwo(loaded, two) {
     startOver();
@@ -272,7 +314,7 @@ export function createCompareTool(app) {
    * together. They are compared once both are read, under the [mister] filter chosen with them, or the
    * FILTER the user typed.
    * @param {LoadedInInspector} loaded
-   * @param {any[]} entries
+   * @param {ChoiceEntry[]} entries
    * @param {string | null} misterFilter
    */
   async function compareEntries(loaded, entries, misterFilter) {
@@ -297,7 +339,11 @@ export function createCompareTool(app) {
     showFromTop();
   }
 
-  // Opens one of Compare's links: the page's own, or the one Back, Forward or the address bar brought.
+  /**
+   * Opens one of Compare's links: the page's own, or the one Back, Forward or the address bar brought.
+   * @param {LoadCtx} ctx
+   * @param {ReturnType<typeof readLink>} link
+   */
   function openLink(ctx, link) {
     const { databases: urls, filter: shared } = link;
     const show = link.compare === 'all' ? 'all' : 'differences';
@@ -310,7 +356,7 @@ export function createCompareTool(app) {
       if (link.compare === 'choose' || items.length < 2) {
         showChosen(items, next);
       } else {
-        showComparison(items.map(({ database }) => database), next, { show, pushHistory: false });
+        showComparison(/** @type {ReadItem[]} */ (items).map(({ database }) => database), next, { show, pushHistory: false });
       }
       return;
     }
@@ -331,8 +377,14 @@ export function createCompareTool(app) {
     update({ error });
   }
 
-  // Opens the databases a link compares. With one, the others can be chosen again; with none, the link
-  // stays, to try it again.
+  /**
+   * Opens the databases a link compares. With one, the others can be chosen again; with none, the link
+   * stays, to try it again.
+   * @param {LoadCtx} ctx
+   * @param {Link} link
+   * @param {string[]} requested
+   * @param {{ show: CompareState['show'], error: string }} options
+   */
   async function loadComparison(ctx, link, requested, { show, error }) {
     update({ ...NOTHING_COMPARED, loadingMessage: fetchingMessage(requested) });
     const results = await whenRead(ctx, Promise.allSettled(requested.map((url) => readLinked(url))));
@@ -353,9 +405,13 @@ export function createCompareTool(app) {
     }
   }
 
-  // Reads a database into the chooser's next place, if one is left. What arrives once its place is gone
-  // (its database was removed, or something else opened) is forgotten. A list, or files, offer their
-  // databases instead. Tells whether it could be read.
+  /**
+   * Reads a database into the chooser's next place, if one is left. What arrives once its place is gone
+   * (its database was removed, or something else opened) is forgotten. A list, or files, offer their
+   * databases instead. Tells whether it could be read.
+   * @param {Pick<CompareItem, 'label'> & { entry?: CompareItem['entry'], misterFilter?: string | null, visitedUrls?: Set<string> }} place
+   * @param {() => Promise<LoadedDatabase | OfferedDatabases>} read
+   */
   async function readIntoChooser({ label, entry = null, misterFilter = null, visitedUrls = new Set() }, read) {
     if (held().items.length >= MAX_COMPARED_DATABASES) {
       update({ error: CHOOSER_FULL });
@@ -364,12 +420,13 @@ export function createCompareTool(app) {
 
     const item = createItem({ label, entry });
     update(({ items }) => ({ items: [...items, item], error: '' }));
+    /** @type {LoadedDatabase | OfferedDatabases | null} */
     let loadedSource = null;
     let error = '';
     try {
       loadedSource = await whenShown('compare', read());
-    } catch ({ message }) {
-      error = message.includes(label) ? message : `${label}: ${message}`;
+    } catch (/** @type {any} */ { message }) {
+      error = /** @type {string} */ (message).includes(label) ? message : `${label}: ${message}`;
     }
 
     const { items } = held();
@@ -395,15 +452,23 @@ export function createCompareTool(app) {
     const joining = entriesToJoin(loadedSource?.entries ?? [], others);
     if (joining.length && joining.length <= MAX_COMPARED_DATABASES - others.length) {
       update({ items: others });
-      const visited = addVisitedUrls(visitedUrls, entry?.dbUrl, loadedSource);
+      const visited = addVisitedUrls(visitedUrls, entry?.dbUrl, /** @type {OfferedDatabases} */ (loadedSource));
       for (const next of joining) {
-        void chooseEntry(next, { misterFilter: loadedSource.misterFilter, visitedUrls: visited });
+        void chooseEntry(next, { misterFilter: /** @type {OfferedDatabases} */ (loadedSource).misterFilter, visitedUrls: visited });
       }
       return true;
     }
 
     if (joining.length) {
-      update({ items: others, source: { label, entries: loadedSource.entries, misterFilter: loadedSource.misterFilter }, search: '' });
+      update({
+        items: others,
+        source: {
+          label,
+          entries: /** @type {OfferedDatabases} */ (loadedSource).entries,
+          misterFilter: /** @type {OfferedDatabases} */ (loadedSource).misterFilter,
+        },
+        search: '',
+      });
       return true;
     }
 
@@ -415,8 +480,12 @@ export function createCompareTool(app) {
     return false;
   }
 
-  // What a URL or a file holds, for the chooser: a list says which [mister] filter it sets, and joins
-  // the catalog.
+  /**
+   * What a URL or a file holds, for the chooser: a list says which [mister] filter it sets, and joins
+   * the catalog.
+   * @param {LoadedSource} loadedSource
+   * @returns {LoadedDatabase | OfferedDatabases}
+   */
   function describeSource(loadedSource) {
     if (loadedSource.kind === 'database') {
       return loadedSource;
@@ -426,14 +495,18 @@ export function createCompareTool(app) {
     return { ...loadedSource, misterFilter: listMisterFilter(loadedSource) };
   }
 
-  // Reads the database of an entry (of the catalog, or of a list or files offered) into the chooser. One
-  // that is there already is compared with what its URL holds now, so the browser's cached copy will
-  // not do.
+  /**
+   * Reads the database of an entry (of the catalog, or of a list or files offered) into the chooser. One
+   * that is there already is compared with what its URL holds now, so the browser's cached copy will
+   * not do.
+   * @param {Partial<ChoiceEntry>} entry
+   * @param {{ misterFilter?: string | null, visitedUrls?: Set<string> }} [options]
+   */
   function chooseEntry(entry, { misterFilter = null, visitedUrls = new Set() } = {}) {
     const url = normalizeComparableUrl(entry.dbUrl);
     const reload = isLoadedUrl(held().items.flatMap(({ database }) => database ?? []), entry.dbUrl);
     // An uploaded database of the catalog has the address of its file.
-    const label = entry.origin ?? nameUpload(entry.dbUrl) ?? entry.dbUrl;
+    const label = /** @type {string} */ (entry.origin ?? nameUpload(/** @type {string} */ (entry.dbUrl)) ?? entry.dbUrl);
     return readIntoChooser({ label, entry, misterFilter, visitedUrls }, async () => {
       if (url && visitedUrls.has(url)) {
         throw new Error(`Detected a loop while following linked databases from ${entry.dbUrl}.`);
@@ -442,7 +515,7 @@ export function createCompareTool(app) {
     });
   }
 
-  // An entry of the chooser's list: chosen, or taken out when it is there.
+  /** An entry of the chooser's list: chosen, or taken out when it is there. @param {ChoiceEntry} entry */
   function toggleEntry(entry) {
     const { items, source } = held();
     const chosen = findChosenItem(items, entry);
@@ -461,8 +534,11 @@ export function createCompareTool(app) {
     }
   }
 
-  // Files chosen, or files and folders dropped. One file is opened whatever it holds, or says why it
-  // cannot be; several, and folders, offer the databases found in them.
+  /**
+   * Files chosen, or files and folders dropped. One file is opened whatever it holds, or says why it
+   * cannot be; several, and folders, offer the databases found in them.
+   * @param {UploadSource[]} sources
+   */
   function addUploads(sources) {
     if (!sources.length) {
       return;
@@ -470,6 +546,7 @@ export function createCompareTool(app) {
 
     const label = sources.length === 1 ? sources[0].name : countOf(sources.length, 'item');
     void readIntoChooser({ label }, async () => {
+      /** @type {UploadRecord[]} */
       const records = [];
       for (const source of sources) {
         records.push(...(await readUploadSource(source)).records);
@@ -486,12 +563,16 @@ export function createCompareTool(app) {
     });
   }
 
+  /** @param {number} id */
   function removeItem(id) {
     update(({ items }) => ({ items: items.filter((item) => item.id !== id), error: '' }));
     writeChosen();
   }
 
-  // Compare, in the chooser: the databases in its places, in their order. Back returns to it.
+  /**
+   * Compare, in the chooser: the databases in its places, in their order. Back returns to it.
+   * @param {{ pushHistory?: boolean }} [options]
+   */
   function compareChosen({ pushHistory = true } = {}) {
     const { items, filters, show, adding } = held();
     if (!describeCompareStatus(items).ready) {
@@ -499,11 +580,11 @@ export function createCompareTool(app) {
     }
 
     // Those read here bring the filters their lists give them, for Combine.
-    const next = items.reduce(
+    const next = /** @type {ReadItem[]} */ (items).reduce(
       (all, { entry, database }) => (entry ? addIncomingDatabaseFilters(all, database.inspection, database.filterDefaults) : all),
       filters,
     );
-    showComparison(items.map(({ database }) => database), next, { show, pushHistory });
+    showComparison(/** @type {ReadItem[]} */ (items).map(({ database }) => database), next, { show, pushHistory });
     if (!adding) {
       showFromTop();
     }
@@ -533,8 +614,11 @@ export function createCompareTool(app) {
     }
   }
 
-  // Closes one of the compared databases: the others stay compared, and the only one left waits for
-  // another to be chosen.
+  /**
+   * Closes one of the compared databases: the others stay compared, and the only one left waits for
+   * another to be chosen.
+   * @param {number} index
+   */
   function remove(index) {
     const { databases, filters, show } = held();
     const rest = databases.filter((_, position) => position !== index);
@@ -545,6 +629,7 @@ export function createCompareTool(app) {
     }
   }
 
+  /** @param {FilterValue} shared */
   function setFilter(shared) {
     update(({ filters }) => ({ filters: { ...filters, shared } }));
   }
@@ -558,18 +643,22 @@ export function createCompareTool(app) {
     clear,
     openLink,
     toggleEntry,
+    /** @param {string} url */
     setUrl: (url) => update({ url }),
     addUrl: () => void addUrl(),
     addUploads,
+    /** @param {string} search */
     setSearch: (search) => update({ search }),
     showCatalog: () => update({ source: null, search: '' }),
     removeItem,
     compareChosen: () => compareChosen(),
     openAdding,
     closeAdding,
+    /** @param {boolean} only */
     showOnlyDifferences: (only) => update(({ databases }) => (databases.length ? { show: only ? 'differences' : 'all' } : {})),
     swap,
     remove,
+    /** @param {string} value */
     setFilter: (value) => setFilter({ isSet: true, value }),
     resetFilter: () => setFilter(UNSET_FILTER),
   };

@@ -4,14 +4,27 @@ import { formatFilterPromptValue } from '../../lib/filterDefaults.js';
 import { selectOnePerDbId } from '../../lib/selection.js';
 import { chosenMisterFilter, firstMisterKey } from '../../lib/pickerSelection.js';
 
+/** @import { SessionDatabase } from '../../lib/combinedFilters.js' */
+/** @import { Choice, ChoiceEntry, MisterOption } from '../../lib/selection.js' */
+
+/** @type {string[]} */
 const NO_KEYS = [];
+/** @type {never[]} */
 const NO_PRESETS = [];
 
 const MISTER_FILTER_HELP =
   'It applies to every database you open without a filter of its own, and fills in [mister] in the filters that inherit it.';
 
-// The [mister] filters of the lists being opened. One is applied with a checkbox; between several,
-// one (or none) is chosen, since databases opened together share one [mister] filter.
+/**
+ * The [mister] filters of the lists being opened. One is applied with a checkbox; between several,
+ * one (or none) is chosen, since databases opened together share one [mister] filter.
+ * @param {{
+ *   options: MisterOption[],
+ *   showSources: boolean,
+ *   value: string | null,
+ *   onChange: (key: string | null) => void,
+ * }} props `value`: the key of the one chosen
+ */
 function MisterFilterChoice({ options, showSources, value, onChange }) {
   if (options.length === 1) {
     const [option] = options;
@@ -77,11 +90,11 @@ function MisterFilterChoice({ options, showSources, value, onChange }) {
 // `choice` is built by buildListChoice or buildUploadChoice.
 /**
  * @typedef {object} SourcePickerModalProps
- * @property {any} choice a list or upload choice (see selection.js)
- * @property {any[]} loadedDatabases
+ * @property {Choice} choice
+ * @property {SessionDatabase[]} loadedDatabases
  * @property {() => void} onClose
- * @property {(entries: any[], options: { misterFilter: string | null }) => void} onOpenDatabases
- * @property {(entries: any[], options: { misterFilter: string | null }) => void} onCompareDatabases
+ * @property {(entries: ChoiceEntry[], options: { misterFilter: string | null }) => void} onOpenDatabases
+ * @property {(entries: ChoiceEntry[], options: { misterFilter: string | null }) => void} onCompareDatabases
  *   compares two that share a db_id
  */
 const SourcePickerModal = memo(/** @param {SourcePickerModalProps} props */ function SourcePickerModal({

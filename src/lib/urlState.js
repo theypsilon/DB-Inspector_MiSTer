@@ -1,5 +1,8 @@
 import { Inflate, deflateSync } from 'fflate';
 
+/** @import { FilterValue } from './filterDefaults.js' */
+/** @import { EntryRow } from './treeIndex.js' */
+
 // The page's link: what is open and how it is shown, kept after the # of the address so it never
 // reaches the server. It is &-separated key=value pairs, read as a query string is (+ is a space,
 // %XX an escape), and written in this order:
@@ -28,6 +31,7 @@ export const LINK_READABLE_MAX = 2000;
 // How long packed keys can be once unpacked; a link that unpacks to more is damaged.
 const UNPACKED_MAX_BYTES = 1 << 20;
 const DAMAGED_LINK_MESSAGE = 'This link is damaged, so what it names could not be opened.';
+/** @type {Readonly<FilterValue>} */
 const UNSET = Object.freeze({ isSet: false, value: '' });
 const OWN_FILTER_KEY = 'filter.';
 
@@ -36,11 +40,13 @@ const OWN_FILTER_KEY = 'filter.';
  * @property {string[]} databases The URLs of its databases.
  * @property {'differences' | 'all' | 'choose' | null} compare What Compare shows: what differs between its databases, or
  *   everything, or that they are still being chosen; null in the inspector's links.
- * @property {{ isSet: boolean, value: string }} filter
+ * @property {FilterValue} filter
  * @property {Record<string, string>} overrides Own filters, by db_id.
  * @property {boolean} detailed
  * @property {string} at The anchor, or ''.
  */
+
+/** A key of a link's text, and its value: null for a flag, written as its key alone. @typedef {[string, string | null]} LinkPair */
 
 /** The link of the page with nothing open. @type {Readonly<Link>} */
 export const EMPTY_LINK = Object.freeze({ databases: [], compare: null, filter: UNSET, overrides: {}, detailed: false, at: '' });
@@ -56,6 +62,11 @@ export function parseLink(fragment) {
   return link;
 }
 
+/**
+ * @param {Link & { error: string }} link
+ * @param {URLSearchParams} pairs
+ * @param {{ packed: boolean }} options
+ */
 function readPairs(link, pairs, { packed }) {
   for (const [key, value] of pairs) {
     if (key === 'db') {
@@ -102,7 +113,7 @@ export function formatLink(link, base = '') {
   return packed.length < readable.length ? packed : readable;
 }
 
-// The readable text says everything a link says, the same way each time.
+/** The readable text says everything a link says, the same way each time. @param {Link} link */
 function readableText(link) {
   return formatPairs([...statePairs(link), ...anchorPairs(link)]);
 }
@@ -112,21 +123,29 @@ export function isSameLink(left, right) {
   return readableText(left) === readableText(right);
 }
 
+/**
+ * @param {Link} link
+ * @returns {LinkPair[]}
+ */
 function statePairs(link) {
-  return [
+  return /** @type {LinkPair[]} */ ([
     ...link.databases.map((url) => ['db', url]),
     ...(link.compare ? [['compare', link.compare === 'differences' ? null : link.compare]] : []),
     ...(link.filter.isSet ? [['filter', link.filter.value]] : []),
     ...Object.entries(link.overrides).map(([dbId, value]) => [`${OWN_FILTER_KEY}${dbId}`, value]),
     ...(link.detailed ? [['detailed', null]] : []),
-  ];
+  ]);
 }
 
+/**
+ * @param {Link} link
+ * @returns {LinkPair[]}
+ */
 function anchorPairs(link) {
   return link.at ? [['at', link.at]] : [];
 }
 
-// Pairs whose value is null are flags: written as their key alone.
+/** Pairs whose value is null are flags: written as their key alone. @param {LinkPair[]} pairs */
 function formatPairs(pairs) {
   return pairs
     .map(([key, value]) => (value === null ? escapeLinkText(key) : `${escapeLinkText(key)}=${escapeLinkText(value)}`))
@@ -137,12 +156,14 @@ function formatPairs(pairs) {
 const ESCAPED_CHARACTER = /[^!$'()*,\-./0-9:;?@A-Z[\\\]^_a-z{|}~]/gu;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
+/** @param {string | null} text */
 function escapeLinkText(text) {
   return String(text)
     .replace(LONE_SURROGATE, '\uFFFD')
     .replace(ESCAPED_CHARACTER, (character) => (character === ' ' ? '+' : encodeURIComponent(character)));
 }
 
+/** @param {string} text */
 function pack(text) {
   const bytes = deflateSync(new TextEncoder().encode(text), { level: 9 });
   let binary = '';
@@ -152,11 +173,12 @@ function pack(text) {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-// Throws when the data is not packed keys, or unpacks to more than UNPACKED_MAX_BYTES.
+/** Throws when the data is not packed keys, or unpacks to more than UNPACKED_MAX_BYTES. @param {string} data */
 function unpack(data) {
   const base64 = data.replaceAll('-', '+').replaceAll('_', '/');
   const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  /** @type {Uint8Array[]} */
   const chunks = [];
   let size = 0;
   const inflater = new Inflate((chunk) => {
@@ -185,30 +207,39 @@ export function readLink() {
   return parseLink(typeof window === 'undefined' ? '' : window.location.hash.slice(1));
 }
 
-// Whether one of the inspector's links names combined databases: several, or one with its own filter,
-// which is how the only one of combined databases that can be shared keeps the filter it had among
-// the others.
+/**
+ * Whether one of the inspector's links names combined databases: several, or one with its own filter,
+ * which is how the only one of combined databases that can be shared keeps the filter it had among
+ * the others.
+ * @param {Pick<Link, 'databases' | 'overrides'>} link
+ */
 export function isCombinedLink(link) {
   return link.databases.length > 1 || (link.databases.length === 1 && Object.keys(link.overrides).length > 0);
 }
 
-// The database a link shows alone in the inspector, or ''.
+/**
+ * The database a link shows alone in the inspector, or ''.
+ * @param {Pick<Link, 'databases' | 'compare' | 'overrides'>} link
+ */
 export function linkedDatabaseUrl(link) {
   return link.compare || isCombinedLink(link) ? '' : link.databases[0] ?? '';
 }
 
-// Whether a link's `db` names a database by its db_id (#db=jtcores) rather than by its URL: any
-// value that is not a web address does.
+/**
+ * Whether a link's `db` names a database by its db_id (#db=jtcores) rather than by its URL: any
+ * value that is not a web address does.
+ * @param {string | undefined} value
+ */
 export function isLinkedDbId(value) {
   try {
-    const { protocol } = new URL(value);
+    const { protocol } = new URL(/** @type {string} */ (value));
     return protocol !== 'http:' && protocol !== 'https:';
   } catch {
     return true;
   }
 }
 
-// The page's address with `link`; other addresses than the app's keep their query.
+/** The page's address with `link`; other addresses than the app's keep their query. @param {Link} link */
 function linkPath(link) {
   const base = window.location.pathname + window.location.search;
   const fragment = formatLink(link, window.location.origin + base);
@@ -227,6 +258,7 @@ export function buildLinkUrl(changes) {
   return window.location.origin + linkPath({ ...readLink(), ...changes });
 }
 
+/** @type {Set<(link: Link) => void>} */
 const linkListeners = new Set();
 
 /**
@@ -243,6 +275,7 @@ export function onLinkWritten(listener) {
  * Changes the page's link, in a new history entry with `pushHistory`, when that changes what it
  * says. A damaged link is replaced.
  * @param {Partial<Link>} changes
+ * @param {{ pushHistory?: boolean }} [options]
  */
 function writeLink(changes, { pushHistory = false } = {}) {
   if (typeof window === 'undefined') {
@@ -272,8 +305,12 @@ export function pushLink(link) {
   writeLink({ ...EMPTY_LINK, ...link }, { pushHistory: true });
 }
 
-// Names one database, shown alone in the inspector, or none. It replaces combined databases and their
-// own filters, and keeps FILTER unless `preserveFilter` is false.
+/**
+ * Names one database, shown alone in the inspector, or none. It replaces combined databases and their
+ * own filters, and keeps FILTER unless `preserveFilter` is false.
+ * @param {string} url
+ * @param {{ pushHistory?: boolean, preserveFilter?: boolean }} [options]
+ */
 export function writeLinkDatabase(url, { pushHistory = false, preserveFilter = true } = {}) {
   writeLink(
     { databases: url ? [url] : [], compare: null, overrides: {}, ...(preserveFilter ? {} : { filter: UNSET }) },
@@ -281,28 +318,40 @@ export function writeLinkDatabase(url, { pushHistory = false, preserveFilter = t
   );
 }
 
-// Replaces the link's databases and nothing else, in place: the URLs of the db_ids it named.
+/**
+ * Replaces the link's databases and nothing else, in place: the URLs of the db_ids it named.
+ * @param {string[]} databases
+ */
 export function writeLinkDatabases(databases) {
   writeLink({ databases });
 }
 
+/**
+ * @param {string} value
+ * @param {{ isPresent?: boolean }} [options]
+ */
 export function writeLinkFilter(value, { isPresent = true } = {}) {
   writeLink({ filter: isPresent ? { isSet: true, value } : UNSET });
 }
 
+/** @typedef {Pick<Link, 'databases' | 'filter' | 'overrides'> & { compare?: Link['compare'] }} LinkSession */
+
 /**
  * Names combined databases (see buildCombinedLink), or, with `compare`, those of Compare (see
  * buildComparisonLink and buildChooserLink).
- * @param {{ databases: string[], compare?: Link['compare'], filter: { isSet: boolean, value: string }, overrides: Record<string, string> }} session
+ * @param {LinkSession} session
+ * @param {{ pushHistory?: boolean }} [options]
  */
 export function writeLinkSession({ databases, compare = null, filter, overrides }, { pushHistory = false } = {}) {
   writeLink({ databases, compare, filter, overrides }, { pushHistory });
 }
 
+/** @param {boolean} detailed */
 export function writeLinkDetailed(detailed) {
   writeLink({ detailed });
 }
 
+/** @param {string} at */
 export function writeLinkAnchor(at) {
   writeLink({ at });
 }
@@ -328,13 +377,16 @@ export function rewriteOldLink() {
   }
 }
 
-// Row anchors: files:<path>, folders:<path>, archives:<id>, archives:<id>:files:<path>,
-// archives:<id>:folders:<path>, and collisions:<path>. Combined databases put the database of an
-// archive before its id: archives:<db_id>:<id>. Returns null for rows without one.
+/**
+ * Row anchors: files:<path>, folders:<path>, archives:<id>, archives:<id>:files:<path>,
+ * archives:<id>:folders:<path>, and collisions:<path>. Combined databases put the database of an
+ * archive before its id: archives:<db_id>:<id>. Returns null for rows without one.
+ * @param {EntryRow} row
+ */
 export function buildNodeAnchor(row) {
   const id = row.id;
   if (row.type === 'archive') {
-    const [, dbId, archiveId] = id.match(/^archive(?:\[([^\]]*)\])?:(.+)/);
+    const [, dbId, archiveId] = /** @type {RegExpMatchArray} */ (id.match(/^archive(?:\[([^\]]*)\])?:(.+)/));
     return `archives:${archiveScope(dbId)}${archiveId}`;
   }
 
@@ -369,6 +421,7 @@ export function buildNodeAnchor(row) {
   return null;
 }
 
+/** @param {string | undefined} dbId */
 function archiveScope(dbId) {
   return dbId === undefined ? '' : `${dbId}:`;
 }
@@ -434,11 +487,14 @@ export function parseTermsAnchor(at) {
   return target.startsWith(':') && target.length > 1 ? { dbId: target.slice(1), search } : null;
 }
 
+/** @typedef {{ section: 'filesystem' | 'archives' | 'collisions', rowId: string, altRowId?: string }} NodeAnchor */
+
 /**
  * The row an anchor names: { section, rowId, altRowId? }, or null when it names none. `dbIds` are
  * the db_ids of combined databases, which archive anchors start with; null for a database alone.
  * @param {string} at
  * @param {string[] | null} [dbIds]
+ * @returns {NodeAnchor | null}
  */
 export function parseNodeAnchor(at, dbIds = null) {
   const filesMatch = at.match(/^files:(.+)/);
@@ -467,7 +523,10 @@ export function parseNodeAnchor(at, dbIds = null) {
     // The longest db_id that fits, as db_ids can hold a colon.
     const dbId = dbIds
       .filter((candidate) => rest.startsWith(`${candidate}:`))
-      .reduce((longest, candidate) => (longest === null || candidate.length > longest.length ? candidate : longest), null);
+      .reduce(
+        (longest, candidate) => (longest === null || candidate.length > longest.length ? candidate : longest),
+        /** @type {string | null} */ (null),
+      );
     if (dbId === null) {
       return null;
     }

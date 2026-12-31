@@ -1,9 +1,11 @@
 import CompressIcon from '../ui/CompressIcon.jsx';
 import { countRun, describeRun } from '../../lib/treeRuns.js';
 
+/** @import { TreeRun } from '../../lib/treeRuns.js' */
+
 /**
  * Compresses a run from anywhere in it: it floats at the bottom of the screen while the run's bar is above.
- * @param {{ run: import('../../lib/treeRuns.js').TreeRun, onCompress: () => void }} props
+ * @param {{ run: TreeRun, onCompress: () => void }} props
  */
 export default function CompressRunButton({ run, onCompress }) {
   return (

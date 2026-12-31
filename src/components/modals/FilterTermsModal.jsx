@@ -6,7 +6,17 @@ import { inheritsMisterFilter } from '../../lib/filterDefaults.js';
 import { searchFilterTerms, termUse, toggleSharedFilter, toggleTerm } from '../../lib/filterTerms.js';
 import { COMBINED_DATABASES_IN_FULL_MAX, FILTER_INPUT_DEBOUNCE_MS } from '../../lib/utils.js';
 
-// The databases that have a term, as the terms list names them: each, or how many past a few.
+/** @import { FilterTerm } from '../../lib/filterTerms.js' */
+
+/**
+ * How many files the FILTERs leave of all those the loaded databases list, or that they are settling.
+ * @typedef {{ kept: number, total: number, pending: boolean, invalid: boolean }} FilterMatches
+ */
+
+/**
+ * The databases that have a term, as the terms list names them: each, or how many past a few.
+ * @param {{ dbIds: string[] }} props
+ */
 function TermDatabases({ dbIds }) {
   if (dbIds.length > COMBINED_DATABASES_IN_FULL_MAX) {
     return <span title={dbIds.join(', ')}>{`${dbIds.length} databases`}</span>;
@@ -20,6 +30,7 @@ function TermDatabases({ dbIds }) {
   ));
 }
 
+/** @param {number} count */
 function describeEntries(count) {
   if (!count) {
     return 'No entries';
@@ -27,8 +38,12 @@ function describeEntries(count) {
   return `${count.toLocaleString()} ${count === 1 ? 'entry' : 'entries'}`;
 }
 
-// How many files the FILTERs leave of all the loaded databases list, once they have settled.
+/**
+ * How many files the FILTERs leave of all the loaded databases list, once they have settled.
+ * @param {FilterMatches} matches
+ */
 function describeMatches({ kept, total, pending, invalid }) {
+  /** @param {number} count */
   const files = (count) => `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`;
   if (pending) {
     return 'Counting matches…';
@@ -39,7 +54,11 @@ function describeMatches({ kept, total, pending, invalid }) {
   return kept === total ? `Matches all ${files(total)}` : `Matches ${kept.toLocaleString()} of ${files(total)}`;
 }
 
-// A term's numbers in the tag dictionaries, for database authors.
+/**
+ * A term's numbers in the tag dictionaries, for database authors.
+ * @param {FilterTerm} term
+ * @param {boolean} combined
+ */
 function describeNumbers(term, combined) {
   if (!term.numbers.length) {
     return undefined;
@@ -55,12 +74,12 @@ function describeNumbers(term, combined) {
  * database's own filter can include the shared filter too, with a checkbox above FILTER.
  * @param {{
  *   intro: string,
- *   terms: import('../../lib/filterTerms.js').FilterTerm[],
+ *   terms: FilterTerm[],
  *   withoutTerms: string[],
  *   combined: boolean,
  *   filter: string,
  *   sharedFilter?: string,
- *   matches: { kept: number, total: number, pending: boolean, invalid: boolean },
+ *   matches: FilterMatches,
  *   search?: string,
  *   onFilterChange: (filter: string) => void,
  *   onSearchChange?: (search: string) => void,
@@ -92,6 +111,7 @@ export default function FilterTermsModal({
   // have moved on (a link naming other terms while the dialog was away for a database to load).
   const settledQuery = useDebouncedValue(query.trim(), FILTER_INPUT_DEBOUNCE_MS);
   const toldQueryRef = useRef(search.trim());
+  /** @type {(search: string) => void} */
   const reportSearch = useEffectEvent((value) => onSearchChange?.(value));
   useEffect(() => {
     if (settledQuery !== toldQueryRef.current) {
@@ -100,6 +120,7 @@ export default function FilterTermsModal({
     }
   }, [settledQuery]);
 
+  /** @type {(event: KeyboardEvent) => void} */
   const handleKeyDown = useEffectEvent((event) => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
@@ -108,6 +129,7 @@ export default function FilterTermsModal({
   });
 
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const listener = (event) => handleKeyDown(event);
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);

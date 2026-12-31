@@ -17,6 +17,13 @@ import {
 } from '../../lib/pickerSelection.js';
 import { runAfterNextPaint, FILTER_INPUT_DEBOUNCE_MS } from '../../lib/utils.js';
 
+/** @import { ReactNode } from 'react' */
+/** @import { SessionDatabase } from '../../lib/combinedFilters.js' */
+/** @import { PickerAction } from '../../lib/pickerSelection.js' */
+/** @import { Choice, ChoiceEntry } from '../../lib/selection.js' */
+/** @import { AppState } from '../../model/appModel.js' */
+
+/** @param {number} count */
 function countDatabases(count) {
   return count === 1 ? '1 database' : `${count} databases`;
 }
@@ -33,20 +40,20 @@ function countDatabases(count) {
  * @typedef {object} DatabasePickerModalProps
  * @property {string} label
  * @property {string} title
- * @property {any[]} entries
- * @property {string} [status]
+ * @property {ChoiceEntry[]} entries
+ * @property {AppState['runtimeCatalog']['status']} [status]
  * @property {string} [error]
- * @property {{ id: string, label: string, placeholder: string }} search
+ * @property {Choice['search']} search
  * @property {string[]} initialSelectedKeys
  * @property {string[]} preferredKeys
- * @property {any[]} presets
- * @property {any[]} loadedDatabases
+ * @property {{ label: string, keys: string[] }[]} presets
+ * @property {SessionDatabase[]} loadedDatabases
  * @property {string} listLabel
  * @property {string} emptyMessage
- * @property {import('react').ReactNode} [intro]
+ * @property {ReactNode} [intro]
  * @property {() => void} onClose
- * @property {(entries: any[]) => void} onOpen
- * @property {(entries: any[]) => void} onCompare compares the two databases of a db_id conflict
+ * @property {(entries: ChoiceEntry[]) => void} onOpen
+ * @property {(entries: ChoiceEntry[]) => void} onCompare compares the two databases of a db_id conflict
  */
 const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ function DatabasePickerModal({
   label,
@@ -71,8 +78,8 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   const [selection, setSelection] = useState(() => startPickerSelection(initialSelectedKeys));
   const [selectionStart, setSelectionStart] = useState(initialSelectedKeys);
   // While reviewing the selection: the keys selected when the review started.
-  const [reviewKeys, setReviewKeys] = useState(null);
-  const listRef = useRef(null);
+  const [reviewKeys, setReviewKeys] = useState(/** @type {Set<string> | null} */ (null));
+  const listRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const { selectedKeys, conflict } = selection;
   const ready = status === 'ready';
 
@@ -83,6 +90,7 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
     setReviewKeys(null);
   }
 
+  /** @param {PickerAction} action */
   function dispatch(action) {
     setSelection((current) => reducePickerSelection(current, action, { entries, preferredKeys }));
   }
@@ -92,7 +100,7 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
       return undefined;
     }
 
-    // Escape cancels only the conflict question, not the picker behind it.
+    /** Escape cancels only the conflict question, not the picker behind it. @param {KeyboardEvent} event */
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -119,13 +127,20 @@ const DatabasePickerModal = memo(/** @param {DatabasePickerModalProps} props */ 
   const loadedKeys = useMemo(() => findLoadedKeys(entries, loadedDatabases), [entries, loadedDatabases]);
   const hasApproximateDbIds = useMemo(() => entries.some((entry) => entry.dbIdApproximate), [entries]);
 
-  // Lists only the selected databases (or all of them again), from the top of the list.
+  /**
+   * Lists only the selected databases (or all of them again), from the top of the list.
+   * @param {Set<string> | null} keys
+   */
   function review(keys) {
     setReviewKeys(keys);
     listRef.current?.scrollTo({ top: 0 });
   }
 
-  // Closes the picker, then opens what was chosen, or compares the two of a conflict.
+  /**
+   * Closes the picker, then opens what was chosen, or compares the two of a conflict.
+   * @param {ChoiceEntry[]} entriesToOpen
+   * @param {(entries: ChoiceEntry[]) => void} open
+   */
   function leaveWith(entriesToOpen, open) {
     flushSync(() => {
       onClose();

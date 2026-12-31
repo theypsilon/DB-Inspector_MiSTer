@@ -2,6 +2,8 @@ import { formatFilterPromptValue } from '../../lib/filterDefaults.js';
 import { describePickerEntry } from '../../lib/pickerSelection.js';
 import { updateTooltipPlacement } from '../../lib/utils.js';
 
+/** @import { ChoiceEntry } from '../../lib/selection.js' */
+
 const APPROXIMATE_DB_ID_TOOLTIP =
   'The real database ID will be determined when the database is opened.';
 
@@ -23,7 +25,7 @@ export function ApproximateDbIdLabel() {
 /**
  * A database to choose from the catalog, a list or uploaded files: its db_id, its title, where it comes
  * from, and the filter its list gives it. `disabled` while it cannot be chosen.
- * @param {{ entry: any, selected: boolean, loaded?: boolean, disabled?: boolean, onToggle: () => void }} props
+ * @param {{ entry: ChoiceEntry, selected: boolean, loaded?: boolean, disabled?: boolean, onToggle: () => void }} props
  */
 function DatabaseOption({ entry, selected, loaded = false, disabled = false, onToggle }) {
   return (

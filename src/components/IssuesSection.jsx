@@ -2,10 +2,12 @@ import CollapsibleSection from './ui/CollapsibleSection.jsx';
 import DiffMark from './ui/DiffMark.jsx';
 import EmptyState from './ui/EmptyState.jsx';
 
+/** @import { Issue } from '../lib/database.js' */
+
 /**
  * The issues of the loaded databases, each with its database when several are combined, or with the
  * mark of the compared ones that have it when not all of them do.
- * @param {{ issues: any[], emptyMessage?: string }} props
+ * @param {{ issues: Issue[], emptyMessage?: string }} props
  */
 function IssuesSection({
   issues,

@@ -1,16 +1,18 @@
 import SectionAnchor from './SectionAnchor.jsx';
 
+/** @import { ReactNode } from 'react' */
+
 /**
  * @param {{
- *   label: import('react').ReactNode,
- *   title: import('react').ReactNode,
+ *   label: ReactNode,
+ *   title: ReactNode,
  *   defaultOpen?: boolean,
- *   actions?: import('react').ReactNode,
- *   children?: import('react').ReactNode,
+ *   actions?: ReactNode,
+ *   children?: ReactNode,
  *   className?: string,
  *   open?: boolean,
  *   onToggle?: (open: boolean) => void,
- *   summaryAside?: import('react').ReactNode,
+ *   summaryAside?: ReactNode,
  *   anchor?: string,
  * }} props
  */

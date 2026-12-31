@@ -1,11 +1,12 @@
 import { useCallback, useState, useEffect } from 'react';
 import { readPageScroll } from '../lib/pageScroll.js';
 
+/** @typedef {{ scrollY: number, height: number, layoutVersion: number }} Viewport */
+
 // Where the page is scrolled to, also while a dialog holds it, and the window's height, as the page draws
 // each frame, and a function that reads them right away: for a change that scrolls the page and has to
-// draw it there. `expected` is where it will be once this has rendered for the first time, when it is not
-// where it is now.
-/** @param {{ scrollY: number, height: number, layoutVersion: number }} [expected] */
+// draw it there.
+/** @param {Viewport} [expected] Where it will be once this has rendered for the first time, when it is not where it is now. */
 function useWindowViewport(expected) {
   const [viewport, setViewport] = useState(
     () =>
@@ -26,6 +27,7 @@ function useWindowViewport(expected) {
     }
 
     let frameId = 0;
+    /** @type {ResizeObserver | null} */
     let resizeObserver = null;
     let pendingForce = false;
 

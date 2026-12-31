@@ -1,5 +1,6 @@
 import { activateSectionAnchor } from '../../lib/interactions.js';
 
+/** @param {{ anchor: string }} props */
 function SectionAnchor({ anchor }) {
   return (
     <button
@@ -10,7 +11,7 @@ function SectionAnchor({ anchor }) {
         event.stopPropagation();
         activateSectionAnchor({
           anchor,
-          section: event.currentTarget.closest('.panel, .overview-panel'),
+          section: /** @type {HTMLElement | null} */ (event.currentTarget.closest('.panel, .overview-panel')),
         });
       }}
     >

@@ -9,13 +9,19 @@ import { buildTreeDepthStyle, buildTreeGuideStyle } from '../../lib/treeLayout.j
 import { getRowBadge } from '../../lib/treeIndex.js';
 import { updateTooltipPlacement } from '../../lib/utils.js';
 
+/** @import { CSSProperties, MouseEvent, Ref } from 'react' */
+/** @import { EntryComparison, ShownNode } from '../../lib/compare.js' */
+/** @import { DownloadError } from '../../lib/downloads.js' */
+/** @import { EntryRow } from '../../lib/treeIndex.js' */
+
+/** @type {readonly never[]} */
 const NO_FIELDS = [];
 
-// One tree row (archive, folder or file). TreeSection renders it through VirtualTreeEntryRow,
-// which supplies `containerRef` and `virtualStyle` to position and measure it.
 /**
+ * One tree row (archive, folder or file). TreeSection renders it through VirtualTreeEntryRow,
+ * which supplies `containerRef` and `virtualStyle` to position and measure it.
  * @typedef {object} TreeEntryRowProps
- * @property {any} row the row (see treeIndex.js)
+ * @property {EntryRow} row
  * @property {boolean} collapsed
  * @property {boolean} detailsVisible
  * @property {boolean} [tagsExpanded] all its tags shown, as the user asked
@@ -31,10 +37,10 @@ const NO_FIELDS = [];
  * @property {(rowId: string) => void} [onToggleTags]
  * @property {(rowId: string, state: { collapsed: boolean, detailsVisible: boolean }) => void} onSetRowState
  * @property {(rowId: string) => void} onAnchorRow
- * @property {(error: any) => void} [onDownloadError]
+ * @property {(error: DownloadError) => void} [onDownloadError]
  * @property {(image: { name: string, url: string }) => void} [onViewImage] shows an image's VIEW
- * @property {import('react').Ref<HTMLDivElement>} [containerRef]
- * @property {import('react').CSSProperties} [virtualStyle]
+ * @property {Ref<HTMLDivElement>} [containerRef]
+ * @property {CSSProperties} [virtualStyle]
  */
 const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeEntryRow({
   row,
@@ -126,7 +132,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
 
   // On a phone a tap on the row shows or hides its details, as its details button does elsewhere: not
   // a tap on a control, in its details or issues, or one that ends a selection of its text.
-  /** @param {import('react').MouseEvent<HTMLDivElement>} event */
+  /** @param {MouseEvent<HTMLDivElement>} event */
   const handleCardClick = (event) => {
     const target = /** @type {Element} */ (event.target);
     const selection = window.getSelection();
@@ -140,8 +146,8 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
   };
 
   const handleDownload = () => {
-    triggerFileDownload(downloadUrl, row.node.name).catch((error) => {
-      onDownloadError?.({ url: downloadUrl, ...(error && typeof error === 'object' ? error : {}) });
+    triggerFileDownload(/** @type {string} */ (downloadUrl), /** @type {ShownNode} */ (row.node).name).catch((/** @type {unknown} */ error) => {
+      onDownloadError?.({ url: /** @type {string} */ (downloadUrl), ...(error && typeof error === 'object' ? error : {}) });
     });
   };
 
@@ -203,7 +209,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
                   heading.classList.add('tooltip-hidden');
                   return;
                 }
-                const titleRow = h3.closest('.tree-title-row');
+                const titleRow = /** @type {HTMLElement} */ (h3.closest('.tree-title-row'));
                 const nameTruncated = h3.scrollWidth > h3.clientWidth;
                 const idCode = titleRow.querySelector('.tree-identifier-inline code');
                 const pathTruncated = idCode ? idCode.scrollWidth > idCode.clientWidth : false;
@@ -239,7 +245,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
                       <button
                         type="button"
                         className="inline-action-button open-button"
-                        onClick={() => onViewImage?.({ name: row.node.name, url: viewUrl })}
+                        onClick={() => onViewImage?.({ name: /** @type {ShownNode} */ (row.node).name, url: viewUrl })}
                       >
                         VIEW
                       </button>
@@ -280,7 +286,7 @@ const TreeEntryRow = memo(/** @param {TreeEntryRowProps} props */ function TreeE
           </div>
           {!bodyCollapsed && !tagsHidden ? (
             <PrimaryFieldRow
-              fields={onlyTagDifferences ? comparison.tagDifferences : primaryFields}
+              fields={onlyTagDifferences ? /** @type {EntryComparison} */ (comparison).tagDifferences : primaryFields}
               tagView={tagView}
               tagsShown={onlyTagDifferences ? Infinity : tagsShown}
               onToggleTags={() => onToggleTags?.(row.id)}

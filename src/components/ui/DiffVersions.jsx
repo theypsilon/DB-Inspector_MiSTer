@@ -2,11 +2,13 @@ import DiffMark from './DiffMark.jsx';
 import FieldValue from './FieldValue.jsx';
 import { markChangedParts } from '../../lib/compare.js';
 
+/** @import { DifferingField } from '../../lib/compare.js' */
+
 /**
  * The versions of a field that is not the same in every compared database, a line each, as a diff
  * shows a changed line: the databases' mark, then the value on their color, with the part that
  * changed standing out. A minor difference, which does not make its entry differ, has no colors.
- * @param {{ field: import('../../lib/compare.js').DifferingField }} props
+ * @param {{ field: DifferingField }} props
  */
 function DiffVersions({ field }) {
   return (

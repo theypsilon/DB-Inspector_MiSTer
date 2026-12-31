@@ -1,5 +1,9 @@
 import { HASH_LABEL, formatBytes } from './database.js';
 
+/** @import { ActiveFilter, DatabaseSource, EntryCounts, StorageSummary, TextField } from './database.js' */
+/** @import { CombinedView } from './combine.js' */
+/** @import { Comparison } from './compare.js' */
+
 export const FILTER_INPUT_DEBOUNCE_MS = 600;
 export const DEFAULT_CLUSTER_SIZE_BYTES = 128 * 1024;
 // The hint next to the cluster size.
@@ -20,6 +24,7 @@ export const isTouchDevice = typeof window !== 'undefined' && (window.matchMedia
 
 const TOOLTIP_FLIP_THRESHOLD_PX = 80;
 
+/** @param {ActiveFilter | null | undefined} activeFilter */
 export function buildFilterSummaryCopy(activeFilter) {
   if (!activeFilter) {
     return 'Showing the full database.';
@@ -37,6 +42,7 @@ export function buildFilterSummaryCopy(activeFilter) {
   return `Showing ${files} files, ${folders} folders, and ${archives} archives for this filter.`;
 }
 
+/** @param {StorageSummary | null} storageSummary */
 export function buildRawByteHoverCopy(storageSummary) {
   if (!storageSummary) {
     return '';
@@ -51,6 +57,7 @@ export function buildRawByteHoverCopy(storageSummary) {
   return `Raw file sizes: ${formatBytes(storageSummary.rawBytes)}\n${storageSummary.rawBytes.toLocaleString()} bytes${suffix}`;
 }
 
+/** @param {{ dataTransfer: DataTransfer | null }} event */
 export function isFileDragEvent(event) {
   const types = Array.from(event.dataTransfer?.types ?? []);
   return types.includes('Files');
@@ -67,6 +74,7 @@ export function isFileDragEvent(event) {
  * @returns {Promise<PromiseSettledResult<R>[]>}
  */
 export async function settleWithConcurrency(items, limit, task, onSettled = () => {}) {
+  /** @type {PromiseSettledResult<R>[]} */
   const results = new Array(items.length);
   let nextIndex = 0;
   let settledCount = 0;
@@ -89,7 +97,11 @@ export async function settleWithConcurrency(items, limit, task, onSettled = () =
   return results;
 }
 
-// Runs `callback` once the page has drawn, or `delay` milliseconds after it has.
+/**
+ * Runs `callback` once the page has drawn, or `delay` milliseconds after it has.
+ * @param {() => void} callback
+ * @param {number} [delay]
+ */
 export function runAfterNextPaint(callback, delay = 0) {
   window.requestAnimationFrame(() => {
     window.setTimeout(() => {
@@ -98,6 +110,7 @@ export function runAfterNextPaint(callback, delay = 0) {
   });
 }
 
+/** @param {Pick<DatabaseSource, 'requestedUrl' | 'sourceLabel'>} source */
 export function extractGitHubRepo(source) {
   const url = source.requestedUrl || source.sourceLabel;
   if (!url) return null;
@@ -108,19 +121,29 @@ export function extractGitHubRepo(source) {
   return null;
 }
 
-// Tooltips open above their anchor, and below it when the anchor is near the top of the viewport.
+/**
+ * Tooltips open above their anchor, and below it when the anchor is near the top of the viewport.
+ * @param {Element} element
+ * @param {{ top: number }} [rect]
+ */
 export function updateTooltipPlacement(element, rect = element.getBoundingClientRect()) {
   element.classList.toggle('tooltip-below', rect.top < TOOLTIP_FLIP_THRESHOLD_PX);
 }
 
-// Ranges for every occurrence of `query` (already lowercased) in the text under `root`, for
-// CSS custom highlights. `firstMatchPerNode` keeps only the first occurrence in each text node.
+/**
+ * Ranges for every occurrence of `query` (already lowercased) in the text under `root`, for
+ * CSS custom highlights. `firstMatchPerNode` keeps only the first occurrence in each text node.
+ * @param {Node} root
+ * @param {string} query
+ * @param {{ firstMatchPerNode?: boolean }} [options]
+ */
 export function collectTextMatchRanges(root, query, { firstMatchPerNode = false } = {}) {
+  /** @type {Range[]} */
   const ranges = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let textNode = walker.nextNode();
   while (textNode) {
-    const text = textNode.textContent.toLowerCase();
+    const text = /** @type {string} */ (textNode.textContent).toLowerCase();
     let position = 0;
     while (position < text.length) {
       const index = text.indexOf(query, position);
@@ -137,6 +160,7 @@ export function collectTextMatchRanges(root, query, { firstMatchPerNode = false 
   return ranges;
 }
 
+/** @param {Pick<CombinedView, 'resultCounts' | 'isFiltering' | 'databases'>} view */
 export function buildCombinedFilterSummaryCopy({ resultCounts, isFiltering, databases }) {
   const { files, folders, archives } = resultCounts;
   if (isFiltering) {
@@ -146,7 +170,10 @@ export function buildCombinedFilterSummaryCopy({ resultCounts, isFiltering, data
   return `Showing all ${databases.length} databases: ${files} files, ${folders} folders, ${archives} archives.`;
 }
 
-// The same for compared databases, which share one FILTER.
+/**
+ * The same for compared databases, which share one FILTER.
+ * @param {Pick<Comparison, 'summary' | 'isFiltering' | 'hasFilterError'>} comparison
+ */
 export function buildComparisonSummaryCopy({ summary, isFiltering, hasFilterError }) {
   if (hasFilterError) {
     return 'The current filter is invalid, so the full databases are compared.';
@@ -162,7 +189,7 @@ export function buildComparisonSummaryCopy({ summary, isFiltering, hasFilterErro
   return `Comparing the full databases: ${files} files, ${folders} folders, ${archives} archives.`;
 }
 
-// What a database's card says it holds.
+/** What a database's card says it holds. @param {EntryCounts} counts */
 export function formatCounts(counts) {
   return (
     `${counts.files.toLocaleString()} files, ` +
@@ -181,7 +208,10 @@ export function nameLinux(linux) {
 /** @typedef {{ version: string | null, hash: string | null, size: number | null, url: string | null }} Linux */
 
 // The Linux a database installs, in one short field, and none for a database without one.
-/** @param {Linux | null} linux */
+/**
+ * @param {Linux | null} linux
+ * @returns {TextField[]}
+ */
 export function linuxFields(linux) {
   if (!linux) {
     return [];
@@ -192,7 +222,10 @@ export function linuxFields(linux) {
 }
 
 // The file it comes in, too long for the page to say it unless Detailed is on.
-/** @param {Linux} linux */
+/**
+ * @param {Linux} linux
+ * @returns {TextField[]}
+ */
 export function linuxFileFields({ hash, url }) {
   return [
     { label: HASH_LABEL, value: hash ?? 'Missing', kind: hash ? 'code' : undefined },
@@ -202,10 +235,13 @@ export function linuxFileFields({ hash, url }) {
 
 // The line that says a source was not read from its own URL: through the release mirror, or from the
 // database read in its place. Nothing for the others.
-/** @param {{ readThrough?: string | null, standInUrl?: string | null, requestedUrl?: string } | null | undefined} source */
+/**
+ * @param {Pick<DatabaseSource, 'readThrough' | 'standInUrl' | 'requestedUrl'> | null | undefined} source
+ * @returns {TextField[]}
+ */
 export function readThroughFields(source) {
   if (source?.standInUrl) {
-    const { hostname } = new URL(source.requestedUrl);
+    const { hostname } = new URL(/** @type {string} */ (source.requestedUrl));
     return [{ label: 'Read from', value: `${source.standInUrl}, since ${hostname} does not let websites read its database` }];
   }
 

@@ -1,20 +1,74 @@
 import { buildTreeFromRecords } from './database.js';
 import { nameLinux } from './utils.js';
 
-// Combines the filtered views of several databases into one view. Their files, folders and
-// archives are shown side by side, except for collisions: paths that more than one database would
-// install, compared ignoring letter case, including archive summary files and files that another
-// database needs as a folder. Collided files are listed on their own, with every version, instead
-// of in the other sections.
-//
-// `entries` is [{ dbId, view }] in load order, where `view` is the database's inspection after its
-// own filter (see applyInspectionFilter).
+/** @import { ArchiveView, EntryCounts, EntryRecord, FileRecord, FilteredInspection, Inspection, Issue, SizedRecord, StoredFiles, Tree, TreeNode } from './database.js' */
+/** @import { AppliedFilter } from './combinedFilters.js' */
+/** @import { Linux } from './utils.js' */
+
+/**
+ * A database to combine: its inspection after its own filter, and which filter that is.
+ * @typedef {AppliedFilter & { view: FilteredInspection }} CombinedDatabase
+ */
+
+/**
+ * A file that a database installs.
+ * @typedef {{ dbId: string, origin: 'files' | 'archive', archiveId: string | null, record: FileRecord }} FileVersion
+ */
+/**
+ * A folder that a database needs where others install a file.
+ * @typedef {{ dbId: string, origin: 'folder', archiveId: null, record: null }} FolderVersion
+ */
+
+/**
+ * A path that more than one database claims.
+ * @typedef {object} Collision
+ * @property {string} key The path, in lowercase.
+ * @property {string} path
+ * @property {boolean} identical Whether every database installs the same file there.
+ * @property {string[]} dbIds
+ * @property {(FileVersion | FolderVersion)[]} versions
+ */
+
+/**
+ * Several databases as one view.
+ * @typedef {object} CombinedView
+ * @property {CombinedDatabase[]} databases
+ * @property {EntryRecord[]} filesystemRecords
+ * @property {Tree} filesystemTree
+ * @property {ArchiveView[]} archiveViews
+ * @property {Collision[]} collisions
+ * @property {Issue[]} issues
+ * @property {EntryCounts} resultCounts
+ * @property {boolean} isFiltering
+ * @property {StoredFiles} storageView
+ */
+
+/**
+ * Combines the filtered views of several databases into one view. Their files, folders and
+ * archives are shown side by side, except for collisions: paths that more than one database would
+ * install, compared ignoring letter case, including archive summary files and files that another
+ * database needs as a folder. Collided files are listed on their own, with every version, instead
+ * of in the other sections.
+ *
+ * `entries` is [{ dbId, view }] in load order, where `view` is the database's inspection after its
+ * own filter (see applyInspectionFilter).
+ * @param {CombinedDatabase[]} entries
+ * @returns {CombinedView}
+ */
 export function combineDatabaseViews(entries) {
+  /** @type {Map<string, FileVersion[]>} */
   const fileVersionsByKey = new Map();
+  /** @type {Map<string, Set<string>>} */
   const folderKeysByDbId = new Map();
 
   for (const { dbId, view } of entries) {
+    /** @type {Set<string>} */
     const folderKeys = new Set();
+    /**
+     * @param {FileRecord} record
+     * @param {FileVersion['origin']} origin
+     * @param {ArchiveView | null} [archive]
+     */
     const addFile = (record, origin, archive = null) => {
       const key = pathKey(record.path);
       const versions = fileVersionsByKey.get(key) ?? [];
@@ -46,13 +100,15 @@ export function combineDatabaseViews(entries) {
     folderKeysByDbId.set(dbId, folderKeys);
   }
 
+  /** @type {Collision[]} */
   const collisions = [];
+  /** @type {Set<EntryRecord>} */
   const collidedRecords = new Set();
   for (const [key, fileVersions] of fileVersionsByKey) {
     const fileDbIds = new Set(fileVersions.map((version) => version.dbId));
     const folderVersions = entries
-      .filter(({ dbId }) => !fileDbIds.has(dbId) && folderKeysByDbId.get(dbId).has(key))
-      .map(({ dbId }) => ({ dbId, origin: 'folder', archiveId: null, record: null }));
+      .filter(({ dbId }) => !fileDbIds.has(dbId) && /** @type {Set<string>} */ (folderKeysByDbId.get(dbId)).has(key))
+      .map(/** @returns {FolderVersion} */ ({ dbId }) => ({ dbId, origin: 'folder', archiveId: null, record: null }));
     if (fileDbIds.size < 2 && !folderVersions.length) {
       continue;
     }
@@ -126,11 +182,17 @@ export function combineDatabaseViews(entries) {
  * combined view. A path is collided when more than one database has a file there, or another
  * database needs a folder there; which databases need a folder at a path is looked up once, rather
  * than in every database for every file.
- * @param {{ dbId: string, view: any }[]} entries
+ * @param {{ dbId: string, view: Pick<Inspection, 'filesystemRecords' | 'archiveViews'> }[]} entries
  */
 export function countCombinedFiles(entries) {
+  /** @type {Map<string, { versions: number, dbIds: Set<string> }>} */
   const files = new Map();
+  /** @type {Map<string, Set<string>>} */
   const folderDbIds = new Map();
+  /**
+   * @param {string} key
+   * @param {string} dbId
+   */
   const addFolder = (key, dbId) => {
     const owners = folderDbIds.get(key);
     if (owners) {
@@ -141,6 +203,7 @@ export function countCombinedFiles(entries) {
   };
 
   for (const { dbId, view } of entries) {
+    /** @param {EntryRecord} record */
     const addRecord = (record) => {
       const key = pathKey(record.path);
       if (record.kind !== 'file') {
@@ -174,23 +237,31 @@ export function countCombinedFiles(entries) {
   return count;
 }
 
+/** @param {string} path */
 function pathKey(path) {
   return trimTrailingSlash(String(path)).toLowerCase();
 }
 
+/** @param {string} key */
 function parentKeys(key) {
   const segments = key.split('/');
   return segments.slice(1).map((_, index) => segments.slice(0, index + 1).join('/'));
 }
 
+/** @param {string} path */
 function trimTrailingSlash(path) {
   return path.endsWith('/') ? path.slice(0, -1) : path;
 }
 
+/**
+ * @param {CombinedDatabase[]} entries
+ * @param {string} dbId
+ */
 function dbOrder(entries, dbId) {
   return entries.findIndex((entry) => entry.dbId === dbId);
 }
 
+/** @param {FileVersion[]} fileVersions */
 function areIdenticalFiles(fileVersions) {
   const [first] = fileVersions;
   return fileVersions.every(
@@ -202,8 +273,13 @@ function areIdenticalFiles(fileVersions) {
   );
 }
 
-// Archive summary record ids start with `archive:<archiveId>:`; combined views scope them by
-// database, as `archive[<dbId>]:<archiveId>:`, since archive ids are only unique per database.
+/**
+ * Archive summary record ids start with `archive:<archiveId>:`; combined views scope them by
+ * database, as `archive[<dbId>]:<archiveId>:`, since archive ids are only unique per database.
+ * @param {string} recordId
+ * @param {string} archiveId
+ * @param {string} dbId
+ */
 function scopeArchiveRecordId(recordId, archiveId, dbId) {
   const prefix = `archive:${archiveId}:`;
   return recordId.startsWith(prefix)
@@ -211,6 +287,10 @@ function scopeArchiveRecordId(recordId, archiveId, dbId) {
     : `archive[${dbId}]:${recordId}`;
 }
 
+/**
+ * @param {Collision[]} collisions
+ * @returns {Issue}
+ */
 function buildCollisionIssue(collisions) {
   const dbIds = [...new Set(collisions.flatMap((collision) => collision.dbIds))];
   const identicalCount = collisions.filter((collision) => collision.identical).length;
@@ -226,15 +306,25 @@ function buildCollisionIssue(collisions) {
   };
 }
 
-// Downloader updates Linux from a single database: of those that install one, the first in
-// downloader.ini. The version says which each installs, with its hash when another database has a
-// different one of that version.
+/**
+ * Downloader updates Linux from a single database: of those that install one, the first in
+ * downloader.ini. The version says which each installs, with its hash when another database has a
+ * different one of that version.
+ * @param {CombinedDatabase[]} entries
+ * @returns {Issue[]}
+ */
 function buildLinuxIssues(entries) {
-  const installing = entries.filter(({ view }) => view.overview.linux).map(({ dbId, view }) => ({ dbId, linux: view.overview.linux }));
+  const installing = entries
+    .filter(({ view }) => view.overview.linux)
+    .map(({ dbId, view }) => ({ dbId, linux: /** @type {Linux} */ (view.overview.linux) }));
   if (installing.length < 2) {
     return [];
   }
 
+  /**
+   * @param {Linux} left
+   * @param {Linux} right
+   */
   const isSame = (left, right) => nameLinux(left).toLowerCase() === nameLinux(right).toLowerCase();
   const names = installing.map(({ dbId, linux }) => {
     const needsHash = installing.some((other) => other.linux.version === linux.version && !isSame(other.linux, linux));
@@ -252,10 +342,14 @@ function buildLinuxIssues(entries) {
   ];
 }
 
+/**
+ * @param {Collision} collision
+ * @returns {SizedRecord}
+ */
 function buildCollisionSizeRecord(collision) {
   const sizes = collision.versions
     .map((version) => version.record?.sizeBytes)
-    .filter((size) => Number.isFinite(size));
+    .filter(/** @returns {size is number} */ (size) => Number.isFinite(size));
   return {
     kind: 'file',
     path: collision.path,
@@ -263,6 +357,12 @@ function buildCollisionSizeRecord(collision) {
   };
 }
 
+/**
+ * @param {EntryRecord[]} filesystemRecords
+ * @param {ArchiveView[]} archiveViews
+ * @param {Collision[]} collisions
+ * @returns {EntryCounts}
+ */
 function countCombinedRecords(filesystemRecords, archiveViews, collisions) {
   const summaryRecords = archiveViews.flatMap((archive) => archive.summaryRecords);
   const folderKeys = new Set(
@@ -279,8 +379,12 @@ function countCombinedRecords(filesystemRecords, archiveViews, collisions) {
   };
 }
 
-// The collided paths as tree nodes: one per path, with a child per version (each database's file,
-// or the folder a database needs at that path).
+/**
+ * The collided paths as tree nodes: one per path, with a child per version (each database's file,
+ * or the folder a database needs at that path).
+ * @param {Collision[]} collisions
+ * @returns {Tree}
+ */
 export function buildCollisionTree(collisions) {
   return {
     id: 'collision:root',
@@ -306,6 +410,12 @@ export function buildCollisionTree(collisions) {
   };
 }
 
+/**
+ * @param {Collision} collision
+ * @param {Collision['versions'][number]} version
+ * @param {number} index
+ * @returns {TreeNode}
+ */
 function buildCollisionVersionNode(collision, version, index) {
   const id = `collision-version:${index}:${collision.key}`;
   if (version.origin === 'folder') {
@@ -343,6 +453,7 @@ function buildCollisionVersionNode(collision, version, index) {
   };
 }
 
+/** @param {string} path */
 function leafName(path) {
-  return path.split('/').pop();
+  return /** @type {string} */ (path.split('/').pop());
 }

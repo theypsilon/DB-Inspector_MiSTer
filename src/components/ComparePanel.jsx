@@ -5,14 +5,18 @@ import { COMPARABLE_COUNT_IN_WORDS } from '../lib/compare.js';
 import { describeCompareStatus } from '../lib/compareChooser.js';
 import { buildLinkUrl } from '../lib/urlState.js';
 
+/** @import { AppModel } from '../model/appModel.js' */
+/** @import { CompareState } from '../model/compareTool.js' */
+/** @import { CompareCatalog } from './CompareChooser.jsx' */
+
 /**
  * Compare, while its databases are being chosen: the chooser, with what is missing and the button that
  * compares them, which narrow screens keep in a bar at their bottom. The whole panel takes drops. The
  * page's link names the databases chosen from a URL, to share them, or to come back.
  * @param {{
- *   compare: import('../model/compareTool.js').CompareState,
- *   catalog: import('./CompareChooser.jsx').CompareCatalog,
- *   actions: ReturnType<typeof import('../model/appModel.js').createAppModel>['compare'],
+ *   compare: CompareState,
+ *   catalog: CompareCatalog,
+ *   actions: AppModel['compare'],
  * }} props
  */
 function ComparePanel({ compare, catalog, actions }) {

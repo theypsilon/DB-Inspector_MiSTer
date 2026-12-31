@@ -1,15 +1,17 @@
-// `className` adds a class to the panel, for dialogs laid out differently, and `overlayProps` go on
-// what covers the page behind it (the handlers of a dialog that takes drops).
+/** @import { HTMLAttributes, ReactNode } from 'react' */
+
 /**
+ * `className` adds a class to the panel, for dialogs laid out differently, and `overlayProps` go on
+ * what covers the page behind it (the handlers of a dialog that takes drops).
  * @param {{
  *   label: string,
  *   title: string,
  *   onClose: () => void,
- *   footer?: import('react').ReactNode,
- *   headerActions?: import('react').ReactNode,
+ *   footer?: ReactNode,
+ *   headerActions?: ReactNode,
  *   className?: string,
- *   overlayProps?: import('react').HTMLAttributes<HTMLDivElement>,
- *   children?: import('react').ReactNode,
+ *   overlayProps?: HTMLAttributes<HTMLDivElement>,
+ *   children?: ReactNode,
  * }} props
  */
 export default function ModalFrame({ label, title, onClose, footer, headerActions, className, overlayProps, children }) {

@@ -4,13 +4,17 @@ import CompareChooser, { focusCompareSearch } from '../CompareChooser.jsx';
 import useFileDropzone from '../../hooks/useFileDropzone.js';
 import { describeCompareStatus } from '../../lib/compareChooser.js';
 
+/** @import { AppModel } from '../../model/appModel.js' */
+/** @import { CompareState } from '../../model/compareTool.js' */
+/** @import { CompareCatalog } from '../CompareChooser.jsx' */
+
 /**
  * The chooser over a comparison, with the compared databases in the first places, to add others or take
  * some out. Files can be dropped anywhere on it.
  * @param {{
- *   compare: import('../../model/compareTool.js').CompareState,
- *   catalog: import('../CompareChooser.jsx').CompareCatalog,
- *   actions: ReturnType<typeof import('../../model/appModel.js').createAppModel>['compare'],
+ *   compare: CompareState,
+ *   catalog: CompareCatalog,
+ *   actions: AppModel['compare'],
  * }} props
  */
 function AddComparedModal({ compare, catalog, actions }) {

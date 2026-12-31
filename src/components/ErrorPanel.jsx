@@ -1,7 +1,10 @@
 import { findGitHubReleaseDownloads } from '../lib/database.js';
 
-// What went wrong opening a source. The page cannot read the GitHub release downloads the message
-// names, so each gets a link to download it, for the user to drag into Upload.
+/**
+ * What went wrong opening a source. The page cannot read the GitHub release downloads the message
+ * names, so each gets a link to download it, for the user to drag into Upload.
+ * @param {{ message: string }} props
+ */
 function ErrorPanel({ message }) {
   const downloads = findGitHubReleaseDownloads(message);
   return (

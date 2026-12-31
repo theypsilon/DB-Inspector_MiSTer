@@ -1,6 +1,11 @@
 import { memo, useState } from 'react';
 import ModalFrame from './ModalFrame.jsx';
 
+/** @import { LoadedConflict } from '../../lib/combinedFilters.js' */
+/** @import { Inspection } from '../../lib/database.js' */
+/** @import { Answers } from '../../model/appModel.js' */
+
+/** @param {Inspection} inspection */
 function describeSource({ source }) {
   return source.sourceKind === 'url' ? source.sourceLabel : `Uploaded: ${source.sourceLabel}`;
 }
@@ -11,7 +16,7 @@ function describeSource({ source }) {
 // loaded one, as two versions of a database are. `conflicts` come from findLoadedDbIdConflicts;
 // `onAnswer` gets the db_ids to replace, null to cancel, or 'compare'.
 const ReplaceLoadedModal = memo(
-  /** @param {{ conflicts: any[], onAnswer: (answer: Set<string> | 'compare' | null) => void }} props */
+  /** @param {{ conflicts: LoadedConflict[], onAnswer: (answer: Answers['replaceLoaded']) => void }} props */
   function ReplaceLoadedModal({ conflicts, onAnswer }) {
   const [replaceDbIds, setReplaceDbIds] = useState(() => new Set(conflicts.map(({ dbId }) => dbId)));
 
@@ -92,6 +97,10 @@ const ReplaceLoadedModal = memo(
     );
   }
 
+  /**
+   * @param {string} dbId
+   * @param {boolean} replace
+   */
   function toggle(dbId, replace) {
     const next = new Set(replaceDbIds);
     if (replace) {

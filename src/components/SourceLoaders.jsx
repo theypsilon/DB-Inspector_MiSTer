@@ -2,10 +2,34 @@ import { useLayoutEffect, useRef } from 'react';
 import StagedUploads from './StagedUploads.jsx';
 import { UPLOAD_ACCEPT, takeChosenFiles } from '../lib/uploads.js';
 
-// The three ways to open a database: upload, fetch by URL, and the catalog. Each card has the same
-// layout: its heading, a short text, and its action at the bottom, ending in a full-width button.
-// Uploads take files, chosen or dropped, and whole folders, dropped, as many times as needed: they
-// wait in the card until Open opens them together.
+/** @import { RefObject, SubmitEventHandler } from 'react' */
+/** @import { Dropzone } from '../hooks/useFileDropzone.js' */
+/** @import { StagedUpload } from '../lib/uploads.js' */
+/** @import { AppState } from '../model/appModel.js' */
+
+/**
+ * The three ways to open a database: upload, fetch by URL, and the catalog. Each card has the same
+ * layout: its heading, a short text, and its action at the bottom, ending in a full-width button.
+ * Uploads take files, chosen or dropped, and whole folders, dropped, as many times as needed: they
+ * wait in the card until Open opens them together.
+ * @param {{
+ *   dropzone: Dropzone,
+ *   fileInputRef: RefObject<HTMLInputElement | null>,
+ *   onFilesChosen: (files: File[]) => void,
+ *   uploads?: StagedUpload[],
+ *   onRemoveUpload: (id: number) => void,
+ *   onClearUploads: () => void,
+ *   onOpenUploads: () => void,
+ *   databaseUrl: string,
+ *   onDatabaseUrlChange: (url: string) => void,
+ *   onFetchSubmit: SubmitEventHandler<HTMLFormElement>,
+ *   catalogReady: boolean,
+ *   catalogCount: number,
+ *   catalogStatus: AppState['runtimeCatalog']['status'],
+ *   catalogError: string,
+ *   onBrowseCatalog: () => void,
+ * }} props
+ */
 function SourceLoaders({
   dropzone,
   fileInputRef,

@@ -15,27 +15,46 @@ import { readPageScroll, scrollPage, scrollPageBy } from '../../lib/pageScroll.j
 import { isTouchDevice, runAfterNextPaint } from '../../lib/utils.js';
 import { recallTree, rememberTree } from './treeMemory.js';
 
+/** @import { RowJump } from '../../lib/rowJump.js' */
+/** @import { RowIndex } from '../../lib/treeIndex.js' */
+/** @import { TreeScreen, VirtualLayout } from '../../lib/treeLayout.js' */
+
+/**
+ * What a list shows, which its layout is made from.
+ * @typedef {object} ListedRows
+ * @property {RowIndex} index
+ * @property {string[]} visibleRowIds
+ * @property {Set<string>} collapsedIds
+ * @property {Map<string, boolean>} detailOverrides
+ * @property {boolean} detailed
+ * @property {Set<string>} expandedTagIds
+ * @property {TreeScreen} [screen] The screen the rows are laid out for.
+ */
+/** @typedef {ReturnType<typeof useMeasuredRowLayout>} MeasuredRowLayout */
+
 // Tree virtualization comes in two hooks that the section calls around useTreeNavigation:
 // useMeasuredRowLayout (the row offsets, with measured heights replacing estimates; no effects)
 // and useVirtualRowWindow (viewport tracking, the rendered row window, and row measurement).
 // Splitting them keeps the navigation effects running before the viewport and measurement
 // effects, which is the order the virtualization was tuned against.
 
-// `screen`: the screen the rows are laid out for (see TreeScreen in treeLayout.js).
+/** @param {ListedRows} rows */
 export function useMeasuredRowLayout({ index, visibleRowIds, collapsedIds, detailOverrides, detailed, expandedTagIds, screen = 'wide' }) {
-  const containerRef = useRef(null);
-  const pendingMeasuredHeightsRef = useRef(new Map());
-  const measuredHeightsRef = useRef(new Map());
+  const containerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const pendingMeasuredHeightsRef = useRef(/** @type {Map<string, number>} */ (new Map()));
+  const measuredHeightsRef = useRef(/** @type {Map<string, number>} */ (new Map()));
   const heightFlushFrameRef = useRef(0);
   const scrollIdleTimeoutRef = useRef(0);
   const scrollingRef = useRef(false);
   // A list that comes back to the page has the heights it had, so it is as tall, and its rows are where
   // they were.
-  const [measuredHeights, setMeasuredHeights] = useState(() => recallTree(index).measuredHeights ?? new Map());
+  const [measuredHeights, setMeasuredHeights] = useState(
+    /** @returns {Map<string, number>} */ () => recallTree(index).measuredHeights ?? new Map(),
+  );
   const [containerTop, setContainerTop] = useState(0);
   // The last render's layout: when only measured heights changed, the next layout updates it rather
   // than building the whole list again (see updateVirtualRowLayout).
-  const virtualLayoutRef = useRef(null);
+  const virtualLayoutRef = useRef(/** @type {VirtualLayout | null} */ (null));
   const virtualLayout = useMemo(
     () =>
       updateVirtualRowLayout(virtualLayoutRef.current, {
@@ -67,6 +86,10 @@ export function useMeasuredRowLayout({ index, visibleRowIds, collapsedIds, detai
   };
 }
 
+/**
+ * @param {ListedRows & { layout: MeasuredRowLayout, holdingJumpRef: { current: RowJump | null } }} options `holdingJumpRef`:
+ *   the jump that keeps measured heights from scrolling the page while it settles.
+ */
 export function useVirtualRowWindow({
   layout,
   index,
@@ -184,6 +207,7 @@ export function useVirtualRowWindow({
     visibleRowIds,
   ]);
 
+  /** @type {(rowId: string, height: number, options?: { immediate?: boolean }) => void} */
   const handleRowHeightChange = useCallback((rowId, height, { immediate = false } = {}) => {
     const hadMeasuredHeight = measuredHeightsRef.current.has(rowId);
     pendingMeasuredHeightsRef.current.set(rowId, height);
@@ -262,25 +286,39 @@ export function useVirtualRowWindow({
   return { viewport, refreshViewport, virtualRows, handleRowHeightChange };
 }
 
-// Scrolls towards a row that is outside the rendered window, to its offset in the list as it is now (which
-// may have opened to show the row since the jump to it was asked for). Nothing while the list does not show it.
+/**
+ * Scrolls towards a row that is outside the rendered window, to its offset in the list as it is now (which
+ * may have opened to show the row since the jump to it was asked for). Nothing while the list does not show it.
+ * @param {Pick<MeasuredRowLayout, 'containerRef' | 'containerTop' | 'virtualLayoutRef'>} layout
+ * @param {string} rowId
+ */
 export function scrollToRowOffset({ containerRef, containerTop, virtualLayoutRef }, rowId) {
-  const { offsets, rowIndexById } = virtualLayoutRef.current;
-  const offset = offsets[rowIndexById.get(rowId)];
+  const { offsets, rowIndexById } = /** @type {VirtualLayout} */ (virtualLayoutRef.current);
+  const offset = offsets[/** @type {number} */ (rowIndexById.get(rowId))];
   if (offset != null) {
     const top = containerRef.current ? Math.round(containerRef.current.getBoundingClientRect().top + readPageScroll()) : containerTop;
     scrollPage(getRowJumpScrollTop({ containerTop: top, offset, viewportHeight: window.innerHeight }));
   }
 }
 
-// Scrolls to a row that is outside the rendered window: jumps to its estimated offset, then
-// corrects the position once the row has rendered and been measured, unless `jump` (see rowJump.js)
-// has ended. Each step waits for the page to draw first: on a busy browser, time alone runs out before
-// it has drawn any row where the page went.
+/**
+ * A jump to a row that is not in the page yet.
+ * @typedef {{ rowId: string, applyRowHighlight: (rowElement: HTMLElement) => void, jump: RowJump }} UnrenderedRow
+ */
+
+/**
+ * Scrolls to a row that is outside the rendered window: jumps to its estimated offset, then
+ * corrects the position once the row has rendered and been measured, unless `jump` (see rowJump.js)
+ * has ended. Each step waits for the page to draw first: on a busy browser, time alone runs out before
+ * it has drawn any row where the page went.
+ * @param {MeasuredRowLayout} layout
+ * @param {UnrenderedRow} request
+ */
 export function scrollToMeasuredRow(layout, { rowId, applyRowHighlight, jump }) {
   jump.hold();
   scrollToRowOffset(layout, rowId);
 
+  /** @param {number} attemptsLeft */
   const correctScroll = (attemptsLeft) => {
     if (jump.ended) {
       return;

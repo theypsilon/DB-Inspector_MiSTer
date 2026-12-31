@@ -1,6 +1,17 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { findSearchMatches, matchIndexAt, nextMatchIndex, previousMatchIndex } from '../lib/search.js';
 
+/** @import { RowIndex } from '../lib/treeIndex.js' */
+
+/**
+ * @param {{
+ *   filesystemIndex: RowIndex | null,
+ *   archivesIndex: RowIndex | null,
+ *   collisionsIndex: RowIndex | null,
+ *   hasEssentialHint: boolean,
+ *   hasInspection: boolean,
+ * }} page
+ */
 function useGlobalSearch({ filesystemIndex, archivesIndex, collisionsIndex, hasEssentialHint, hasInspection }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -59,6 +70,7 @@ function useGlobalSearch({ filesystemIndex, archivesIndex, collisionsIndex, hasE
     setCurrentMatchIndex((i) => previousMatchIndex(i, matches.length));
   }, [matches.length]);
 
+  /** @type {(oneBasedIndex: number) => void} */
   const jumpToMatch = useCallback((oneBasedIndex) => {
     if (!matches.length) return;
     setToken((t) => t + 1);
@@ -75,6 +87,7 @@ function useGlobalSearch({ filesystemIndex, archivesIndex, collisionsIndex, hasE
   useEffect(() => {
     if (!hasInspection) return undefined;
 
+    /** @param {KeyboardEvent} event */
     const onKeyDown = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'f') {
         event.preventDefault();
@@ -86,7 +99,7 @@ function useGlobalSearch({ filesystemIndex, archivesIndex, collisionsIndex, hasE
       }
       // An Escape inside a menu or a list that a button opened (the theme menu, the own-filter
       // picker's search and list) closes them, not the find bar.
-      if (event.key === 'Escape' && openRef.current && !event.target?.closest?.('[role="menu"], [role="listbox"], [role="combobox"]')) {
+      if (event.key === 'Escape' && openRef.current && !/** @type {Element | null} */ (event.target)?.closest?.('[role="menu"], [role="listbox"], [role="combobox"]')) {
         closeSearchRef.current();
       }
     };

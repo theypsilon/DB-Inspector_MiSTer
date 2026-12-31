@@ -3,6 +3,9 @@ import { EntryIcon, InfoIcon } from './ExplorerIcons.jsx';
 import { explorerWindow, moveExplorerSelection, revealExplorerLine, splitNameEnd, splitTileName } from '../../lib/explorer.js';
 import { formatBytes } from '../../lib/database.js';
 
+/** @import { CSSProperties, KeyboardEvent, MouseEvent, ReactNode, RefObject } from 'react' */
+/** @import { ExplorerEntry as Entry } from '../../lib/explorer.js' */
+
 // The sizes app.css gives rows and icons (--explorer-row-height and the rest), as they are before
 // the list can read them, and where nothing lays the page out (tests).
 const DEFAULT_SIZES = { rowHeight: 40, tileWidth: 124, tileHeight: 128 };
@@ -16,18 +19,18 @@ const DEFAULT_SIZES = { rowHeight: 40, tileWidth: 124, tileHeight: 128 };
  * have, so they glide there while the details slide, rather than follow the list's width frame by
  * frame.
  * @param {{
- *   entries: import('../../lib/explorer.js').ExplorerEntry[],
+ *   entries: Entry[],
  *   folderPath: string,
  *   view: 'list' | 'icons',
  *   detailsOpen: boolean,
  *   label: string,
  *   selectedIndex: number,
- *   listboxRef: import('react').RefObject<HTMLDivElement>,
+ *   listboxRef: RefObject<HTMLDivElement | null>,
  *   onSelect: (index: number) => void,
- *   onActivate: (entry: import('../../lib/explorer.js').ExplorerEntry) => void,
- *   onClickEntry: (entry: import('../../lib/explorer.js').ExplorerEntry, event: import('react').MouseEvent) => void,
- *   onDoubleClickEntry: (entry: import('../../lib/explorer.js').ExplorerEntry) => void,
- *   onInfo: (entry: import('../../lib/explorer.js').ExplorerEntry) => void,
+ *   onActivate: (entry: Entry) => void,
+ *   onClickEntry: (entry: Entry, event: MouseEvent) => void,
+ *   onDoubleClickEntry: (entry: Entry) => void,
+ *   onInfo: (entry: Entry) => void,
  * }} props
  */
 export default function ExplorerItems({
@@ -44,7 +47,7 @@ export default function ExplorerItems({
   onDoubleClickEntry,
   onInfo,
 }) {
-  const scrollRef = useRef(null);
+  const scrollRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const [box, setBox] = useState({ width: 0, height: 0, ...DEFAULT_SIZES });
   const [scrollTop, setScrollTop] = useState(0);
   // Whether the list has been laid out at its width: the icons glide only from then on, not from
@@ -53,8 +56,8 @@ export default function ExplorerItems({
   const tileName = useTileNameLines(listboxRef, view, box.width);
 
   useLayoutEffect(() => {
-    const element = scrollRef.current;
-    const main = element.parentElement;
+    const element = /** @type {HTMLDivElement} */ (scrollRef.current);
+    const main = /** @type {HTMLElement} */ (element.parentElement);
     const measure = () => {
       const style = getComputedStyle(element);
       // The width the list will have: the dialog's, less the details beside it while they are up,
@@ -67,7 +70,7 @@ export default function ExplorerItems({
         tileWidth: readPixels(style, '--explorer-tile-width', DEFAULT_SIZES.tileWidth),
         tileHeight: readPixels(style, '--explorer-tile-height', DEFAULT_SIZES.tileHeight),
       };
-      setBox((current) => (Object.keys(next).every((key) => current[key] === next[key]) ? current : next));
+      setBox((current) => (/** @type {(keyof typeof next)[]} */ (Object.keys(next)).every((key) => current[key] === next[key]) ? current : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -91,7 +94,7 @@ export default function ExplorerItems({
 
   // Another folder, or the other view, starts at the top.
   useLayoutEffect(() => {
-    scrollRef.current.scrollTop = 0;
+    /** @type {HTMLDivElement} */ (scrollRef.current).scrollTop = 0;
     setScrollTop(0);
   }, [folderPath, view]);
 
@@ -101,7 +104,7 @@ export default function ExplorerItems({
       return;
     }
 
-    const element = scrollRef.current;
+    const element = /** @type {HTMLDivElement} */ (scrollRef.current);
     const top = revealExplorerLine({
       line: Math.floor(selectedIndex / columns),
       scrollTop: element.scrollTop,
@@ -116,6 +119,7 @@ export default function ExplorerItems({
 
   const { start, end } = explorerWindow({ scrollTop, viewportHeight: box.height, lineHeight, lineCount });
   const selectedLine = selectedIndex >= 0 ? Math.floor(selectedIndex / columns) : -1;
+  /** @param {KeyboardEvent} event */
   const handleKeyDown = (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return;
@@ -136,6 +140,11 @@ export default function ExplorerItems({
     }
   };
 
+  /**
+   * @param {Entry} entry
+   * @param {number} index
+   * @param {CSSProperties} style
+   */
   const renderEntry = (entry, index, style) => (
     <ExplorerEntry
       key={entry.path}
@@ -154,6 +163,7 @@ export default function ExplorerItems({
 
   // Icons are centered in columns that share the box's width.
   const columnWidth = box.width > 0 ? box.width / columns : box.tileWidth;
+  /** @type {ReactNode[]} */
   const lines = [];
   for (let line = start; line < end; line += 1) {
     if (view === 'icons') {
@@ -185,16 +195,22 @@ export default function ExplorerItems({
   );
 }
 
+/** @param {number} index */
 function entryId(index) {
   return `explorer-entry-${index}`;
 }
 
+/**
+ * @param {CSSStyleDeclaration} style
+ * @param {string} name
+ * @param {number} fallback
+ */
 function readPixels(style, name, fallback) {
   const value = Number.parseFloat(style.getPropertyValue(name));
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-// A folder's size is what its files add up to; a file without a size shows none.
+/** A folder's size is what its files add up to; a file without a size shows none. @param {Entry} entry */
 function entrySize(entry) {
   if (entry.kind === 'folder') {
     return entry.fileCount ? formatBytes(entry.sizeBytes) : '';
@@ -204,16 +220,16 @@ function entrySize(entry) {
 
 /**
  * @param {{
- *   entry: import('../../lib/explorer.js').ExplorerEntry,
+ *   entry: Entry,
  *   index: number,
  *   count: number,
  *   view: 'list' | 'icons',
  *   selected: boolean,
  *   lines: [string, string] | null,
- *   style?: import('react').CSSProperties,
- *   onClick: (entry: any, event: import('react').MouseEvent) => void,
- *   onDoubleClick: (entry: any) => void,
- *   onInfo: (entry: any) => void,
+ *   style?: CSSProperties,
+ *   onClick: (entry: Entry, event: MouseEvent) => void,
+ *   onDoubleClick: (entry: Entry) => void,
+ *   onInfo: (entry: Entry) => void,
  * }} props
  */
 function ExplorerEntry({ entry, index, count, view, selected, lines, style, onClick, onDoubleClick, onInfo }) {
@@ -276,7 +292,7 @@ function ExplorerEntry({ entry, index, count, view, selected, lines, style, onCl
   );
 }
 
-// A row's name gives way from its start, so its end stays (see splitNameEnd).
+/** A row's name gives way from its start, so its end stays (see splitNameEnd). @param {{ name: string }} props */
 function RowName({ name }) {
   const { start, end } = splitNameEnd(name);
   return (
@@ -287,7 +303,10 @@ function RowName({ name }) {
   );
 }
 
-// An icon's name, in two lines when it has them; until they are known, two lines cut at the end.
+/**
+ * An icon's name, in two lines when it has them; until they are known, two lines cut at the end.
+ * @param {{ name: string, lines: [string, string] | null }} props
+ */
 function TileName({ name, lines }) {
   return lines ? (
     <span className="explorer-tile-name" title={name}>
@@ -299,12 +318,22 @@ function TileName({ name, lines }) {
   );
 }
 
-// Measures text as the icons' names are drawn, once the page has laid one out.
+/**
+ * Measures text as the icons' names are drawn, once the page has laid one out.
+ * @type {OffscreenCanvasRenderingContext2D | null}
+ */
 let measureContext = null;
+/** @type {Map<string, [string, string]>} */
 const tileLineCache = new Map();
 
+/**
+ * @param {RefObject<HTMLDivElement | null>} listboxRef
+ * @param {'list' | 'icons'} view
+ * @param {number} width
+ * @returns {(name: string) => [string, string] | null}
+ */
 function useTileNameLines(listboxRef, view, width) {
-  const [text, setText] = useState(null);
+  const [text, setText] = useState(/** @type {{ font: string, width: number, fontsLoaded: number } | null} */ (null));
   const [fontsLoaded, setFontsLoaded] = useState(0);
 
   useEffect(() => {
@@ -349,8 +378,11 @@ function useTileNameLines(listboxRef, view, width) {
       if (tileLineCache.size > 5000) {
         tileLineCache.clear();
       }
-      tileLineCache.set(key, splitTileName(name, text.width, (part) => measureContext.measureText(part).width));
+      tileLineCache.set(
+        key,
+        splitTileName(name, text.width, (part) => /** @type {OffscreenCanvasRenderingContext2D} */ (measureContext).measureText(part).width),
+      );
     }
-    return tileLineCache.get(key);
+    return /** @type {[string, string]} */ (tileLineCache.get(key));
   };
 }

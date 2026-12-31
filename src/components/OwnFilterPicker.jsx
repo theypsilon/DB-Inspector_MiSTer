@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { describeAppliedFilter } from '../lib/combinedFilters.js';
 
+/** @import { KeyboardEvent } from 'react' */
+/** @import { AppliedFilter } from '../lib/combinedFilters.js' */
+
 // With this many databases or more to choose from, the list has a search box.
 export const OWN_FILTER_SEARCH_FROM = 8;
 
@@ -10,7 +13,7 @@ export const OWN_FILTER_SEARCH_FROM = 8;
  * (or the list, without one) keeps the focus, the arrow keys move the highlight, Home and End too
  * in the list, and only Enter or a click picks; Escape, Tab or a click outside closes it.
  * @param {{
- *   databases: { dbId: string, effectiveFilter: string, filterSource: string }[],
+ *   databases: AppliedFilter[],
  *   onPick: (dbId: string) => void,
  * }} props
  */
@@ -19,15 +22,16 @@ export default function OwnFilterPicker({ databases, onPick }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const popupId = useId();
-  const buttonRef = useRef(null);
-  const popupRef = useRef(null);
-  const searchRef = useRef(null);
-  const listRef = useRef(null);
+  const buttonRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const popupRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const searchRef = useRef(/** @type {HTMLInputElement | null} */ (null));
+  const listRef = useRef(/** @type {HTMLUListElement | null} */ (null));
 
   const searchable = databases.length >= OWN_FILTER_SEARCH_FROM;
   const typed = searchable ? query.trim().toLowerCase() : '';
   const shown = typed ? databases.filter(({ dbId }) => dbId.toLowerCase().includes(typed)) : databases;
   const highlighted = Math.min(active, shown.length - 1);
+  /** @param {number} index */
   const optionId = (index) => `${popupId}-${index}`;
   const activeId = highlighted >= 0 ? optionId(highlighted) : undefined;
 
@@ -66,15 +70,17 @@ export default function OwnFilterPicker({ databases, onPick }) {
     setOpen(true);
   };
 
+  /** @param {string} dbId */
   const pick = (dbId) => {
     setOpen(false);
     onPick(dbId);
   };
 
-  /** @param {import('react').KeyboardEvent} event */
+  /** @param {KeyboardEvent} event */
   const onPopupKeyDown = (event) => {
     const inList = event.target === listRef.current;
     const last = shown.length - 1;
+    /** @type {Record<string, () => number>} */
     const moves = {
       ArrowDown: () => (highlighted + 1) % shown.length,
       ArrowUp: () => (highlighted - 1 + shown.length) % shown.length,

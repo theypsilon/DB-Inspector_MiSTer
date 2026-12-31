@@ -1,10 +1,19 @@
 import { normalizeComparableUrl } from './database.js';
 
+/** @import { CatalogEntry, DatabaseSource, Inspection, LoadedDatabase, LoadedList, LoadedSource } from './database.js' */
+
+/** What the catalog can take databases from. @typedef {LoadedDatabase | Pick<LoadedList, 'kind' | 'entries'>} CatalogSource */
+/**
+ * Something that was read, as far as where it was read from goes.
+ * @typedef {LoadedDatabase | { kind: 'ini' | 'uploads', source: Partial<DatabaseSource> }} ReadSource
+ */
+
 // Session catalog entries: custom databases loaded by URL or upload, merged over the runtime
 // catalog. Each opens what it was loaded from, so two versions of a database are two entries. Custom
 // entries replace runtime ones by exact URL match first, and by db_id only when a single entry of
 // each has it, so the versions and the forks that share a db_id stay visible.
 
+/** @param {ReadSource} loadedSource */
 export function getLoadedSourceUrl(loadedSource) {
   if (loadedSource.kind === 'database') {
     return loadedSource.inspection.source.sourceUrl || loadedSource.inspection.source.sourceLabel;
@@ -13,7 +22,13 @@ export function getLoadedSourceUrl(loadedSource) {
   return loadedSource.source.sourceUrl || loadedSource.source.sourceLabel;
 }
 
-// The URLs a loaded source was reached through, to detect lists that link back to themselves.
+/**
+ * The URLs a loaded source was reached through, to detect lists that link back to themselves.
+ * @param {Iterable<string>} visitedUrls
+ * @param {string | undefined} requestedUrl
+ * @param {ReadSource} loadedSource
+ * @returns {Set<string>}
+ */
 export function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
   return new Set(
     [
@@ -24,7 +39,11 @@ export function addVisitedUrls(visitedUrls, requestedUrl, loadedSource) {
   );
 }
 
-// The session's entries for the databases of a source, each named by where it comes from.
+/**
+ * The session's entries for the databases of a source, each named by where it comes from.
+ * @param {CatalogSource} loadedSource
+ * @returns {CatalogEntry[]}
+ */
 export function createCatalogEntriesFromLoadedSource(loadedSource) {
   if (loadedSource.kind === 'database') {
     const dbId = loadedSource.inspection.overview.dbId || '(missing)';
@@ -53,8 +72,12 @@ export function createCatalogEntriesFromLoadedSource(loadedSource) {
   }));
 }
 
-// The session's entries, those just loaded first. Only the same database loaded again updates its
-// entry: from the same URL, or from a file with the same name.
+/**
+ * The session's entries, those just loaded first. Only the same database loaded again updates its
+ * entry: from the same URL, or from a file with the same name.
+ * @param {CatalogEntry[]} nextEntries
+ * @param {CatalogEntry[]} currentEntries
+ */
 export function mergeCustomCatalogEntries(nextEntries, currentEntries) {
   const remainingEntries = [...currentEntries];
   const mergedEntries = nextEntries.map((entry) => {
@@ -65,9 +88,14 @@ export function mergeCustomCatalogEntries(nextEntries, currentEntries) {
   return [...mergedEntries, ...remainingEntries];
 }
 
-// A custom entry that takes the place of the catalog's has its title there; the others come first.
+/**
+ * A custom entry that takes the place of the catalog's has its title there; the others come first.
+ * @param {CatalogEntry[]} customEntries
+ * @param {CatalogEntry[]} runtimeEntries
+ */
 export function mergeCatalogEntries(customEntries, runtimeEntries) {
   const mergedRuntimeEntries = [...runtimeEntries];
+  /** @type {CatalogEntry[]} */
   const unmatchedCustomEntries = [];
 
   for (const customEntry of customEntries) {
@@ -84,11 +112,17 @@ export function mergeCatalogEntries(customEntries, runtimeEntries) {
   return [...unmatchedCustomEntries, ...mergedRuntimeEntries];
 }
 
-// The catalog to choose versions of a database from (the chooser of Compare): all its databases, each with
-// its real db_id once it was opened, after the opened ones it does not have. In the merged catalog, one
-// opened from another URL can take the place of the catalog's with its db_id, which is the one to compare
-// it with.
+/**
+ * The catalog to choose versions of a database from (the chooser of Compare): all its databases, each with
+ * its real db_id once it was opened, after the opened ones it does not have. In the merged catalog, one
+ * opened from another URL can take the place of the catalog's with its db_id, which is the one to compare
+ * it with.
+ * @param {CatalogEntry[]} customEntries
+ * @param {CatalogEntry[]} runtimeEntries
+ * @returns {CatalogEntry[]}
+ */
 export function listCatalogVersions(customEntries, runtimeEntries) {
+  /** @param {CatalogEntry} entry */
   const urlOf = ({ dbUrl }) => normalizeComparableUrl(dbUrl) || dbUrl;
   const runtimeUrls = new Set(runtimeEntries.map(urlOf));
   const opened = new Map(customEntries.map((entry) => [urlOf(entry), entry]));
@@ -102,6 +136,7 @@ export function listCatalogVersions(customEntries, runtimeEntries) {
   ];
 }
 
+/** @param {Inspection} inspection */
 export function buildLoadedDatabaseCatalogTitle(inspection) {
   if (inspection.source.sourceKind === 'upload') {
     return `Uploaded: ${inspection.source.sourceLabel}`;
@@ -113,6 +148,10 @@ export function buildLoadedDatabaseCatalogTitle(inspection) {
   );
 }
 
+/**
+ * @param {string | null} location
+ * @param {string} [dbId]
+ */
 export function buildCatalogTitleFromLocation(location, dbId = '') {
   try {
     const parsedUrl = new URL(String(location).trim());
@@ -125,10 +164,15 @@ export function buildCatalogTitleFromLocation(location, dbId = '') {
   }
 }
 
+/**
+ * @param {string} dbId
+ * @param {string} dbUrl
+ */
 export function buildCustomCatalogEntryKey(dbId, dbUrl) {
   return `custom:${normalizeCatalogDbId(dbId)}:${normalizeComparableUrl(dbUrl) || String(dbUrl).trim()}`;
 }
 
+/** @param {LoadedSource} loadedSource */
 export function getCatalogEntryUrl(loadedSource) {
   if (loadedSource.kind !== 'database') {
     return '';
@@ -142,25 +186,37 @@ export function getCatalogEntryUrl(loadedSource) {
   return source.sourceLabel || source.sourceUrl || '';
 }
 
+/** @param {LoadedSource} loadedSource */
 export function getCatalogMatchUrls(loadedSource) {
   return loadedSource.kind === 'database' ? getSourceUrls(loadedSource.inspection.source) : [];
 }
 
-// The URLs a loaded source can be opened from: the one it was opened from, and the one that led to. A
-// database read in its place (`standInUrl`) is another one, with a URL of its own.
+/**
+ * The URLs a loaded source can be opened from: the one it was opened from, and the one that led to. A
+ * database read in its place (`standInUrl`) is another one, with a URL of its own.
+ * @param {Pick<DatabaseSource, 'sourceLabel' | 'sourceUrl' | 'standInUrl'>} source
+ */
 export function getSourceUrls({ sourceLabel, sourceUrl, standInUrl }) {
   return [...new Set([sourceLabel, standInUrl ? '' : sourceUrl])]
     .map((value) => normalizeComparableUrl(value))
     .filter(Boolean);
 }
 
+/**
+ * @param {CatalogEntry} entry
+ * @param {CatalogEntry[]} entries
+ */
 function findSameUrlIndex(entry, entries) {
   const urls = getCatalogComparableUrls(entry);
   return entries.findIndex((other) => getCatalogComparableUrls(other).some((url) => urls.includes(url)));
 }
 
-// Whether `entry` is of the file that `current` is of, uploaded again: the browser gives it another URL
-// each time.
+/**
+ * Whether `entry` is of the file that `current` is of, uploaded again: the browser gives it another URL
+ * each time.
+ * @param {CatalogEntry} entry
+ * @param {CatalogEntry} current
+ */
 function isUploadedAgain(entry, current) {
   return (
     [entry, current].every(({ dbUrl }) => dbUrl.startsWith('blob:')) &&
@@ -169,7 +225,12 @@ function isUploadedAgain(entry, current) {
   );
 }
 
-// The runtime entry whose place a custom one takes, or -1.
+/**
+ * The runtime entry whose place a custom one takes, or -1.
+ * @param {CatalogEntry} entry
+ * @param {CatalogEntry[]} runtimeEntries
+ * @param {CatalogEntry[]} customEntries
+ */
 function findCatalogOverrideIndex(entry, runtimeEntries, customEntries) {
   const sameUrlIndex = findSameUrlIndex(entry, runtimeEntries);
   if (sameUrlIndex !== -1) {
@@ -183,22 +244,33 @@ function findCatalogOverrideIndex(entry, runtimeEntries, customEntries) {
   return runtimeIndexes.length === 1 && customIndexes.length === 1 ? runtimeIndexes[0] : -1;
 }
 
+/** @param {string} dbId */
 export function normalizeCatalogDbId(dbId) {
   return String(dbId || '').trim().toLowerCase();
 }
 
-// The URL of the first catalog entry with `dbId`, ignoring letter case, or '': what a link that
-// names a database by its db_id opens.
+/**
+ * The URL of the first catalog entry with `dbId`, ignoring letter case, or '': what a link that
+ * names a database by its db_id opens.
+ * @param {CatalogEntry[]} entries
+ * @param {string} dbId
+ */
 export function findCatalogDatabaseUrl(entries, dbId) {
   const wanted = normalizeCatalogDbId(dbId);
   return (wanted && entries.find((entry) => normalizeCatalogDbId(entry.dbId) === wanted)?.dbUrl) || '';
 }
 
-// `entry` in the place of `replaced`, whose URLs find it too.
+/**
+ * `entry` in the place of `replaced`, whose URLs find it too.
+ * @param {CatalogEntry} entry
+ * @param {CatalogEntry} replaced
+ * @returns {CatalogEntry}
+ */
 function mergeCatalogEntry(entry, replaced) {
   return { ...entry, matchDbUrls: [...new Set([...getCatalogComparableUrls(entry), ...getCatalogComparableUrls(replaced)])] };
 }
 
+/** @param {{ dbUrl?: string, matchDbUrls?: string[] } | null} entry */
 export function getCatalogComparableUrls(entry) {
   const matchDbUrls = Array.isArray(entry?.matchDbUrls) ? entry.matchDbUrls : [];
   const normalizedUrls = [

@@ -1,10 +1,12 @@
 import { updateTooltipPlacement } from '../../lib/utils.js';
 import { compactTagName, tagMark } from '../../lib/tagFit.js';
 
+/** @import { EntryTag } from '../../lib/database.js' */
+
 // A tag. Its tooltip names its number in the tag dictionary; a `compact` chip shows only the
 // tag's first name, and its tooltip all of them. A tag that only some of the compared databases give
 // the entry has their mark and color, and its tooltip names them.
-/** @param {{ tag: any, compact?: boolean }} props */
+/** @param {{ tag: EntryTag, compact?: boolean }} props */
 function TagChip({ tag, compact = false }) {
   const names = tag.names ?? [tag.label];
   const aliases = compact && names.length > 1 ? `: ${names.join(' / ')}` : '';

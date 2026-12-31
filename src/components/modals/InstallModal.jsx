@@ -5,6 +5,15 @@ import CopyLinkButton from '../ui/CopyLinkButton.jsx';
 import { triggerBrowserDownload } from '../../lib/downloads.js';
 import { buildLinkUrl } from '../../lib/urlState.js';
 
+/**
+ * @param {{
+ *   dbId: string,
+ *   dbUrl: string,
+ *   activeFilter?: string | null,
+ *   onClose: () => void,
+ *   showInstallLink?: boolean,
+ * }} props
+ */
 export default function InstallModal({ dbId, dbUrl, activeFilter, onClose, showInstallLink = true }) {
   const [includeFilter, setIncludeFilter] = useState(false);
   const trimmedFilter = String(activeFilter || '').trim();

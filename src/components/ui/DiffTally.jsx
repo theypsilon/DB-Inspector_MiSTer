@@ -1,5 +1,7 @@
 import { CHANGED_MARK, describeTally } from '../../lib/compare.js';
 
+/** @import { DifferenceTally } from '../../lib/compare.js' */
+
 // "−3", or "AB 3" when the mark is made of letters.
 /** @param {string} mark @param {number} count */
 function markedCount(mark, count) {
@@ -8,7 +10,7 @@ function markedCount(mark, count) {
 
 /**
  * What differs inside a compared folder or archive, counted as a diff counts its lines: "−3 +12 ≠4".
- * @param {{ tally: import('../../lib/compare.js').DifferenceTally }} props
+ * @param {{ tally: DifferenceTally }} props
  */
 function DiffTally({ tally }) {
   const meaning = describeTally(tally);

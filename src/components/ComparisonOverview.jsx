@@ -9,18 +9,22 @@ import ToggleButton from './ui/ToggleButton.jsx';
 import { compareOverviews, describeEqualContent } from '../lib/compare.js';
 import { breakableId } from './ui/breakableId.jsx';
 
+/** @import { SessionDatabase } from '../lib/combinedFilters.js' */
+/** @import { Comparison, SideGroup } from '../lib/compare.js' */
+
+/** @type {(keyof Comparison['summary'])[]} */
 const COUNTED = ['files', 'folders', 'archives'];
 
 /**
  * What the summary counts, a row each: the entries only some databases have, those they all have but
  * not alike, and the same ones. Each database has its row, even with nothing of its own.
- * @param {any} comparison
- * @returns {{ key: string, label: string, group?: import('../lib/compare.js').SideGroup, changed?: boolean, counts: number[] }[]}
+ * @param {Comparison} comparison
+ * @returns {{ key: string, label: string, group?: SideGroup, changed?: boolean, counts: number[] }[]}
  */
 function summaryRows({ sides, summary }) {
   const everyOne = sides.length === 2 ? 'both' : 'all';
   const tallies = COUNTED.map((kind) => summary[kind]);
-  const groups = new Map(sides.map(({ group }) => [group.key, group]));
+  const groups = new Map(sides.map(/** @returns {[string, SideGroup]} */ ({ group }) => [group.key, group]));
   for (const { partial } of tallies) {
     for (const { group } of partial) {
       groups.set(group.key, group);
@@ -46,8 +50,8 @@ function summaryRows({ sides, summary }) {
  * marked as in the trees; then how many files, folders and archives differ (when none does, whether
  * anything else does), and whether the page shows only those.
  * @param {{
- *   databases: { inspection: any }[],
- *   comparison: any,
+ *   databases: SessionDatabase[],
+ *   comparison: Comparison,
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onlyDifferences: boolean,

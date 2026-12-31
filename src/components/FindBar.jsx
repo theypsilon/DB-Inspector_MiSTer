@@ -1,6 +1,8 @@
 import { memo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+/** @import { KeyboardEvent } from 'react' */
+
 /**
  * @typedef {object} FindBarProps
  * @property {string} query
@@ -24,16 +26,17 @@ const FindBar = memo(/** @param {FindBarProps} props */ function FindBar({
   onJumpTo,
   onClose,
 }) {
-  const inputRef = useRef(null);
+  const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const [editingIndex, setEditingIndex] = useState(false);
   const [indexDraft, setIndexDraft] = useState('');
-  const indexInputRef = useRef(null);
+  const indexInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
 
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
   }, [focusToken]);
 
+  /** @param {KeyboardEvent} event */
   const handleKeyDown = (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -65,6 +68,7 @@ const FindBar = memo(/** @param {FindBarProps} props */ function FindBar({
     setEditingIndex(false);
   };
 
+  /** @param {KeyboardEvent} event */
   const handleIndexKeyDown = (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();

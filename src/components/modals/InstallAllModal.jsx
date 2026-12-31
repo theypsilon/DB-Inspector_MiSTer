@@ -6,14 +6,17 @@ import { triggerBrowserDownload } from '../../lib/downloads.js';
 import { INSTALL_ALL_ANCHOR, buildDownloaderIni, hasInstallFilters } from '../../lib/downloaderIni.js';
 import { buildLinkUrl } from '../../lib/urlState.js';
 
+/** @import { CombinedFilters } from '../../lib/combinedFilters.js' */
+/** @import { InstallableDatabase } from '../../lib/downloaderIni.js' */
+
 /**
  * The install dialog of every loaded database at once, which no button opens: install_all() in
  * the browser's console does, and so does its link. Its ZIP holds a downloader.ini that lists them
  * all, and the file is shown as it would be downloaded.
  * @param {{
- *   installable: { dbId: string, dbUrl: string }[],
+ *   installable: InstallableDatabase[],
  *   leftOut: string[],
- *   filters: { shared: { isSet: boolean, value: string }, overrides: Record<string, string> },
+ *   filters: CombinedFilters,
  *   onClose: () => void,
  * }} props
  */

@@ -1,5 +1,10 @@
-// A database list, or a set of uploaded files, waiting for the user to choose the databases to
-// open. `choice` is built by buildListChoice or buildUploadChoice.
+/** @import { Choice } from '../lib/selection.js' */
+
+/**
+ * A database list, or a set of uploaded files, waiting for the user to choose the databases to
+ * open. `choice` is built by buildListChoice or buildUploadChoice.
+ * @param {{ choice: Choice, onBrowseEntries: () => void }} props
+ */
 function ChoicePanel({ choice, onBrowseEntries }) {
   return (
     <section className="panel source-panel">

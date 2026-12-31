@@ -3,6 +3,13 @@ import { getCatalogEntryUrl } from './catalog.js';
 import { countOf, entryKeys, findLoadedKeys } from './selection.js';
 import { isLinkedDbId } from './urlState.js';
 
+/** @import { Inspection } from './database.js' */
+/** @import { SessionDatabase } from './combinedFilters.js' */
+/** @import { SideGroup } from './compare.js' */
+/** @import { FilterValue } from './filterDefaults.js' */
+/** @import { ChoiceEntry, KnownEntry } from './selection.js' */
+/** @import { LinkSession } from './urlState.js' */
+
 // The chooser of Compare: the databases to compare, each in its place, chosen from the catalog, by URL
 // or from files. The model holds its state and reads what is chosen (see compareTool.js); this is what
 // the page, or the dialog that adds to a comparison, shows of it.
@@ -12,14 +19,14 @@ import { isLinkedDbId } from './urlState.js';
  * @typedef {object} CompareItem
  * @property {number} id
  * @property {string} label Where it comes from: its URL, or its file.
- * @property {any} entry What it was chosen as: an entry of the catalog, of a list or of files, or just a URL
- *   (`{ dbUrl }`); null for a database that was read already and for a file.
- * @property {{ inspection: any, filterDefaults: any } | null} database null while it is being read.
+ * @property {Partial<ChoiceEntry> | null} entry What it was chosen as: an entry of the catalog, of a list or of
+ *   files, or just a URL (`{ dbUrl }`); null for a database that was read already and for a file.
+ * @property {SessionDatabase | null} database null while it is being read.
  */
 
 /**
  * The databases of a list, or those found in files, that the chooser offers instead of the catalog's.
- * @typedef {{ label: string, entries: any[], misterFilter: string | null }} CompareSource
+ * @typedef {{ label: string, entries: ChoiceEntry[], misterFilter: string | null }} CompareSource
  */
 
 /**
@@ -27,7 +34,7 @@ import { isLinkedDbId } from './urlState.js';
  * databases need, and one more while more can be compared. `group` has the mark and the colors its
  * database gets in the comparison; the place for one more has none yet.
  * @param {CompareItem[]} items
- * @returns {{ item: CompareItem | null, group: import('./compare.js').SideGroup | null, name: string, from: string }[]}
+ * @returns {{ item: CompareItem | null, group: SideGroup | null, name: string, from: string }[]}
  *   `name` is '' while the db_id is not known
  */
 export function describeComparePlaces(items) {
@@ -67,7 +74,7 @@ export function describeCompareStatus(items) {
 
 /**
  * The keys of the listed entries that are in the chooser's places, or being read into them.
- * @param {any[]} entries
+ * @param {KnownEntry[]} entries
  * @param {CompareItem[]} items
  * @returns {Set<string>}
  */
@@ -85,7 +92,7 @@ export function findChosenKeys(entries, items) {
 /**
  * The entries of a list, or of files, that join the databases in the chooser: those that are not there, or
  * all of them when they all are, to compare what is there with what their sources hold now.
- * @param {any[]} entries
+ * @param {ChoiceEntry[]} entries
  * @param {CompareItem[]} items
  */
 export function entriesToJoin(entries, items) {
@@ -98,7 +105,7 @@ export function entriesToJoin(entries, items) {
  * The database an entry is in the chooser as: the last one chosen, when several come from it. null when it
  * is not there.
  * @param {CompareItem[]} items
- * @param {any} entry
+ * @param {KnownEntry} entry
  */
 export function findChosenItem(items, entry) {
   return [...items].reverse().find((item) => findChosenKeys([entry], [item]).size > 0) ?? null;
@@ -107,7 +114,7 @@ export function findChosenItem(items, entry) {
 /**
  * The database in the chooser that comes from the same URL or file as `database`, if any.
  * @param {CompareItem[]} items
- * @param {{ inspection: any }} database
+ * @param {{ inspection: Inspection }} database
  */
 export function findSameItem(items, { inspection }) {
   return findChosenItem(items, {
@@ -126,7 +133,8 @@ export function findSameItem(items, { inspection }) {
 export function chosenUrls(items) {
   return items.flatMap(({ database, entry }) => {
     if (!database) {
-      return entry && !isLinkedDbId(entry.dbUrl) ? [entry.dbUrl] : [];
+      // An uploaded one has no URL, which isLinkedDbId says as well.
+      return entry && !isLinkedDbId(entry.dbUrl) ? [/** @type {string} */ (entry.dbUrl)] : [];
     }
     const { sourceKind, sourceLabel } = database.inspection.source;
     return sourceKind === 'url' ? [sourceLabel] : [];
@@ -138,8 +146,8 @@ export function chosenUrls(items) {
  * compared under. With two or more, it says that they are still being chosen: the link of their
  * comparison is another, uploads or not, so Back returns from it to the chooser.
  * @param {CompareItem[]} items
- * @param {{ isSet: boolean, value: string }} filter
- * @returns {{ databases: string[], compare: 'choose' | 'differences', filter: typeof filter, overrides: Record<string, string> }}
+ * @param {FilterValue} filter
+ * @returns {LinkSession}
  */
 export function buildChooserLink(items, filter) {
   return { databases: chosenUrls(items), compare: items.length > 1 ? 'choose' : 'differences', filter, overrides: {} };

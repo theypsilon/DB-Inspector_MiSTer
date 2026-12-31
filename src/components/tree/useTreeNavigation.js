@@ -5,9 +5,27 @@ import { startRowJump } from '../../lib/rowJump.js';
 import { findRowsHiding } from '../../lib/treeIndex.js';
 import { collectTextMatchRanges, runAfterNextPaint } from '../../lib/utils.js';
 
-// Brings rows into view for URL anchors, find-in-page matches and anchor-icon clicks: expands
-// collapsed ancestors and compressed runs, scrolls to the row, and highlights the row and its matched text.
-// `scrollToUnrenderedRow` handles rows outside the rendered window, which are not in the DOM yet.
+/** @import { Dispatch, SetStateAction } from 'react' */
+/** @import { RowJump } from '../../lib/rowJump.js' */
+/** @import { CurrentMatch, SearchMatch } from '../../lib/search.js' */
+/** @import { EntryRow, RowIndex } from '../../lib/treeIndex.js' */
+/** @import { UnrenderedRow } from './useVirtualTree.js' */
+
+/**
+ * Brings rows into view for URL anchors, find-in-page matches and anchor-icon clicks: expands
+ * collapsed ancestors and compressed runs, scrolls to the row, and highlights the row and its matched text.
+ * `scrollToUnrenderedRow` handles rows outside the rendered window, which are not in the DOM yet.
+ * @param {{
+ *   index: RowIndex,
+ *   anchor: string,
+ *   anchorRowId?: string | null,
+ *   altAnchorRowId?: string | null,
+ *   onAnchorHandled?: () => void,
+ *   searchMatch?: CurrentMatch | null,
+ *   setCollapsedIds: Dispatch<SetStateAction<Set<string>>>,
+ *   scrollToUnrenderedRow: (request: UnrenderedRow) => void,
+ * }} options
+ */
 export default function useTreeNavigation({
   index,
   anchor,
@@ -18,9 +36,9 @@ export default function useTreeNavigation({
   setCollapsedIds,
   scrollToUnrenderedRow,
 }) {
-  const [searchAnchorRowId, setSearchAnchorRowId] = useState(null);
-  const [highlightedRowId, setHighlightedRowId] = useState(null);
-  const searchMatchPartRef = useRef('name');
+  const [searchAnchorRowId, setSearchAnchorRowId] = useState(/** @type {string | null} */ (null));
+  const [highlightedRowId, setHighlightedRowId] = useState(/** @type {string | null} */ (null));
+  const searchMatchPartRef = useRef(/** @type {SearchMatch['matchPart']} */ ('name'));
   const searchQueryRef = useRef('');
   // The search jump's row flash; the token of the search match this section is showing; and the
   // token of the match that requested the pending jump.
@@ -32,10 +50,10 @@ export default function useTreeNavigation({
         setHighlightedRowId((current) => (flashing ? rowId : current === rowId ? null : current)),
     }),
   );
-  const searchTokenRef = useRef(null);
-  const searchAnchorTokenRef = useRef(null);
+  const searchTokenRef = useRef(/** @type {number | null} */ (null));
+  const searchAnchorTokenRef = useRef(/** @type {number | null} */ (null));
   // The jump that keeps measured heights from scrolling the page while it settles.
-  const holdingJumpRef = useRef(/** @type {import('../../lib/rowJump.js').RowJump | null} */ (null));
+  const holdingJumpRef = useRef(/** @type {RowJump | null} */ (null));
   const resolvedPropAnchor = anchorRowIdProp && index.rowsById.has(anchorRowIdProp)
     ? anchorRowIdProp
     : altAnchorRowId && index.rowsById.has(altAnchorRowId)
@@ -43,6 +61,9 @@ export default function useTreeNavigation({
       : anchorRowIdProp;
   const anchorRowId = resolvedPropAnchor || searchAnchorRowId;
 
+  /**
+   * @type {(rowElement: HTMLElement, row: EntryRow | undefined, matchPart: SearchMatch['matchPart'], searchTerm: string) => void}
+   */
   const applyHighlightToRow = useCallback((rowElement, row, matchPart, searchTerm) => {
     if (!CSS.highlights) return;
     CSS.highlights.delete('search-match');
@@ -127,6 +148,7 @@ export default function useTreeNavigation({
       searchFlash.start(anchorRowId);
     }
 
+    /** @param {HTMLElement} rowElement */
     const applyRowHighlight = (rowElement) => {
       if (!isCurrentSearchMatch()) return;
       const row = index.rowsById.get(anchorRowId);
@@ -167,6 +189,7 @@ export default function useTreeNavigation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchorRowId, index]);
 
+  /** @type {(rowId: string, options?: { smooth?: boolean }) => void} */
   const scrollToRow = useCallback((rowId, { smooth = false } = {}) => {
     const el = document.getElementById(`row-${rowId}`);
     if (el) {
@@ -174,8 +197,9 @@ export default function useTreeNavigation({
     }
   }, []);
 
+  /** @type {(rowId: string) => void} */
   const handleAnchorRow = useCallback((rowId) => {
-    const at = buildNodeAnchor(index.rowsById.get(rowId));
+    const at = buildNodeAnchor(/** @type {EntryRow} */ (index.rowsById.get(rowId)));
     if (at) {
       writeLinkAnchor(at);
     }

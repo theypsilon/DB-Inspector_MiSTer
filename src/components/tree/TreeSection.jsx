@@ -17,23 +17,31 @@ import { setSetMembership } from '../../lib/treeIndex.js';
 import { findRunInView } from '../../lib/treeRuns.js';
 import { NARROW_SCREEN_QUERY, PHONE_SCREEN_QUERY, collectTextMatchRanges } from '../../lib/utils.js';
 
-// A collapsible tree list that renders only the rows near the viewport (plus overscan), with its
-// expand/collapse controls, empty state, and scroll-to-top button.
+/** @import { CSSProperties } from 'react' */
+/** @import { DownloadError } from '../../lib/downloads.js' */
+/** @import { CurrentMatch } from '../../lib/search.js' */
+/** @import { TagFitMetrics } from '../../lib/tagFit.js' */
+/** @import { RowIndex } from '../../lib/treeIndex.js' */
+/** @import { TreeScreen } from '../../lib/treeLayout.js' */
+/** @import { TreeRun } from '../../lib/treeRuns.js' */
+
 /**
+ * A collapsible tree list that renders only the rows near the viewport (plus overscan), with its
+ * expand/collapse controls, empty state, and scroll-to-top button.
  * @typedef {object} TreeSectionProps
  * @property {string} label
  * @property {string} title
  * @property {string} listClassName
  * @property {string} emptyMessage
- * @property {any} index the section's row index (see treeIndex.js)
+ * @property {RowIndex} index the section's
  * @property {boolean} detailed
  * @property {string | null} [anchorRowId]
  * @property {string | null} [altAnchorRowId]
  * @property {() => void} [onAnchorHandled]
- * @property {any} [searchMatch]
+ * @property {CurrentMatch | null} [searchMatch]
  * @property {string} [searchQuery]
  * @property {string} anchor
- * @property {(error: any) => void} [onDownloadError]
+ * @property {(error: DownloadError) => void} [onDownloadError]
  * @property {(image: { name: string, url: string }) => void} [onViewImage]
  * @property {() => void} [onOpenExplorer] Offers the explorer among the section's controls.
  */
@@ -59,7 +67,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
   // their details, and on phones a row's heading is its name until its details show.
   const narrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const phone = useMediaQuery(PHONE_SCREEN_QUERY);
-  /** @type {import('../../lib/treeLayout.js').TreeScreen} */
+  /** @type {TreeScreen} */
   const screen = phone ? 'phone' : narrow ? 'narrow' : 'wide';
   // The find-in-page match in a row's tags shows all of them, so a match in a hidden tag shows.
   const revealedTagRowId = searchMatch?.matchPart === 'tags' ? searchMatch.rowId : null;
@@ -102,7 +110,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
   });
   const { containerRef } = layout;
   // The widths the rows fit their tags into, from the list's TagFitProbe.
-  const [tagFit, setTagFit] = useState(null);
+  const [tagFit, setTagFit] = useState(/** @type {TagFitMetrics | null} */ (null));
 
   // Highlights the find-in-page query in every rendered entry except the current match. The bars of
   // runs are not entries: what they say is not searched.
@@ -114,6 +122,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
     }
     const queryLower = searchQuery.toLowerCase();
     const currentRowId = searchMatch?.rowId ?? null;
+    /** @type {Range[]} */
     const ranges = [];
     const rowElements = containerRef.current.querySelectorAll('[id^="row-"]:not(.tree-run)');
     for (const rowEl of rowElements) {
@@ -140,9 +149,9 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
   // Its bar is above the screen. The page goes there first, so the list draws once, compressed and around
   // the bar: rows drawn for where the page was would move it as they are measured.
   const compressRunInView = () => {
-    scrollToRowOffset(layout, runInView.id);
+    scrollToRowOffset(layout, /** @type {TreeRun} */ (runInView).id);
     flushSync(() => {
-      rows.setCollapsedIds((current) => setSetMembership(current, runInView.id, true));
+      rows.setCollapsedIds((current) => setSetMembership(current, /** @type {TreeRun} */ (runInView).id, true));
       refreshViewport();
     });
   };
@@ -167,7 +176,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
               row={index.rowsById.get(ghost.ghostParentId)}
               containerLeft={containerRef.current ? containerRef.current.getBoundingClientRect().left : 0}
               onNavigate={() => {
-                const targetId = ghost.ghostParentId;
+                const targetId = /** @type {string} */ (ghost.ghostParentId);
                 ghost.clearGhost();
                 navigation.scrollToRow(targetId);
               }}
@@ -179,7 +188,7 @@ const TreeSection = memo(/** @param {TreeSectionProps} props */ function TreeSec
         <div
           className={`${listClassName}${ghost.hoveredColumnDepth >= 0 ? ' tree-column-hovered' : ''}`}
           ref={containerRef}
-          style={/** @type {import('react').CSSProperties} */ ({
+          style={/** @type {CSSProperties} */ ({
             height: `${virtualRows.totalHeight}px`,
             '--hovered-column-x': `calc(${ghost.hoveredColumnDepth} * var(--tree-indent-step, 1.55rem) + var(--tree-control-center, 1.125rem))`,
             '--hovered-column-bottom': ghost.columnLineBottom != null ? `${virtualRows.totalHeight - ghost.columnLineBottom}px` : '0px',

@@ -13,6 +13,10 @@ import {
   visitExplorerFolder,
 } from '../../lib/explorer.js';
 
+/** @import { MouseEvent } from 'react' */
+/** @import { DownloadError } from '../../lib/downloads.js' */
+/** @import { ExplorerEntry, ExplorerFolder } from '../../lib/explorer.js' */
+
 /**
  * The explorer: the SD card the databases shown would install (see src/lib/explorer.js), one folder
  * at a time, as Windows' File Explorer shows a drive. A click selects an entry and shows its
@@ -25,13 +29,13 @@ import {
  * the page has open. `onLocationChange` gets the path the page's link names: the folder shown, or
  * the file whose details are shown.
  * @param {{
- *   tree: import('../../lib/explorer.js').ExplorerFolder,
+ *   tree: ExplorerFolder,
  *   initialPath: string,
  *   filtering: boolean,
  *   suspended?: boolean,
  *   onLocationChange: (path: string) => void,
  *   onClose: () => void,
- *   onDownloadError?: (error: any) => void,
+ *   onDownloadError?: (error: DownloadError) => void,
  * }} props
  */
 export default function ExplorerModal({ tree, initialPath, filtering, suspended = false, onLocationChange, onClose, onDownloadError }) {
@@ -40,8 +44,8 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
   const [selectedPath, setSelectedPath] = useState(start.file?.path ?? null);
   const [detailsOpen, setDetailsOpen] = useState(Boolean(start.file));
   const [view, setView] = useState(readExplorerView);
-  const listboxRef = useRef(null);
-  const panelRef = useRef(null);
+  const listboxRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const panelRef = useRef(/** @type {HTMLElement | null} */ (null));
   // The details waiting for the double click time to pass, and whether they came up that way.
   const detailsTimerRef = useRef(0);
   const detailsFromClickRef = useRef(false);
@@ -72,6 +76,7 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     detailsTimerRef.current = 0;
   };
 
+  /** @param {ExplorerEntry} entry */
   const showDetails = (entry) => {
     cancelWaitingDetails();
     detailsFromClickRef.current = false;
@@ -79,10 +84,14 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     setDetailsOpen(true);
   };
 
-  // Shows a folder. Going to a folder above the one shown selects the folder that leads back, as
-  // Windows does.
+  /**
+   * Shows a folder. Going to a folder above the one shown selects the folder that leads back, as
+   * Windows does.
+   * @param {ExplorerFolder} target
+   */
   const show = (target) => {
     cancelWaitingDetails();
+    /** @type {ExplorerFolder | null} */
     let child = folder;
     while (child && child.parent !== target) {
       child = child.parent;
@@ -90,11 +99,13 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     setSelectedPath(child ? child.path : null);
   };
 
+  /** @param {ExplorerFolder} target */
   const openFolder = (target) => {
     setHistory((current) => visitExplorerFolder(current, target.path));
     show(target);
   };
 
+  /** @param {number} step */
   const goThroughHistory = (step) => {
     const next = stepExplorerHistory(history, step);
     if (next !== history) {
@@ -121,7 +132,11 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     (listboxRef.current ?? panelRef.current)?.focus({ preventScroll: true });
   };
 
-  // On a touch screen, which has no double tap, a tap goes into a folder or shows a file's details.
+  /**
+   * On a touch screen, which has no double tap, a tap goes into a folder or shows a file's details.
+   * @param {ExplorerEntry} entry
+   * @param {MouseEvent} event
+   */
   const handleClick = (entry, event) => {
     const pointerType = /** @type {PointerEvent} */ (event.nativeEvent).pointerType;
     if (pointerType === 'touch' || pointerType === 'pen') {
@@ -150,7 +165,7 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     }
   };
 
-  // Going in, or showing a file's details, ends the wait of the first click's details.
+  /** Going in, or showing a file's details, ends the wait of the first click's details. @param {ExplorerEntry} entry */
   const handleDoubleClick = (entry) => {
     const detailsFromFirstClick = detailsFromClickRef.current;
     detailsFromClickRef.current = false;
@@ -167,8 +182,9 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
     openFolder(entry);
   };
 
+  /** @type {(event: KeyboardEvent) => void} */
   const handleKeyDown = useEffectEvent((event) => {
-    if (suspended || event.defaultPrevented || event.target?.closest?.('[role="menu"]')) {
+    if (suspended || event.defaultPrevented || /** @type {Partial<Element> | null} */ (event.target)?.closest?.('[role="menu"]')) {
       return;
     }
 
@@ -194,6 +210,7 @@ export default function ExplorerModal({ tree, initialPath, filtering, suspended 
   });
 
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const listener = (event) => handleKeyDown(event);
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);

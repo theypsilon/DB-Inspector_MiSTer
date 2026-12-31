@@ -4,24 +4,27 @@
 // so it is as it was left, in the same place. A list of something else has another index, and starts
 // afresh.
 
+/** @import { Viewport } from '../../hooks/useWindowViewport.js' */
+/** @import { RowIndex } from '../../lib/treeIndex.js' */
+
 /**
  * @typedef {object} TreeMemory
  * @property {Set<string>} [collapsedIds]
  * @property {Map<string, boolean>} [detailOverrides]
  * @property {Set<string>} [expandedTagIds]
  * @property {Map<string, number>} [measuredHeights]
- * @property {{ scrollY: number, height: number, layoutVersion: number }} [viewport]
+ * @property {Viewport} [viewport]
  */
 
-/** @type {WeakMap<object, TreeMemory>} */
+/** @type {WeakMap<RowIndex, TreeMemory>} */
 const memories = new WeakMap();
 
-/** @param {object} index @returns {TreeMemory} */
+/** @param {RowIndex} index @returns {TreeMemory} */
 export function recallTree(index) {
   return memories.get(index) ?? {};
 }
 
-/** @param {object} index @param {TreeMemory} memory What changed of it. */
+/** @param {RowIndex} index @param {TreeMemory} memory What changed of it. */
 export function rememberTree(index, memory) {
   memories.set(index, { ...memories.get(index), ...memory });
 }

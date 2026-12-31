@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { jumpToSection } from '../../lib/sectionJump.js';
 
+/** @param {{ anchor: string }} props */
 function ScrollToSectionTopButton({ anchor }) {
   const [visible, setVisible] = useState(false);
 

@@ -1,6 +1,8 @@
 import { filterHelpClauses } from '../lib/filterHelp.js';
 
-// How FILTER terms work, with the `essential` term searchable when the content uses it.
+/** @typedef {{ hasEssentialHint: boolean, hasUntaggedItems: boolean, onSearchEssential: () => void }} FilterHelpProps */
+
+/** How FILTER terms work, with the `essential` term searchable when the content uses it. @param {FilterHelpProps} props */
 function FilterHelp({ hasEssentialHint, hasUntaggedItems, onSearchEssential }) {
   const clauses = filterHelpClauses({ hasEssentialHint, hasUntaggedItems });
   return (

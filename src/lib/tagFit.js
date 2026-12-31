@@ -4,6 +4,10 @@
 // list measures those widths once, from a hidden sample row (TagFitProbe), and each row it renders
 // counts what fits from them, without measuring itself.
 
+/** @import { EntryTag } from './database.js' */
+/** @import { ListedRow } from './treeIndex.js' */
+
+
 // How many tags a row shows before "+N" while the widths are unknown (before the list is measured,
 // or where there is no layout, as in jsdom); a row with just one more shows them all.
 export const TAGS_SHOWN = 4;
@@ -14,45 +18,65 @@ export const TAG_FIT_MARGIN_PX = 2;
 // The sample text whose width gives one character's.
 export const TAG_FIT_SAMPLE = '0000000000';
 
+/** @type {readonly EntryTag[]} */
 const NO_TAGS = Object.freeze([]);
 
-// The tags a row shows (a file's, a folder's, or an archive entry's), in their order: none for a run's bar.
+/**
+ * The tags a row shows (a file's, a folder's, or an archive entry's), in their order: none for a run's bar.
+ * @param {ListedRow} row
+ * @returns {readonly EntryTag[]}
+ */
 export function getRowTags(row) {
   const fields = row.type === 'archive' ? row.archive.primaryFields : row.node?.primaryFields;
-  return fields?.find((field) => field.kind === 'tags')?.value ?? NO_TAGS;
+  return /** @type {EntryTag[] | undefined} */ (fields?.find((field) => field.kind === 'tags')?.value) ?? NO_TAGS;
 }
 
-// The name a compact tag shows: its first.
+/** The name a compact tag shows: its first. @param {EntryTag} tag */
 export function compactTagName(tag) {
   return (tag.names ?? [tag.label])[0];
 }
 
-// The mark a tag starts with when only some of the compared databases give it to the entry: theirs.
+/**
+ * The mark a tag starts with when only some of the compared databases give it to the entry: theirs.
+ * @param {EntryTag} tag
+ */
 export function tagMark(tag) {
   return tag.group ? `${tag.group.mark} ` : '';
 }
 
-// The first `count` tags, and how many more there are.
+/**
+ * The first `count` tags, and how many more there are.
+ * @template T
+ * @param {readonly T[]} tags
+ * @param {number} [count]
+ */
 export function compactTagList(tags, count = tags.length > TAGS_SHOWN + 1 ? TAGS_SHOWN : tags.length) {
   return count < tags.length
     ? { shown: tags.slice(0, count), hiddenCount: tags.length - count }
     : { shown: tags, hiddenCount: 0 };
 }
 
-// A text's width in characters of the tags' font. Characters outside printable ASCII may come from
-// another font, and count as two, so a tag is never thought narrower than it is.
+/**
+ * A text's width in characters of the tags' font. Characters outside printable ASCII may come from
+ * another font, and count as two, so a tag is never thought narrower than it is.
+ * @param {string | undefined} text
+ */
 function textUnits(text) {
   let units = 0;
   for (const character of text ?? '') {
-    const code = character.codePointAt(0);
+    const code = /** @type {number} */ (character.codePointAt(0));
     units += code >= 0x20 && code < 0x7f ? 1 : 2;
   }
   return units;
 }
 
-// How many of `tags` a row at `depth` shows: all of them when they fit on its line, else as many as
-// fit, in order, with "+N" after them, and at least one. Without widths, the first four.
-/** @param {TagFitMetrics | null} metrics */
+/**
+ * How many of `tags` a row at `depth` shows: all of them when they fit on its line, else as many as
+ * fit, in order, with "+N" after them, and at least one. Without widths, the first four.
+ * @param {readonly EntryTag[]} tags
+ * @param {TagFitMetrics | null} metrics
+ * @param {number} depth
+ */
 export function fitTagCount(tags, metrics, depth) {
   if (!metrics) {
     return compactTagList(tags).shown.length;
@@ -117,11 +141,14 @@ export function tagFitMetrics({ line, indent, emptyChip, sampleChip, emptyToggle
   };
 }
 
-// Whether two measurements are the same, so measuring again changes nothing.
-/** @param {TagFitMetrics | null} a @param {TagFitMetrics | null} b */
+/**
+ * Whether two measurements are the same, so measuring again changes nothing.
+ * @param {TagFitMetrics | null} a
+ * @param {TagFitMetrics | null} b
+ */
 export function sameTagFitMetrics(a, b) {
   if (!a || !b) {
     return a === b;
   }
-  return Object.keys(a).every((key) => Math.abs(a[key] - b[key]) < 0.01);
+  return /** @type {(keyof TagFitMetrics)[]} */ (Object.keys(a)).every((key) => Math.abs(a[key] - b[key]) < 0.01);
 }

@@ -3,9 +3,23 @@ import FilterInput from './FilterInput.jsx';
 import FilterHelp from './FilterHelp.jsx';
 import FilterResults from './FilterResults.jsx';
 
-// The FILTER box of a single database, or the one compared databases share, with its terms to choose
-// from, its help text, and the resulting counts and size estimate. `note` says more about what it
-// applies to.
+/** @import { FilterHelpProps } from './FilterHelp.jsx' */
+/** @import { FilterResultsProps } from './FilterResults.jsx' */
+
+/**
+ * The FILTER box of a single database, or the one compared databases share, with its terms to choose
+ * from, its help text, and the resulting counts and size estimate. `note` says more about what it
+ * applies to.
+ * @param {{
+ *   filterInput: string,
+ *   onFilterInputChange: (filter: string) => void,
+ *   canReset: boolean,
+ *   onReset: () => void,
+ *   onBrowseTerms: () => void,
+ *   defaultFilter?: string | null,
+ *   note?: string,
+ * } & FilterHelpProps & FilterResultsProps} props
+ */
 function FilterPanel({
   filterInput,
   onFilterInputChange,

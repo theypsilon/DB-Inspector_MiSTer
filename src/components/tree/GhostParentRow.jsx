@@ -1,5 +1,9 @@
 import { getRowBadge } from '../../lib/treeIndex.js';
 
+/** @import { CSSProperties } from 'react' */
+/** @import { EntryRow } from '../../lib/treeIndex.js' */
+
+/** @param {{ row: EntryRow | undefined, containerLeft: number, onNavigate: () => void }} props */
 function GhostParentRow({ row, containerLeft, onNavigate }) {
   if (!row) return null;
   const title = row.type === 'archive' ? row.archive.title : row.node.name;
@@ -15,7 +19,7 @@ function GhostParentRow({ row, containerLeft, onNavigate }) {
   return (
     <div
       className="ghost-parent-row"
-      style={/** @type {import('react').CSSProperties} */ ({ '--ghost-line-x': `${linePx}px` })}
+      style={/** @type {CSSProperties} */ ({ '--ghost-line-x': `${linePx}px` })}
       onClick={onNavigate}
       role="button"
       tabIndex={0}

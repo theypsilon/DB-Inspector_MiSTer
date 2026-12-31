@@ -1,6 +1,9 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { linkedDatabaseUrl, parseLink } from './urlState.js';
 
+/** @import { SideGroup } from './compare.js' */
+/** @import { Linux } from './utils.js' */
+
 const DISTRIBUTION_MISTER_DB_ID = 'distribution_mister';
 const NO_DISTRIBUTION_MISTER_INVALID_PATHS = new Set([
   'mister',
@@ -29,6 +32,7 @@ const DISTRIBUTION_MISTER_EXCEPTIONAL_PATHS = new Set([
   'linux/lesskey',
   'linux/glow',
 ]);
+/** @type {Record<string, string>} */
 const LEGACY_ZIP_KIND_TO_ARCHIVE_EXTRACT = {
   extract_all_contents: 'all',
   extract_single_files: 'selective',
@@ -63,12 +67,236 @@ export const HASH_LABEL = 'MD5 HASH';
 export const URL_SOURCE_LABEL = 'URL source';
 export const DERIVED_URL_SOURCE = 'Derived from `base_files_url`';
 
+/** @typedef {'error' | 'warning' | 'info'} IssueLevel */
+
+/**
+ * Something wrong with a database, or worth knowing about it.
+ * @typedef {object} Issue
+ * @property {string} id
+ * @property {IssueLevel} level
+ * @property {string} context What it is about: a path, an archive, `database`, `filter`…
+ * @property {string} message
+ * @property {string} [dbId] The database it is of, when databases are combined.
+ * @property {SideGroup} [group] The compared databases that have it, when not all of them do.
+ */
+
+/**
+ * A tag of a file or a folder.
+ * @typedef {object} EntryTag
+ * @property {string} id
+ * @property {string} key The tag itself, however the entry names it (see buildTagEntries).
+ * @property {string} label Its names, together.
+ * @property {string[]} names
+ * @property {string | null} rawLabel Its number in the tag dictionary.
+ * @property {SideGroup} [group] The compared databases that give it to the entry, when not all of them do.
+ */
+
+/**
+ * A line of a description: a label and its value, or a list of them.
+ * @typedef {object} TextField
+ * @property {string} label
+ * @property {string | string[]} value
+ * @property {'code' | 'url'} [kind]
+ * @property {undefined} [versions] Only a DifferingField has them (see compare.js).
+ */
+
+/** @typedef {{ label: string, value: EntryTag[], kind: 'tags' }} TagsField */
+
+/**
+ * A file that a database, or one of its archives, installs.
+ * @typedef {object} FileRecord
+ * @property {string} id
+ * @property {'file'} kind
+ * @property {number | null} sizeBytes
+ * @property {string | null} hash
+ * @property {string | null} downloadUrl
+ * @property {string[]} filterTags Its tags as FILTER compares them (see normalizeTagName).
+ * @property {string} path
+ * @property {string} name
+ * @property {string} badge
+ * @property {TagsField[]} primaryFields
+ * @property {TextField[]} details
+ * @property {string} [dbId] The database it is of, when databases are combined.
+ */
+
+/**
+ * A folder that a database, or one of its archives, declares.
+ * @typedef {object} FolderRecord
+ * @property {string} id
+ * @property {'folder'} kind
+ * @property {null} downloadUrl
+ * @property {string[]} filterTags
+ * @property {string} path
+ * @property {string} name
+ * @property {string} badge
+ * @property {TagsField[]} primaryFields
+ * @property {TextField[]} details
+ * @property {string} [dbId]
+ */
+
+/** @typedef {FileRecord | FolderRecord} EntryRecord */
+
+/**
+ * A file or a folder in a tree. A collided path (see combine.js) is one too, with its versions inside.
+ * @typedef {object} TreeNode
+ * @property {string} id
+ * @property {'file' | 'folder' | 'collision'} kind
+ * @property {string} name
+ * @property {string} path
+ * @property {string} badge
+ * @property {string | null} downloadUrl
+ * @property {(TagsField | TextField)[]} primaryFields
+ * @property {TextField[]} details
+ * @property {TreeNode[]} [children] A file has none.
+ * @property {string} [dbId] The database it is of, when databases are combined.
+ * @property {undefined} [comparison] Only a ComparedNode has it (see compare.js).
+ */
+
+/** @typedef {{ id: string, children: TreeNode[] }} Tree */
+
+/**
+ * An archive of a database, with the files and folders it installs.
+ * @typedef {object} ArchiveView
+ * @property {string} id
+ * @property {string} nodeId
+ * @property {string} title
+ * @property {string} summarySource
+ * @property {string | null} summaryLoadedFrom
+ * @property {Issue[]} issues
+ * @property {TagsField[]} primaryFields
+ * @property {TextField[]} details
+ * @property {EntryRecord[]} summaryRecords
+ * @property {Tree} tree
+ * @property {string} [dbId] The database it is of, when databases are combined.
+ * @property {undefined} [comparison] Only a ComparedArchive has it (see compare.js).
+ */
+
+/** @typedef {{ files: number, folders: number, archives: number }} EntryCounts */
+
+/**
+ * What a database says of itself.
+ * @typedef {object} DatabaseOverview
+ * @property {string} dbId
+ * @property {number} version
+ * @property {number} timestamp
+ * @property {string} timestampLabel
+ * @property {string | null} baseFilesUrl
+ * @property {string | null} defaultFilter
+ * @property {unknown[]} importedDatabases
+ * @property {Linux | null} linux
+ * @property {{ name: string, index: unknown }[]} tagDictionary
+ * @property {EntryCounts} counts
+ */
+
+/**
+ * Where a database, or a database list, was read from.
+ * @typedef {object} DatabaseSource
+ * @property {'url' | 'upload'} sourceKind
+ * @property {string} sourceLabel The URL it was opened from, or its file.
+ * @property {string | null} sourceUrl The URL that one led to.
+ * @property {string} [requestedUrl]
+ * @property {string | null} [standInUrl] The URL of the database read in its place.
+ * @property {string | null} [readThrough] The mirror it was read through.
+ * @property {string} containerType
+ * @property {string | null} extractedEntry
+ * @property {string} [contentHash] What tells an uploaded file by its content.
+ */
+
+/**
+ * A database, read and checked.
+ * @typedef {object} Inspection
+ * @property {DatabaseSource} source
+ * @property {Issue[]} issues
+ * @property {EntryRecord[]} filesystemRecords
+ * @property {DatabaseOverview} overview
+ * @property {Tree} filesystemTree
+ * @property {ArchiveView[]} archiveViews
+ */
+
+/**
+ * A FILTER, and what it leaves.
+ * @typedef {object} ActiveFilter
+ * @property {string} rawInput
+ * @property {string} appliedInput
+ * @property {string[]} positiveTerms
+ * @property {string[]} negativeTerms
+ * @property {boolean} isActive
+ * @property {boolean} isFiltering
+ * @property {boolean} hasWarnings
+ * @property {boolean} hasError
+ * @property {EntryCounts} resultCounts
+ */
+
+/** @typedef {Inspection & { activeFilter: ActiveFilter }} FilteredInspection */
+
+/**
+ * A section of a database list.
+ * @typedef {object} ListEntry
+ * @property {string} key
+ * @property {string} dbId
+ * @property {string} dbUrl
+ * @property {string | null} sectionFilter
+ * @property {string} defaultFilter
+ * @property {boolean} defaultFilterPresent
+ * @property {boolean} defaultFilterExplicit
+ */
+
+/** @typedef {{ entries: ListEntry[], defaultFilter: string, defaultFilterPresent: boolean }} DatabaseList */
+
+/** @typedef {{ kind: 'database', inspection: Inspection }} LoadedDatabase */
+/** @typedef {{ kind: 'ini', source: DatabaseSource } & DatabaseList} LoadedList */
+/** @typedef {LoadedDatabase | LoadedList} LoadedSource */
+
+/**
+ * What one of several uploaded files holds.
+ * @typedef {{ kind: 'database', dbId: string } | ({ kind: 'ini' } & DatabaseList)} UploadCandidate
+ */
+
+/**
+ * A database of the catalog.
+ * @typedef {object} CatalogEntry
+ * @property {string} key
+ * @property {string} dbId
+ * @property {boolean} [dbIdApproximate] Whether its db_id is a guess, from its URL.
+ * @property {string} dbUrl
+ * @property {string[]} [matchDbUrls] Other URLs it is known by.
+ * @property {string} title
+ */
+
+/** What a file holds, before it is inspected: a JSON document, or a database list. */
+/** @typedef {{ containerType: string, entryName: string | null }} DecodedContainer */
+/** @typedef {{ documentType: 'json', json: unknown } & DecodedContainer} DecodedJson */
+/** @typedef {{ documentType: 'ini' } & DatabaseList & DecodedContainer} DecodedList */
+/** @typedef {DecodedJson | DecodedList} DecodedSource */
+
+/** @typedef {{ url: string, fileName: string }} ReleaseDownload */
+/** @typedef {{ byIndex: Map<number, string[]>, byName: Map<string, number> }} TagLookup */
+/** @typedef {{ displayPath: string, usesLegacyExternalPath: boolean }} DisplayPath */
+/** @typedef {{ ok: true, value: string } | { ok: false, reason: string }} PathCheck */
+/** @typedef {Omit<ActiveFilter, 'positiveTerms' | 'negativeTerms' | 'resultCounts'> & { positiveTerms: Set<string>, negativeTerms: Set<string>, issues: Omit<Issue, 'id'>[] }} FilterState */
+
+/**
+ * What the size estimate reads: the files of an inspection, or of several combined.
+ * @typedef {{ filesystemRecords: SizedRecord[], archiveViews: { summaryRecords: SizedRecord[] }[] }} StoredFiles
+ */
+/** @typedef {Pick<FileRecord, 'kind' | 'path' | 'sizeBytes'> | Pick<FolderRecord, 'kind' | 'path'>} SizedRecord */
+
+/**
+ * @param {File} file
+ * @returns {Promise<LoadedSource>}
+ */
 export async function loadDatabaseSourceFile(file) {
   return loadDatabaseSourceBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 
-// An uploaded source: `name` decides how it is read, and `label` (a file name, or a path inside a
-// dropped folder) is how it is shown.
+/**
+ * An uploaded source: `name` decides how it is read, and `label` (a file name, or a path inside a
+ * dropped folder) is how it is shown.
+ * @param {Uint8Array} bytes
+ * @param {string} name
+ * @param {string} [label]
+ * @returns {Promise<LoadedSource>}
+ */
 export async function loadDatabaseSourceBytes(bytes, name, label = name) {
   const decoded = decodeSupportedSource(bytes, name);
 
@@ -81,8 +309,13 @@ export async function loadDatabaseSourceBytes(bytes, name, label = name) {
   });
 }
 
-// Reads one of several uploaded files without inspecting it: a database JSON that Downloader
-// would accept, or a database list with at least one database. Anything else is null.
+/**
+ * Reads one of several uploaded files without inspecting it: a database JSON that Downloader
+ * would accept, or a database list with at least one database. Anything else is null.
+ * @param {Uint8Array} bytes
+ * @param {string} name
+ * @returns {UploadCandidate | null}
+ */
 export function readUploadCandidate(bytes, name) {
   let decoded;
   try {
@@ -103,7 +336,11 @@ export function readUploadCandidate(bytes, name) {
   return isDownloaderDatabase(decoded.json) ? { kind: 'database', dbId: decoded.json.db_id } : null;
 }
 
-// The checks Downloader makes before it uses a database (DbEntity), plus a usable db_id.
+/**
+ * The checks Downloader makes before it uses a database (DbEntity), plus a usable db_id.
+ * @param {unknown} json
+ * @returns {json is Record<string, unknown> & { db_id: string }}
+ */
 export function isDownloaderDatabase(json) {
   if (!isPlainObject(json) || typeof json.db_id !== 'string' || !json.db_id.trim()) {
     return false;
@@ -113,7 +350,7 @@ export function isDownloaderDatabase(json) {
   const optionalRecords = ['zips', 'archives', 'tag_dictionary'].filter((key) => Object.hasOwn(json, key));
   return (
     Number.isInteger(version) &&
-    version >= 0 &&
+    /** @type {number} */ (version) >= 0 &&
     Number.isInteger(json.timestamp) &&
     isPlainObject(json.files) &&
     isPlainObject(json.folders) &&
@@ -123,8 +360,13 @@ export function isDownloaderDatabase(json) {
   );
 }
 
-// Loads the source at `input`. A reload asks the website again instead of reusing the browser's
-// cached copy.
+/**
+ * Loads the source at `input`. A reload asks the website again instead of reusing the browser's
+ * cached copy.
+ * @param {string} input
+ * @param {{ reload?: boolean }} [options]
+ * @returns {Promise<LoadedSource>}
+ */
 export async function loadDatabaseSourceUrl(input, { reload = false } = {}) {
   const requestedUrl = normalizeSupportedSourceUrl(input);
   const standInUrl = REMOTE_SOURCE_URL_ALIASES.get(requestedUrl) ?? null;
@@ -142,6 +384,7 @@ export async function loadDatabaseSourceUrl(input, { reload = false } = {}) {
   });
 }
 
+/** @returns {Promise<CatalogEntry[]>} */
 export async function loadRuntimeDatabaseCatalog() {
   const [updateAllResponse, multiDatabasesResponse] = await Promise.all([
     fetch(UPDATE_ALL_DATABASES_SOURCE_URL),
@@ -171,6 +414,22 @@ export async function loadRuntimeDatabaseCatalog() {
   );
 }
 
+/**
+ * @overload
+ * @param {Inspection} inspection
+ * @param {string} rawFilterInput
+ * @returns {FilteredInspection}
+ */
+/**
+ * @overload
+ * @param {null} inspection
+ * @param {string} rawFilterInput
+ * @returns {null}
+ */
+/**
+ * @param {Inspection | null} inspection
+ * @param {string} rawFilterInput
+ */
 export function applyInspectionFilter(inspection, rawFilterInput) {
   if (!inspection) {
     return null;
@@ -228,6 +487,10 @@ export function applyInspectionFilter(inspection, rawFilterInput) {
   };
 }
 
+/**
+ * @param {StoredFiles | null} inspection
+ * @param {number} clusterSizeBytes
+ */
 export function summarizeInspectionStorage(inspection, clusterSizeBytes) {
   const fileSizes = collectInspectionFileSizes(inspection);
   const rawBytes = fileSizes.reduce((sum, size) => sum + size, 0);
@@ -240,6 +503,12 @@ export function summarizeInspectionStorage(inspection, clusterSizeBytes) {
   };
 }
 
+/** @typedef {ReturnType<typeof summarizeInspectionStorage>} StorageSummary */
+
+/**
+ * @param {number[]} fileSizes
+ * @param {number} clusterSizeBytes
+ */
 export function calculateClusteredFileBytes(fileSizes, clusterSizeBytes) {
   const normalizedClusterSize = Number(clusterSizeBytes);
   if (!Number.isFinite(normalizedClusterSize) || normalizedClusterSize <= 0) {
@@ -259,6 +528,7 @@ export function calculateClusteredFileBytes(fileSizes, clusterSizeBytes) {
   }, 0);
 }
 
+/** @param {number | null} value */
 export function formatBytes(value) {
   if (!Number.isFinite(value)) {
     return 'Unknown size';
@@ -269,13 +539,14 @@ export function formatBytes(value) {
   }
 
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const exponent = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  const amount = value / 1024 ** exponent;
+  const exponent = Math.min(Math.floor(Math.log(/** @type {number} */ (value)) / Math.log(1024)), units.length - 1);
+  const amount = /** @type {number} */ (value) / 1024 ** exponent;
   const digits = amount >= 100 || exponent === 0 ? 0 : 1;
 
   return `${amount.toFixed(digits)} ${units[exponent]}`;
 }
 
+/** @param {number} value */
 export function formatTimestamp(value) {
   if (!Number.isFinite(value)) {
     return 'Unknown timestamp';
@@ -292,6 +563,11 @@ export function formatTimestamp(value) {
   }).format(date);
 }
 
+/**
+ * @param {DecodedSource} decoded
+ * @param {DatabaseSource} source
+ * @returns {Promise<LoadedSource>}
+ */
 async function buildLoadedSource(decoded, source) {
   if (decoded.documentType === 'json') {
     return {
@@ -309,6 +585,10 @@ async function buildLoadedSource(decoded, source) {
   };
 }
 
+/**
+ * @param {string} input
+ * @param {{ baseUrl?: string | null }} [options]
+ */
 function normalizeSupportedSourceUrl(input, { baseUrl = null } = {}) {
   let parsedUrl;
   try {
@@ -329,6 +609,10 @@ function normalizeSupportedSourceUrl(input, { baseUrl = null } = {}) {
   return parsedUrl.toString();
 }
 
+/**
+ * @param {string} url
+ * @param {{ reload?: boolean }} [options]
+ */
 async function fetchSupportedSource(url, { reload = false } = {}) {
   const { bytes, fallbackName, finalUrl, readThrough } = await fetchSourceBytes(url, { reload });
   const decoded = decodeSupportedSource(bytes, fallbackName, {
@@ -342,6 +626,7 @@ async function fetchSupportedSource(url, { reload = false } = {}) {
   };
 }
 
+/** @param {string} url */
 async function fetchJsonish(url) {
   const { bytes, fallbackName, finalUrl } = await fetchSourceBytes(url);
   const decoded = decodeJsonish(bytes, fallbackName);
@@ -352,9 +637,13 @@ async function fetchJsonish(url) {
   };
 }
 
-// A source's bytes. One read through the release mirror keeps the release download as its URL, so
-// what it names relatively (an archive's summary file) resolves against the release, and says so
-// in `readThrough`.
+/**
+ * A source's bytes. One read through the release mirror keeps the release download as its URL, so
+ * what it names relatively (an archive's summary file) resolves against the release, and says so
+ * in `readThrough`.
+ * @param {string} url
+ * @param {{ reload?: boolean }} [options]
+ */
 async function fetchSourceBytes(url, { reload = false } = {}) {
   const { response, release } = await fetchRemoteResource(url, { reload });
   if (!response.ok) {
@@ -369,7 +658,11 @@ async function fetchSourceBytes(url, { reload = false } = {}) {
   };
 }
 
-// The response for `url`, and the release download it is when it was read through the mirror.
+/**
+ * The response for `url`, and the release download it is when it was read through the mirror.
+ * @param {string} url
+ * @param {{ reload?: boolean }} [options]
+ */
 async function fetchRemoteResource(url, { reload = false } = {}) {
   /** @type {RequestInit} */
   const init = reload ? { redirect: 'follow', cache: 'no-cache' } : { redirect: 'follow' };
@@ -394,7 +687,11 @@ async function fetchRemoteResource(url, { reload = false } = {}) {
   }
 }
 
-// A release download through the mirror, or null when the mirror cannot give it.
+/**
+ * A release download through the mirror, or null when the mirror cannot give it.
+ * @param {string} releaseUrl
+ * @param {RequestInit} init
+ */
 async function fetchThroughReleaseProxy(releaseUrl, init) {
   try {
     const response = await fetch(`${GITHUB_RELEASE_PROXY_URL}${releaseUrl}`, init);
@@ -404,10 +701,14 @@ async function fetchThroughReleaseProxy(releaseUrl, init) {
   }
 }
 
-// A GitHub release download ({ url, fileName }), or null when `url` is not one. GitHub sends no CORS
-// headers for release downloads, at any step of their redirects, so browsers cannot read them
-// directly: the page reads them through a mirror (GITHUB_RELEASE_PROXY_URL), and when that fails
-// too, they can only be downloaded.
+/**
+ * A GitHub release download ({ url, fileName }), or null when `url` is not one. GitHub sends no CORS
+ * headers for release downloads, at any step of their redirects, so browsers cannot read them
+ * directly: the page reads them through a mirror (GITHUB_RELEASE_PROXY_URL), and when that fails
+ * too, they can only be downloaded.
+ * @param {string} url
+ * @returns {ReleaseDownload | null}
+ */
 export function findGitHubReleaseDownload(url) {
   let parsedUrl;
   try {
@@ -431,8 +732,12 @@ export function findGitHubReleaseDownload(url) {
   return { url: parsedUrl.toString(), fileName };
 }
 
-// The GitHub release downloads named in a message, such as the errors of the sources that failed.
+/**
+ * The GitHub release downloads named in a message, such as the errors of the sources that failed.
+ * @param {string} message
+ */
 export function findGitHubReleaseDownloads(message) {
+  /** @type {ReleaseDownload[]} */
   const downloads = [];
   for (const [candidate] of String(message).matchAll(/https:\/\/(?:www\.)?github\.com\/\S+/g)) {
     const download = findGitHubReleaseDownload(candidate.replace(/[.,;:)]+$/, ''));
@@ -444,6 +749,12 @@ export function findGitHubReleaseDownloads(message) {
   return downloads;
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} sourceName
+ * @param {{ baseUrl?: string | null }} [options]
+ * @returns {DecodedSource}
+ */
 function decodeSupportedSource(bytes, sourceName, { baseUrl = null } = {}) {
   const lowerName = String(sourceName || '').toLowerCase();
   if (lowerName.endsWith('.zip') || looksLikeZip(bytes)) {
@@ -468,6 +779,10 @@ function decodeSupportedSource(bytes, sourceName, { baseUrl = null } = {}) {
   });
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} sourceName
+ */
 function decodeJsonish(bytes, sourceName) {
   const lowerName = String(sourceName || '').toLowerCase();
   if (lowerName.endsWith('.zip') || looksLikeZip(bytes)) {
@@ -489,12 +804,16 @@ function decodeJsonish(bytes, sourceName) {
   };
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} sourceName
+ */
 function unzipFileEntries(bytes, sourceName) {
   let archive;
   try {
     archive = unzipSync(bytes);
   } catch (error) {
-    throw new Error(`Could not unzip ${sourceName}: ${error.message}`, { cause: error });
+    throw new Error(`Could not unzip ${sourceName}: ${/** @type {Error} */ (error).message}`, { cause: error });
   }
 
   const entries = Object.entries(archive).filter(([name]) => !name.endsWith('/'));
@@ -505,20 +824,32 @@ function unzipFileEntries(bytes, sourceName) {
   return entries;
 }
 
-// Accepts decoded text or raw bytes; decoding failures are reported like parse failures.
+/**
+ * Accepts decoded text or raw bytes; decoding failures are reported like parse failures.
+ * @param {string | Uint8Array} content
+ * @param {string} sourceName
+ * @returns {unknown}
+ */
 function parseJsonContent(content, sourceName) {
   try {
     return JSON.parse(typeof content === 'string' ? content : strFromU8(content));
   } catch (error) {
-    throw new Error(`Could not parse JSON inside ${sourceName}: ${error.message}`, { cause: error });
+    throw new Error(`Could not parse JSON inside ${sourceName}: ${/** @type {Error} */ (error).message}`, { cause: error });
   }
 }
 
+/**
+ * @param {string} text
+ * @param {string} sourceName
+ * @param {{ containerType: string, entryName: string | null, baseUrl: string | null }} source
+ * @returns {DecodedSource}
+ */
 function parseSupportedSourceText(text, sourceName, { containerType, entryName, baseUrl }) {
   const lowerName = String(sourceName || '').toLowerCase();
   const inferredJsonContainerType = entryName ? containerType : 'json';
   const inferredIniContainerType = entryName ? containerType : 'ini';
 
+  /** @returns {DecodedSource} */
   function parseJson() {
     return {
       documentType: 'json',
@@ -528,6 +859,7 @@ function parseSupportedSourceText(text, sourceName, { containerType, entryName, 
     };
   }
 
+  /** @returns {DecodedSource} */
   function parseIni() {
     try {
       const parsedIni = parseDatabaseListIni(text, sourceName, { baseUrl });
@@ -540,7 +872,7 @@ function parseSupportedSourceText(text, sourceName, { containerType, entryName, 
         entryName,
       };
     } catch (error) {
-      throw new Error(`Could not parse INI inside ${sourceName}: ${error.message}`, { cause: error });
+      throw new Error(`Could not parse INI inside ${sourceName}: ${/** @type {Error} */ (error).message}`, { cause: error });
     }
   }
 
@@ -558,16 +890,21 @@ function parseSupportedSourceText(text, sourceName, { containerType, entryName, 
     try {
       return parseIni();
     } catch (iniError) {
-      throw new Error(`${jsonError.message} ${iniError.message}`, { cause: iniError });
+      throw new Error(`${/** @type {Error} */ (jsonError).message} ${/** @type {Error} */ (iniError).message}`, { cause: iniError });
     }
   }
 }
 
+/** @param {string} name */
 function isSupportedSourceEntry(name) {
   const lowerName = String(name || '').toLowerCase();
   return lowerName.endsWith('.json') || lowerName.endsWith('.ini');
 }
 
+/**
+ * @param {[string, Uint8Array][]} entries
+ * @param {string} archiveName
+ */
 function pickSupportedSourceEntry(entries, archiveName) {
   const preferredExtension = archiveName.endsWith('.ini.zip')
     ? '.ini'
@@ -591,9 +928,17 @@ function pickSupportedSourceEntry(entries, archiveName) {
   );
 }
 
+/**
+ * @param {string} source
+ * @param {string} sourceName
+ * @param {{ baseUrl?: string | null }} [options]
+ * @returns {DatabaseList}
+ */
 function parseDatabaseListIni(source, sourceName, { baseUrl = null } = {}) {
   const lines = String(source).replaceAll('\r\n', '\n').split('\n');
+  /** @type {Pick<ListEntry, 'dbId' | 'dbUrl' | 'defaultFilter' | 'defaultFilterPresent'>[]} */
   const entries = [];
+  /** @type {(typeof entries[number] & { line: number }) | null} */
   let currentEntry = null;
   let ignoredSectionActive = false;
   let ignoredSectionName = '';
@@ -708,31 +1053,45 @@ function parseDatabaseListIni(source, sourceName, { baseUrl = null } = {}) {
   };
 }
 
+/** @param {string} sectionName */
 function isIgnoredDatabaseListSection(sectionName) {
   return String(sectionName).trim().toLowerCase() === 'mister';
 }
 
-// Expands the `[mister]` inheritance token used by INI entry filters and database defaults.
+/**
+ * Expands the `[mister]` inheritance token used by INI entry filters and database defaults.
+ * @param {string | null | undefined} filterValue
+ * @param {string} inheritedFilterValue
+ */
 export function resolveInheritedFilterValue(filterValue, inheritedFilterValue) {
   return String(filterValue || '')
     .replaceAll(/\[\s*mister\s*\]/gi, inheritedFilterValue)
     .trim();
 }
 
+/**
+ * @param {string} input
+ * @param {{ baseUrl?: string | null, dbId?: string }} [options]
+ */
 function normalizeReferencedDatabaseUrl(input, { baseUrl = null, dbId = '' } = {}) {
   try {
     return normalizeSupportedSourceUrl(input, { baseUrl });
   } catch (error) {
     if (dbId) {
-      throw new Error(`Section [${dbId}] has an invalid database URL. ${error.message}`, { cause: error });
+      throw new Error(`Section [${dbId}] has an invalid database URL. ${/** @type {Error} */ (error).message}`, { cause: error });
     }
 
     throw error;
   }
 }
 
+/**
+ * @param {string} source
+ * @returns {CatalogEntry[]}
+ */
 function parseRuntimeDatabaseCatalog(source) {
   const normalizedSource = String(source).replaceAll('\r\n', '\n');
+  /** @type {Map<string, string>} */
   const constants = new Map();
 
   for (const line of normalizedSource.split('\n')) {
@@ -742,6 +1101,7 @@ function parseRuntimeDatabaseCatalog(source) {
     }
   }
 
+  /** @type {CatalogEntry[]} */
   const entries = [];
 
   for (const line of normalizedSource.split('\n')) {
@@ -775,8 +1135,14 @@ function parseRuntimeDatabaseCatalog(source) {
   return entries;
 }
 
+/**
+ * @param {string} source
+ * @returns {CatalogEntry[]}
+ */
 export function parseMultiDatabasesCatalog(source) {
+  /** @type {CatalogEntry[]} */
   const entries = [];
+  /** @type {Set<string>} */
   const seenDatabaseUrls = new Set();
 
   for (const line of String(source).replaceAll('\r\n', '\n').split('\n')) {
@@ -827,10 +1193,15 @@ export function parseMultiDatabasesCatalog(source) {
   return entries;
 }
 
+/**
+ * @param {CatalogEntry[]} updateAllEntries
+ * @param {CatalogEntry[]} multiDatabasesEntries
+ */
 export function mergeRuntimeDatabaseCatalogEntries(updateAllEntries, multiDatabasesEntries) {
   const knownDatabaseUrls = new Set(
     updateAllEntries.map((entry) => normalizeComparableUrl(entry.dbUrl)).filter(Boolean),
   );
+  /** @type {CatalogEntry[]} */
   const newMultiDatabasesEntries = [];
 
   for (const entry of multiDatabasesEntries) {
@@ -846,6 +1217,7 @@ export function mergeRuntimeDatabaseCatalogEntries(updateAllEntries, multiDataba
   return [...updateAllEntries, ...newMultiDatabasesEntries];
 }
 
+/** @param {string} line */
 function parseMultiDatabasesCatalogTitle(line) {
   const firstCellMatch = String(line).match(/^\s*\|\s*(.*?)\s*\|/);
   if (!firstCellMatch) {
@@ -857,6 +1229,7 @@ function parseMultiDatabasesCatalogTitle(line) {
   return (linkMatch?.[1] || cell).replaceAll(/\\([\\`*_[\]{}()#+\-.!|>])/g, '$1').trim();
 }
 
+/** @param {string} databaseUrl */
 function deriveCatalogDbIdFromUrl(databaseUrl) {
   try {
     const pathSegments = new URL(databaseUrl).pathname.split('/').filter(Boolean);
@@ -867,7 +1240,10 @@ function deriveCatalogDbIdFromUrl(databaseUrl) {
   }
 }
 
-// Canonical form used to compare database URLs (catalog de-duplication, loop detection).
+/**
+ * Canonical form used to compare database URLs (catalog de-duplication, loop detection).
+ * @param {string | null | undefined} value
+ */
 export function normalizeComparableUrl(value) {
   try {
     return new URL(String(value).trim()).toString().toLowerCase();
@@ -876,6 +1252,10 @@ export function normalizeComparableUrl(value) {
   }
 }
 
+/**
+ * @param {string} token
+ * @param {Map<string, string>} constants
+ */
 function resolvePythonScalar(token, constants) {
   const value = String(token).trim();
   if (!value) {
@@ -896,10 +1276,17 @@ function resolvePythonScalar(token, constants) {
   return '';
 }
 
+/** @param {Uint8Array} bytes */
 function looksLikeZip(bytes) {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
+/**
+ * @param {Record<string, unknown>} rawDatabase
+ * @param {number} version
+ * @param {Issue[]} issues
+ * @returns {Record<string, unknown>}
+ */
 function deriveInspectableArchives(rawDatabase, version, issues) {
   const explicitArchives = asRecord(rawDatabase.archives);
 
@@ -929,12 +1316,18 @@ function deriveInspectableArchives(rawDatabase, version, issues) {
   };
 }
 
+/**
+ * @param {string} zipId
+ * @param {unknown} zip
+ */
 function convertLegacyZipToArchive(zipId, zip) {
   const legacyZip = asRecord(zip);
   const targetFolderPath = getString(legacyZip.target_folder_path);
   const usesLegacyExternalPath = Boolean(targetFolderPath?.startsWith('|'));
-  const normalizedTargetFolder = usesLegacyExternalPath ? targetFolderPath.slice(1) : targetFolderPath;
-  const extract = LEGACY_ZIP_KIND_TO_ARCHIVE_EXTRACT[getString(legacyZip.kind)] || getString(legacyZip.kind);
+  const normalizedTargetFolder = usesLegacyExternalPath ? /** @type {string} */ (targetFolderPath).slice(1) : targetFolderPath;
+  const extract =
+    LEGACY_ZIP_KIND_TO_ARCHIVE_EXTRACT[/** @type {string} */ (getString(legacyZip.kind))] || getString(legacyZip.kind);
+  /** @type {Record<string, unknown>} */
   const archive = {
     __legacyZip: true,
     format: getString(legacyZip.format) || 'zip',
@@ -959,6 +1352,10 @@ function convertLegacyZipToArchive(zipId, zip) {
   return archive;
 }
 
+/**
+ * @param {{ summary: unknown, archivePathKind: unknown, extractMode: unknown }} legacy
+ * @returns {Record<string, unknown>}
+ */
 function convertLegacyZipSummary({ summary, archivePathKind, extractMode }) {
   const summaryRecord = isPlainObject(summary) ? summary : {};
   const files = asRecord(summaryRecord.files);
@@ -966,6 +1363,7 @@ function convertLegacyZipSummary({ summary, archivePathKind, extractMode }) {
   const shouldForcePext = extractMode === 'all' && archivePathKind === 'pext';
   const shouldRemovePext = extractMode === 'all' && archivePathKind !== 'pext';
 
+  /** @param {Record<string, unknown>} entry */
   const adjustPextPath = (entry) => {
     if (shouldForcePext) {
       entry.path = 'pext';
@@ -993,6 +1391,7 @@ function convertLegacyZipSummary({ summary, archivePathKind, extractMode }) {
   };
 }
 
+/** @param {unknown} file */
 function reverseLegacyZipFileSummaryFields(file) {
   const entry = isPlainObject(file) ? { ...file } : {};
   renameField(entry, 'zip_id', 'arc_id');
@@ -1000,12 +1399,18 @@ function reverseLegacyZipFileSummaryFields(file) {
   return entry;
 }
 
+/** @param {unknown} folder */
 function reverseLegacyZipFolderSummaryFields(folder) {
   const entry = isPlainObject(folder) ? { ...folder } : {};
   renameField(entry, 'zip_id', 'arc_id');
   return entry;
 }
 
+/**
+ * @param {Record<string, unknown>} record
+ * @param {string} fromKey
+ * @param {string} toKey
+ */
 function renameField(record, fromKey, toKey) {
   if (Object.hasOwn(record, fromKey)) {
     record[toKey] = record[fromKey];
@@ -1013,14 +1418,20 @@ function renameField(record, fromKey, toKey) {
   }
 }
 
+/**
+ * @param {unknown} rawDatabase
+ * @param {DatabaseSource} source
+ * @returns {Promise<Inspection>}
+ */
 async function inspectDatabase(rawDatabase, source) {
   if (!isPlainObject(rawDatabase)) {
     throw new Error('The loaded file does not contain a JSON object.');
   }
 
+  /** @type {Issue[]} */
   const issues = [];
   const rawVersion = rawDatabase.v;
-  const version = Number.isInteger(rawVersion) ? rawVersion : 0;
+  const version = Number.isInteger(rawVersion) ? /** @type {number} */ (rawVersion) : 0;
   const dbId = getString(rawDatabase.db_id) || '';
   const timestamp = Number(rawDatabase.timestamp);
   const files = asRecord(rawDatabase.files);
@@ -1051,7 +1462,7 @@ async function inspectDatabase(rawDatabase, source) {
     addIssue(issues, 'info', 'database', '`v` is omitted, so the effective version is 0.');
   } else if (!Number.isInteger(rawVersion)) {
     addIssue(issues, 'warning', 'database', '`v` should be an integer.');
-  } else if (rawVersion > 1) {
+  } else if (/** @type {number} */ (rawVersion) > 1) {
     addIssue(
       issues,
       'warning',
@@ -1145,7 +1556,7 @@ async function inspectDatabase(rawDatabase, source) {
       timestamp,
       timestampLabel: formatTimestamp(timestamp),
       baseFilesUrl: dbBaseFilesUrl,
-      defaultFilter: getString(rawDatabase.default_options?.filter),
+      defaultFilter: getString(/** @type {{ filter?: unknown } | null | undefined} */ (rawDatabase.default_options)?.filter),
       importedDatabases: Array.isArray(rawDatabase.db_files) ? rawDatabase.db_files : [],
       linux: readLinux(rawDatabase.linux),
       tagDictionary: allTagNames,
@@ -1160,13 +1571,18 @@ async function inspectDatabase(rawDatabase, source) {
   };
 }
 
-// The Linux system a database updates MiSTer to (its `linux`), or null when it brings none. A part that
-// is missing, or not what it should be, is null: a database is anybody's file.
+/**
+ * The Linux system a database updates MiSTer to (its `linux`), or null when it brings none. A part that
+ * is missing, or not what it should be, is null: a database is anybody's file.
+ * @param {unknown} linux
+ * @returns {Linux | null}
+ */
 function readLinux(linux) {
   if (!isPlainObject(linux)) {
     return null;
   }
 
+  /** @param {unknown} value */
   const textOf = (value) => getString(typeof value === 'number' ? String(value) : value);
   return {
     version: textOf(linux.version),
@@ -1176,6 +1592,19 @@ function readLinux(linux) {
   };
 }
 
+/**
+ * @param {{
+ *   archiveId: string,
+ *   archive: unknown,
+ *   dbVersion: number,
+ *   dbId: string,
+ *   databaseBaseFilesUrl: string | null,
+ *   sourceUrl: string | null,
+ *   tagLookup: TagLookup,
+ *   issues: Issue[],
+ * }} source
+ * @returns {Promise<ArchiveView>}
+ */
 async function buildArchiveView({
   archiveId,
   archive,
@@ -1186,6 +1615,7 @@ async function buildArchiveView({
   tagLookup,
   issues,
 }) {
+  /** @type {Issue[]} */
   const localIssues = [];
   const issueContext = archiveId || 'archive';
   const archiveRecord = isPlainObject(archive) ? archive : {};
@@ -1215,8 +1645,10 @@ async function buildArchiveView({
     );
   }
 
+  /** @type {Record<string, unknown> | null} */
   let summary = null;
   let summarySource = 'missing';
+  /** @type {string | null} */
   let loadedSummaryFile = null;
 
   if (isPlainObject(archiveRecord.summary_file)) {
@@ -1240,11 +1672,11 @@ async function buildArchiveView({
                 archivePathKind: getString(archiveRecord.path),
                 extractMode: getString(archiveRecord.extract),
               })
-            : decoded.json;
+            : /** @type {Record<string, unknown> | null} */ (decoded.json);
           const summaryFileKind = decoded.containerType === 'zip' ? '.json.zip' : '.json';
           summarySource = `${archiveRecord.__legacyZip ? 'legacy ' : ''}summary_file (${summaryFileKind})`;
         } catch (error) {
-          addIssue(localIssues, 'error', issueContext, `Could not load summary_file: ${error.message}`);
+          addIssue(localIssues, 'error', issueContext, `Could not load summary_file: ${/** @type {Error} */ (error).message}`);
         }
       }
     }
@@ -1327,6 +1759,20 @@ async function buildArchiveView({
   };
 }
 
+/**
+ * @param {{
+ *   archiveRecord: Record<string, unknown>,
+ *   archivePath: string,
+ *   archiveUsesLegacyExternalPath: boolean,
+ *   archiveFile: Record<string, unknown>,
+ *   summarySource: string,
+ *   loadedSummaryFile: string | null,
+ *   summaryFiles: Record<string, unknown>,
+ *   summaryFolders: Record<string, unknown>,
+ *   archiveBaseFilesUrl: string | null,
+ * }} archive
+ * @returns {TextField[]}
+ */
 function buildArchiveDetails({
   archiveRecord,
   archivePath,
@@ -1359,6 +1805,19 @@ function buildArchiveDetails({
   ];
 }
 
+/**
+ * @param {{
+ *   scope: string,
+ *   context: string,
+ *   path: string,
+ *   dbVersion: number,
+ *   dbId: string,
+ *   folder: unknown,
+ *   tagLookup: TagLookup,
+ *   issues: Issue[],
+ * }} source
+ * @returns {FolderRecord}
+ */
 function buildFolderRecord({ scope, context, path, dbVersion, dbId, folder, tagLookup, issues }) {
   const folderRecord = isPlainObject(folder) ? folder : {};
   const pathInfo = normalizeDestinationPathForDisplay(path, dbVersion);
@@ -1379,6 +1838,20 @@ function buildFolderRecord({ scope, context, path, dbVersion, dbId, folder, tagL
   };
 }
 
+/**
+ * @param {{
+ *   scope: string,
+ *   context: string,
+ *   path: string,
+ *   dbVersion: number,
+ *   dbId: string,
+ *   file: unknown,
+ *   tagLookup: TagLookup,
+ *   issues: Issue[],
+ *   baseFilesUrl: string | null,
+ * }} source
+ * @returns {FileRecord}
+ */
 function buildFileRecord({
   scope,
   context,
@@ -1435,6 +1908,19 @@ function buildFileRecord({
   };
 }
 
+/**
+ * @param {{
+ *   archiveId: string,
+ *   path: string,
+ *   dbVersion: number,
+ *   dbId: string,
+ *   folder: unknown,
+ *   tagLookup: TagLookup,
+ *   issues: Issue[],
+ *   localIssues: Issue[],
+ * }} source
+ * @returns {FolderRecord}
+ */
 function buildArchiveFolderRecord({
   archiveId,
   path,
@@ -1484,6 +1970,22 @@ function buildArchiveFolderRecord({
   };
 }
 
+/**
+ * @param {{
+ *   archiveId: string,
+ *   path: string,
+ *   dbVersion: number,
+ *   dbId: string,
+ *   file: unknown,
+ *   archiveExtractMode: string | null,
+ *   tagLookup: TagLookup,
+ *   issues: Issue[],
+ *   localIssues: Issue[],
+ *   archiveBaseFilesUrl: string | null,
+ *   databaseBaseFilesUrl: string | null,
+ * }} source
+ * @returns {FileRecord}
+ */
 function buildArchiveFileRecord({
   archiveId,
   path,
@@ -1569,14 +2071,19 @@ function buildArchiveFileRecord({
   };
 }
 
-// Puts each entry's tags in order of how rarely the database uses them, rarest first, so the tags
-// that tell entries apart come first; tags used as often keep their order. The counts cover the
-// whole database (its files, folders and archive entries), so filters do not change the order.
-// Trees and filtered views share these lists, so they all follow it.
+/**
+ * Puts each entry's tags in order of how rarely the database uses them, rarest first, so the tags
+ * that tell entries apart come first; tags used as often keep their order. The counts cover the
+ * whole database (its files, folders and archive entries), so filters do not change the order.
+ * Trees and filtered views share these lists, so they all follow it.
+ * @param {EntryRecord[]} records
+ */
 function sortTagsByRareness(records) {
+  /** @type {EntryTag[][]} */
   const tagLists = records
     .map((record) => record.primaryFields.find((field) => field.kind === 'tags')?.value)
     .filter(Array.isArray);
+  /** @type {Map<string, number>} */
   const uses = new Map();
   for (const tags of tagLists) {
     for (const tag of tags) {
@@ -1584,11 +2091,13 @@ function sortTagsByRareness(records) {
     }
   }
   for (const tags of tagLists) {
-    tags.sort((left, right) => uses.get(left.key) - uses.get(right.key));
+    tags.sort((left, right) => /** @type {number} */ (uses.get(left.key)) - /** @type {number} */ (uses.get(right.key)));
   }
 }
 
+/** @param {EntryTag[]} tags */
 function buildPrimaryFields(tags) {
+  /** @type {TagsField[]} */
   const fields = [];
 
   if (Array.isArray(tags) && tags.length) {
@@ -1598,6 +2107,11 @@ function buildPrimaryFields(tags) {
   return fields;
 }
 
+/**
+ * @param {Record<string, unknown>} fileRecord
+ * @param {DisplayPath} pathInfo
+ * @returns {TextField[]}
+ */
 function buildFileInstallDetails(fileRecord, pathInfo) {
   return [
     { label: 'Overwrite', value: fileRecord.overwrite === false ? 'No' : 'Yes' },
@@ -1610,6 +2124,10 @@ function buildFileInstallDetails(fileRecord, pathInfo) {
   ];
 }
 
+/**
+ * @param {unknown} pathKind
+ * @param {boolean} usesLegacyExternalPath
+ */
 function buildExternalPathDetail(pathKind, usesLegacyExternalPath) {
   return {
     label: 'External path',
@@ -1617,7 +2135,9 @@ function buildExternalPathDetail(pathKind, usesLegacyExternalPath) {
   };
 }
 
+/** @param {{ hash: string | null, size: number | null }} content */
 function buildHashAndSizeDetails({ hash, size }) {
+  /** @type {TextField[]} */
   const details = [];
 
   if (hash) {
@@ -1627,18 +2147,20 @@ function buildHashAndSizeDetails({ hash, size }) {
   if (Number.isFinite(size)) {
     details.push({
       label: 'Size',
-      value: `${formatBytes(size)} (${size.toLocaleString()} bytes)`,
+      value: `${formatBytes(size)} (${/** @type {number} */ (size).toLocaleString()} bytes)`,
     });
   }
 
   return details;
 }
 
+/** @param {unknown} value */
 function normalizeRecordSize(value) {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) && numericValue >= 0 ? numericValue : null;
 }
 
+/** @param {StoredFiles | null} inspection */
 function collectInspectionFileSizes(inspection) {
   if (!inspection) {
     return [];
@@ -1646,9 +2168,10 @@ function collectInspectionFileSizes(inspection) {
 
   return collectInspectionFileRecords(inspection)
     .map((record) => record.sizeBytes)
-    .filter((size) => Number.isFinite(size));
+    .filter(/** @returns {size is number} */ (size) => Number.isFinite(size));
 }
 
+/** @param {StoredFiles | null} inspection */
 function countInspectionUnsizedFiles(inspection) {
   if (!inspection) {
     return 0;
@@ -1658,6 +2181,7 @@ function countInspectionUnsizedFiles(inspection) {
     .length;
 }
 
+/** @param {StoredFiles} inspection */
 function collectInspectionFileRecords(inspection) {
   const filesystemFiles = Array.isArray(inspection.filesystemRecords)
     ? inspection.filesystemRecords.filter((record) => record.kind === 'file')
@@ -1673,9 +2197,22 @@ function collectInspectionFileRecords(inspection) {
   return [...filesystemFiles, ...archiveFiles];
 }
 
-// Builds the folder/file tree of a list of records (sorted in place). With `caseInsensitive`,
-// paths that differ only in letter case share a node, which keeps the first record's names.
+/**
+ * A folder of a tree while it is built: what is inside it, by name.
+ * @typedef {{ id: string, childrenMap: Map<string, BuiltNode> }} BuiltFolder
+ */
+/** @typedef {TreeNode & { childrenMap?: BuiltFolder['childrenMap'], fromRecord?: boolean }} BuiltNode */
+
+/**
+ * Builds the folder/file tree of a list of records (sorted in place). With `caseInsensitive`,
+ * paths that differ only in letter case share a node, which keeps the first record's names.
+ * @param {EntryRecord[]} records
+ * @param {string} scope
+ * @param {{ caseInsensitive?: boolean }} [options]
+ * @returns {Tree}
+ */
 export function buildTreeFromRecords(records, scope, { caseInsensitive = false } = {}) {
+  /** @type {BuiltFolder} */
   const root = {
     id: `${scope}:root`,
     childrenMap: new Map(),
@@ -1688,6 +2225,12 @@ export function buildTreeFromRecords(records, scope, { caseInsensitive = false }
   return finalizeTreeNode(root);
 }
 
+/**
+ * @param {BuiltFolder} root
+ * @param {EntryRecord} record
+ * @param {string} scope
+ * @param {boolean} caseInsensitive
+ */
 function insertRecord(root, record, scope, caseInsensitive) {
   const normalizedPath = trimTrailingSlash(record.path);
   const segments = normalizedPath.split('/').filter(Boolean);
@@ -1749,17 +2292,21 @@ function insertRecord(root, record, scope, caseInsensitive) {
       child.details = record.details;
     }
 
-    current = child;
+    current = /** @type {BuiltFolder} */ (child);
   }
 }
 
+/**
+ * @param {BuiltFolder} node
+ * @returns {Tree}
+ */
 function finalizeTreeNode(node) {
   const children = [...node.childrenMap.values()]
     .map((child) =>
       child.childrenMap
         ? {
             ...child,
-            children: finalizeTreeNode(child).children,
+            children: finalizeTreeNode(/** @type {BuiltFolder} */ (child)).children,
           }
         : child,
     )
@@ -1777,8 +2324,14 @@ function finalizeTreeNode(node) {
   };
 }
 
+/**
+ * @param {Record<string, unknown>} dictionary
+ * @returns {TagLookup}
+ */
 function buildTagLookup(dictionary) {
+  /** @type {TagLookup['byIndex']} */
   const byIndex = new Map();
+  /** @type {TagLookup['byName']} */
   const byName = new Map();
 
   for (const [name, index] of Object.entries(dictionary || {})) {
@@ -1799,6 +2352,11 @@ function buildTagLookup(dictionary) {
   };
 }
 
+/**
+ * @param {unknown} rawTags
+ * @param {TagLookup} tagLookup
+ * @returns {EntryTag[]}
+ */
 function buildTagEntries(rawTags, tagLookup) {
   if (!Array.isArray(rawTags)) {
     return [];
@@ -1806,7 +2364,7 @@ function buildTagEntries(rawTags, tagLookup) {
 
   // `names` are the tag's names in the dictionary (several when it has aliases); `label` all of them.
   // `key` is the tag itself, however the entry names it: its dictionary number, else its name.
-  return rawTags.map((tag, index) => {
+  return rawTags.map((/** @type {unknown} */ tag, index) => {
     if (typeof tag === 'number') {
       const names = tagLookup.byIndex.get(tag) || [`#${tag}`];
       return {
@@ -1831,12 +2389,17 @@ function buildTagEntries(rawTags, tagLookup) {
   });
 }
 
+/**
+ * @param {unknown} rawTags
+ * @param {TagLookup} tagLookup
+ * @returns {string[]}
+ */
 function buildFilterTagNames(rawTags, tagLookup) {
   if (!Array.isArray(rawTags)) {
     return [];
   }
 
-  const tags = rawTags.flatMap((tag) => {
+  const tags = rawTags.flatMap((/** @type {unknown} */ tag) => {
     if (typeof tag === 'number') {
       return (tagLookup.byIndex.get(tag) || []).map((name) => normalizeTagName(name));
     }
@@ -1847,6 +2410,10 @@ function buildFilterTagNames(rawTags, tagLookup) {
   return [...new Set(tags.filter(Boolean))];
 }
 
+/**
+ * @param {string | null} baseUrl
+ * @param {string} path
+ */
 function resolveBasePathUrl(baseUrl, path) {
   if (!baseUrl) {
     return null;
@@ -1859,6 +2426,10 @@ function resolveBasePathUrl(baseUrl, path) {
   }
 }
 
+/**
+ * @param {string} url
+ * @param {string | null} baseUrl
+ */
 function resolveUrl(url, baseUrl) {
   try {
     return new URL(url, baseUrl || undefined).toString();
@@ -1867,15 +2438,20 @@ function resolveUrl(url, baseUrl) {
   }
 }
 
+/** @param {string} value */
 function ensureTrailingSlash(value) {
   return value.endsWith('/') ? value : `${value}/`;
 }
 
-// A tag's name as FILTER compares it: lowercase, without `_` and `-`.
+/** A tag's name as FILTER compares it: lowercase, without `_` and `-`. @param {unknown} value */
 export function normalizeTagName(value) {
   return String(value).toLowerCase().replaceAll(/[_-]/g, '');
 }
 
+/**
+ * @param {string} rawFilterInput
+ * @returns {FilterState}
+ */
 function parseDownloaderFilter(rawFilterInput) {
   const input = String(rawFilterInput || '').trim();
   if (!input) {
@@ -1892,9 +2468,12 @@ function parseDownloaderFilter(rawFilterInput) {
     };
   }
 
+  /** @type {FilterState['issues']} */
   const issues = [];
   const rawTokens = input.split(/\s+/).filter(Boolean);
+  /** @type {string[]} */
   const supportedTokens = [];
+  /** @type {string[]} */
   const inheritedTokens = [];
 
   for (const token of rawTokens) {
@@ -1915,7 +2494,9 @@ function parseDownloaderFilter(rawFilterInput) {
     });
   }
 
+  /** @type {Set<string>} */
   const positiveTerms = new Set();
+  /** @type {Set<string>} */
   const negativeTerms = new Set();
 
   for (const token of supportedTokens) {
@@ -1972,6 +2553,14 @@ function parseDownloaderFilter(rawFilterInput) {
   };
 }
 
+/**
+ * @param {string} rawInput
+ * @param {string[]} supportedTokens
+ * @param {Set<string>} positiveTerms
+ * @param {Set<string>} negativeTerms
+ * @param {FilterState['issues']} issues
+ * @returns {FilterState}
+ */
 function buildFailedFilterState(rawInput, supportedTokens, positiveTerms, negativeTerms, issues) {
   return {
     rawInput,
@@ -1986,14 +2575,20 @@ function buildFailedFilterState(rawInput, supportedTokens, positiveTerms, negati
   };
 }
 
+/** @param {string} token */
 function isInheritedFilterToken(token) {
   return /^\[[^\]]+\]$/u.test(String(token).trim());
 }
 
+/** @param {string} token */
 function isValidDownloaderFilterToken(token) {
   return /^!?[a-z0-9][a-z0-9_-]*$/iu.test(String(token).trim());
 }
 
+/**
+ * @param {EntryRecord} record
+ * @param {FilterState} filterState
+ */
 function recordMatchesDownloaderFilter(record, filterState) {
   const filterTags = new Set(Array.isArray(record?.filterTags) ? record.filterTags : []);
   const matchesNegativeTags = intersectsSet(filterTags, filterState.negativeTerms);
@@ -2025,6 +2620,10 @@ function recordMatchesDownloaderFilter(record, filterState) {
   return true;
 }
 
+/**
+ * @param {Set<string>} left
+ * @param {Set<string>} right
+ */
 function intersectsSet(left, right) {
   if (!left.size || !right.size) {
     return false;
@@ -2039,10 +2638,19 @@ function intersectsSet(left, right) {
   return false;
 }
 
+/**
+ * @param {EntryRecord[]} records
+ * @param {EntryRecord['kind']} kind
+ */
 function countRecordsByKind(records, kind) {
   return records.filter((record) => record.kind === kind).length;
 }
 
+/**
+ * @param {EntryRecord[]} filesystemRecords
+ * @param {ArchiveView[]} archiveViews
+ * @returns {EntryCounts}
+ */
 function countInspectionResultRecords(filesystemRecords, archiveViews) {
   const archiveSummaryRecords = archiveViews.flatMap((archive) =>
     Array.isArray(archive.summaryRecords) ? archive.summaryRecords : [],
@@ -2057,6 +2665,11 @@ function countInspectionResultRecords(filesystemRecords, archiveViews) {
   };
 }
 
+/**
+ * @param {FilterState} filterState
+ * @param {EntryCounts} resultCounts
+ * @returns {ActiveFilter}
+ */
 function buildInspectionFilterSummary(filterState, resultCounts) {
   return {
     rawInput: filterState.rawInput,
@@ -2071,8 +2684,9 @@ function buildInspectionFilterSummary(filterState, resultCounts) {
   };
 }
 
+/** @param {{ explicitUrl: string | null, resolvedUrl: string | null, missingLabel: string }} download */
 function buildDownloadDetails({ explicitUrl, resolvedUrl, missingLabel }) {
-  /** @type {{ label: string, value: string, kind?: string }[]} */
+  /** @type {TextField[]} */
   const fields = [
     {
       label: 'Download URL',
@@ -2090,6 +2704,11 @@ function buildDownloadDetails({ explicitUrl, resolvedUrl, missingLabel }) {
   return fields;
 }
 
+/**
+ * @param {string | null} path
+ * @param {number} dbVersion
+ * @returns {DisplayPath}
+ */
 function normalizeDestinationPathForDisplay(path, dbVersion) {
   const rawPath = typeof path === 'string' ? path : '';
 
@@ -2106,6 +2725,12 @@ function normalizeDestinationPathForDisplay(path, dbVersion) {
   };
 }
 
+/**
+ * @param {Issue[]} list
+ * @param {IssueLevel} level
+ * @param {string} context
+ * @param {string} message
+ */
 function addIssue(list, level, context, message) {
   list.push({
     id: `${level}:${context}:${list.length}`,
@@ -2115,12 +2740,26 @@ function addIssue(list, level, context, message) {
   });
 }
 
+/**
+ * @param {Issue[][]} lists
+ * @param {IssueLevel} level
+ * @param {string} context
+ * @param {string} message
+ */
 function addIssueToAll(lists, level, context, message) {
   for (const list of lists) {
     addIssue(list, level, context, message);
   }
 }
 
+/**
+ * @param {string} path
+ * @param {EntryRecord['kind']} kind
+ * @param {string} dbId
+ * @param {string} context
+ * @param {Issue[]} issues
+ * @param {string} itemLabel
+ */
 function validateDestinationPath(path, kind, dbId, context, issues, itemLabel) {
   if (context === 'archives.target_folder' && (path === '.' || path === './')) {
     return path;
@@ -2140,6 +2779,11 @@ function validateDestinationPath(path, kind, dbId, context, issues, itemLabel) {
   return normalized.value;
 }
 
+/**
+ * @param {string} path
+ * @param {Issue[]} issues
+ * @param {string} context
+ */
 function validateArchiveMemberPath(path, issues, context) {
   const normalized = normalizeRelativePath(path, 'file-or-folder');
   if (!normalized.ok) {
@@ -2154,6 +2798,12 @@ function validateArchiveMemberPath(path, issues, context) {
   return normalized.ok ? normalized.value : null;
 }
 
+/**
+ * @param {string} path
+ * @param {EntryRecord['kind']} kind
+ * @param {string} dbId
+ * @returns {PathCheck}
+ */
 function normalizeDestinationPath(path, kind, dbId) {
   if (typeof path !== 'string') {
     return { ok: false, reason: 'path should be a string' };
@@ -2204,6 +2854,11 @@ function normalizeDestinationPath(path, kind, dbId) {
   return { ok: true, value: trimmed };
 }
 
+/**
+ * @param {string} path
+ * @param {EntryRecord['kind'] | 'file-or-folder'} kind
+ * @returns {PathCheck}
+ */
 function normalizeRelativePath(path, kind) {
   if (typeof path !== 'string' || path.length === 0) {
     return { ok: false, reason: 'path must not be empty' };
@@ -2234,6 +2889,10 @@ function normalizeRelativePath(path, kind) {
   return { ok: true, value: trimmed };
 }
 
+/**
+ * @param {string} path
+ * @param {EntryRecord['kind']} kind
+ */
 function leafName(path, kind) {
   const normalized = trimTrailingSlash(path);
   const segments = normalized.split('/');
@@ -2246,11 +2905,16 @@ function leafName(path, kind) {
   return name || normalized;
 }
 
+/**
+ * @param {Record<string, unknown>} files
+ * @param {Record<string, unknown>} folders
+ */
 function findMissingParentFolders(files, folders) {
   const declaredFolders = new Set(
     Object.keys(folders).map((path) => trimTrailingSlash(path)),
   );
 
+  /** @type {Set<string>} */
   const requiredParents = new Set();
 
   for (const path of [...Object.keys(files), ...Object.keys(folders)]) {
@@ -2260,6 +2924,7 @@ function findMissingParentFolders(files, folders) {
     }
   }
 
+  /** @type {string[]} */
   const missing = [];
   for (const parent of [...requiredParents].sort()) {
     if (!declaredFolders.has(parent)) {
@@ -2270,18 +2935,28 @@ function findMissingParentFolders(files, folders) {
   return missing;
 }
 
+/** @param {string} path */
 function trimTrailingSlash(path) {
   return String(path || '').replace(/\/+$/, '');
 }
 
+/** @param {unknown} value */
 function getString(value) {
   return typeof value === 'string' && value.length ? value : null;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {Record<string, unknown>}
+ */
 function asRecord(value) {
   return isPlainObject(value) ? value : {};
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

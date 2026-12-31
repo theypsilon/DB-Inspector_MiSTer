@@ -4,13 +4,16 @@ import RemoveIcon from './ui/RemoveIcon.jsx';
 import { splitNameEnd } from '../lib/explorer.js';
 import { describeStagedUploads } from '../lib/uploads.js';
 
+/** @import { CSSProperties } from 'react' */
+/** @import { StagedUpload } from '../lib/uploads.js' */
+
 /**
  * The files and folders chosen or dropped, waiting in the Upload card to be opened: each on one line
  * with the explorer's file or folder icon, its name, its size, what it holds (the whole sentence in its tooltip) and a bar along its
  * bottom that fills as it is read, then fades away; then Add files, Clear, and Open, which says what it opens (see
  * describeStagedUploads).
  * @param {{
- *   uploads: any[],
+ *   uploads: StagedUpload[],
  *   onAddFiles: () => void,
  *   onRemove: (id: number) => void,
  *   onClear: () => void,
@@ -68,7 +71,7 @@ function StagedUploads({ uploads, onAddFiles, onRemove, onClear, onOpen }) {
             >
               <span
                 className="staged-upload-fill"
-                style={/** @type {import('react').CSSProperties} */ ({ '--progress': row.progress ?? 0 })}
+                style={/** @type {CSSProperties} */ ({ '--progress': row.progress ?? 0 })}
               />
             </div>
           </li>

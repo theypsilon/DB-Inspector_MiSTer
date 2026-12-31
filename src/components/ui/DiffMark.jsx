@@ -1,10 +1,12 @@
 import { CHANGED_MARK } from '../../lib/compare.js';
 
+/** @import { SideGroup } from '../../lib/compare.js' */
+
 /**
  * Which of the compared databases have something, as a diff marks its lines: theirs in their color (−
  * and + for two, letters for more), or ≠ for what they all have but not alike (`changed`). Without
  * either, the same room left empty, so what follows lines up with the marked ones.
- * @param {{ group?: import('../../lib/compare.js').SideGroup | null, changed?: boolean }} props
+ * @param {{ group?: SideGroup | null, changed?: boolean }} props
  */
 function DiffMark({ group = null, changed = false }) {
   if (!group && !changed) {

@@ -4,15 +4,20 @@ import TagList from '../ui/TagList.jsx';
 import { formatBytes } from '../../lib/database.js';
 import { getFileLinks, getImagePreviewUrl, triggerFileDownload } from '../../lib/downloads.js';
 
+/** @import { ReactNode } from 'react' */
+/** @import { EntryRecord, EntryTag, FileRecord } from '../../lib/database.js' */
+/** @import { DownloadError } from '../../lib/downloads.js' */
+/** @import { ExplorerEntry, ExplorerFile, ExplorerFolder, ExplorerOrigin } from '../../lib/explorer.js' */
+
 /**
  * What the explorer knows of the file or folder selected, or of the folder shown when nothing is:
  * beside the list, or over its lower part on phones.
  * @param {{
- *   entry: import('../../lib/explorer.js').ExplorerEntry,
- *   folder: import('../../lib/explorer.js').ExplorerFolder,
+ *   entry: ExplorerEntry,
+ *   folder: ExplorerFolder,
  *   onClose: () => void,
- *   onOpenFolder: (folder: import('../../lib/explorer.js').ExplorerFolder) => void,
- *   onDownloadError?: (error: any) => void,
+ *   onOpenFolder: (folder: ExplorerFolder) => void,
+ *   onDownloadError?: (error: DownloadError) => void,
  * }} props
  */
 export default function ExplorerDetails({ entry, folder, onClose, onOpenFolder, onDownloadError }) {
@@ -33,6 +38,7 @@ export default function ExplorerDetails({ entry, folder, onClose, onOpenFolder, 
   );
 }
 
+/** @param {{ folder: ExplorerFolder, isShown: boolean, onOpenFolder: (folder: ExplorerFolder) => void }} props */
 function FolderDetails({ folder, isShown, onOpenFolder }) {
   const files = `${folder.fileCount.toLocaleString()} ${folder.fileCount === 1 ? 'file' : 'files'}`;
   const summary = [folder.parent ? 'Folder' : 'SD card', folder.fileCount ? files : 'no files'];
@@ -60,6 +66,7 @@ function FolderDetails({ folder, isShown, onOpenFolder }) {
   );
 }
 
+/** @param {{ file: ExplorerFile, onDownloadError?: (error: DownloadError) => void }} props */
 function FileDetails({ file, onDownloadError }) {
   if (file.versions.length === 1) {
     const [version] = file.versions;
@@ -98,6 +105,7 @@ function FileDetails({ file, onDownloadError }) {
   );
 }
 
+/** @param {{ version: ExplorerOrigin<FileRecord> }} props */
 function VersionFacts({ version }) {
   const tags = recordTags(version.record);
   return (
@@ -114,6 +122,7 @@ function VersionFacts({ version }) {
   );
 }
 
+/** @param {{ name: string, record: FileRecord, onDownloadError?: (error: DownloadError) => void }} props */
 function FileActions({ name, record, onDownloadError }) {
   const { downloadUrl, openUrl } = getFileLinks(record);
   if (!downloadUrl) {
@@ -121,7 +130,7 @@ function FileActions({ name, record, onDownloadError }) {
   }
 
   const handleDownload = () => {
-    triggerFileDownload(downloadUrl, name).catch((error) => {
+    triggerFileDownload(downloadUrl, name).catch((/** @type {unknown} */ error) => {
       onDownloadError?.({ url: downloadUrl, ...(error && typeof error === 'object' ? error : {}) });
     });
   };
@@ -140,13 +149,17 @@ function FileActions({ name, record, onDownloadError }) {
   );
 }
 
-// An image, under its details: as wide as they are at most, and no larger than itself. Each URL
-// loads afresh.
+/**
+ * An image, under its details: as wide as they are at most, and no larger than itself. Each URL
+ * loads afresh.
+ * @param {{ name: string, record: FileRecord }} props
+ */
 function VersionImage({ name, record }) {
   const url = getImagePreviewUrl(record);
   return url ? <ImagePreview key={url} className="explorer-preview" name={name} url={url} /> : null;
 }
 
+/** @param {{ label: string, children: ReactNode }} props */
 function Fact({ label, children }) {
   return (
     <div className="explorer-fact">
@@ -156,9 +169,13 @@ function Fact({ label, children }) {
   );
 }
 
-// Where entries come from: the database's files and folders, or an archive, each after its
-// database when databases are combined. Each place once.
+/**
+ * Where entries come from: the database's files and folders, or an archive, each after its
+ * database when databases are combined. Each place once.
+ * @param {{ origins: ExplorerOrigin[] }} props
+ */
 function Origins({ origins }) {
+  /** @type {Set<string>} */
   const seen = new Set();
   const places = origins.filter(({ dbId, archiveId }) => {
     const key = `${dbId ?? ''}\u0000${archiveId ?? ''}`;
@@ -179,14 +196,22 @@ function Origins({ origins }) {
   );
 }
 
+/**
+ * @param {EntryRecord} record
+ * @returns {EntryTag[]}
+ */
 function recordTags(record) {
   const field = record?.primaryFields?.find((candidate) => candidate.kind === 'tags');
-  return Array.isArray(field?.value) ? field.value : [];
+  return Array.isArray(field?.value) ? /** @type {EntryTag[]} */ (field.value) : [];
 }
 
-// A folder declared in several places shows each tag once. Tag ids are only unique within a record,
-// so the merged list numbers its own.
+/**
+ * A folder declared in several places shows each tag once. Tag ids are only unique within a record,
+ * so the merged list numbers its own.
+ * @param {EntryTag[][]} tagLists
+ */
 function mergeTags(tagLists) {
+  /** @type {Set<string>} */
   const seen = new Set();
   return tagLists
     .flat()

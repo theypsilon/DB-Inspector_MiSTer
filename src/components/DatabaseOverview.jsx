@@ -7,12 +7,14 @@ import { breakableId } from './ui/breakableId.jsx';
 import useMediaQuery from '../hooks/useMediaQuery.js';
 import { NARROW_SCREEN_QUERY, linuxFields, linuxFileFields, readThroughFields } from '../lib/utils.js';
 
+/** @import { Inspection } from '../lib/database.js' */
+
 /**
  * The loaded database: its identity, source, counts, Linux and options, with the Detailed toggle, the
  * Install button, Compare with…, which goes to Compare to choose what to compare it with, and Clear,
  * which goes back to the start page.
  * @param {{
- *   inspection: any,
+ *   inspection: Inspection,
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onInstall: () => void,
@@ -118,7 +120,7 @@ function DatabaseOverview({ inspection, detailed, onDetailedChange, onInstall, o
               {
                 label: 'Imported db_files',
                 value: inspection.overview.importedDatabases.length
-                  ? inspection.overview.importedDatabases
+                  ? /** @type {string[]} */ (inspection.overview.importedDatabases)
                   : ['None'],
               },
             ]}

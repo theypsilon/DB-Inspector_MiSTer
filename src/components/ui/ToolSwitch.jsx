@@ -1,3 +1,6 @@
+/** @import { Tool } from '../../model/appModel.js' */
+
+/** @type {{ name: Tool, label: string, href: string }[]} */
 const TOOLS = [
   { name: 'inspect', label: 'Inspect', href: '#' },
   { name: 'compare', label: 'Compare', href: '#compare' },
@@ -7,7 +10,7 @@ const TOOLS = [
  * The switch between the page's tools, in its top corner: a link to each, with the one the page shows
  * lit. A click goes there within the page, which keeps what each tool holds; the links also open a
  * tool afresh in another tab.
- * @param {{ tool: string, onShow: (tool: string) => void }} props
+ * @param {{ tool: Tool, onShow: (tool: Tool) => void }} props
  */
 function ToolSwitch({ tool, onShow }) {
   return (

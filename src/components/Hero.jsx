@@ -1,8 +1,10 @@
 import GitHubRepoLink from './ui/GitHubRepoLink.jsx';
 
+/** @import { ReactNode } from 'react' */
+
 // A part of the hero that folds away when it is compact: its height and opacity animate, and it
 // cannot be reached while folded.
-/** @param {{ folded: boolean, className?: string, children?: import('react').ReactNode }} props */
+/** @param {{ folded: boolean, className?: string, children?: ReactNode }} props */
 function Fold({ folded, className, children }) {
   return (
     <div className={className ? `hero-fold ${className}` : 'hero-fold'} inert={folded}>

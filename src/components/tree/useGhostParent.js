@@ -1,14 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { findHoveredColumnDepth, findRowNearestTo, resolveGhostParent } from '../../lib/ghostParent.js';
 
-// Hovering an indentation column whose parent row has scrolled out of view shows that parent as
-// a "ghost" row (click to jump back to it) and highlights the column's guide line.
-export default function useGhostParent({ containerRef, index, virtualRows, virtualLayout, visibleRowIds, scrollY }) {
-  const [ghostParentId, setGhostParentId] = useState(null);
-  const [hoveredColumnDepth, setHoveredColumnDepth] = useState(-1);
-  const [columnLineBottom, setColumnLineBottom] = useState(null);
-  const lastCursorRef = useRef(null);
+/** @import { MouseEventHandler, RefObject } from 'react' */
+/** @import { RowIndex } from '../../lib/treeIndex.js' */
+/** @import { VirtualLayout, VirtualRow } from '../../lib/treeLayout.js' */
 
+/**
+ * Hovering an indentation column whose parent row has scrolled out of view shows that parent as
+ * a "ghost" row (click to jump back to it) and highlights the column's guide line.
+ * @param {{
+ *   containerRef: RefObject<HTMLElement | null>,
+ *   index: RowIndex,
+ *   virtualRows: { items: VirtualRow[] },
+ *   virtualLayout: VirtualLayout,
+ *   visibleRowIds: string[],
+ *   scrollY: number,
+ * }} list
+ */
+export default function useGhostParent({ containerRef, index, virtualRows, virtualLayout, visibleRowIds, scrollY }) {
+  const [ghostParentId, setGhostParentId] = useState(/** @type {string | null} */ (null));
+  const [hoveredColumnDepth, setHoveredColumnDepth] = useState(-1);
+  const [columnLineBottom, setColumnLineBottom] = useState(/** @type {number | null} */ (null));
+  const lastCursorRef = useRef(/** @type {{ x: number, y: number } | null} */ (null));
+
+  /** @type {(clientX: number, clientY: number) => void} */
   const resolveGhostFromCursor = useCallback((clientX, clientY) => {
     if (!containerRef.current) {
       setGhostParentId(null);
@@ -18,6 +33,7 @@ export default function useGhostParent({ containerRef, index, virtualRows, virtu
     const containerRect = containerRef.current.getBoundingClientRect();
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
     const hoveredDepth = findHoveredColumnDepth(clientX - containerRect.left, rootFontSize);
+    /** @param {string} rowId */
     const measureRow = (rowId) => document.getElementById(`row-${rowId}`)?.getBoundingClientRect() ?? null;
     const targetRowId =
       hoveredDepth < 0 ? null : findRowNearestTo(virtualRows.items.map((item) => item.rowId), clientY, measureRow);
@@ -30,16 +46,17 @@ export default function useGhostParent({ containerRef, index, virtualRows, virtu
       ancestorTopOf: (ancestor) => measureRow(ancestor.id)?.top ?? -100,
     });
     if ('ghostParentId' in update) {
-      setGhostParentId(update.ghostParentId);
+      setGhostParentId(/** @type {string | null} */ (update.ghostParentId));
     }
     if ('hoveredColumnDepth' in update) {
-      setHoveredColumnDepth(update.hoveredColumnDepth);
+      setHoveredColumnDepth(/** @type {number} */ (update.hoveredColumnDepth));
     }
     if ('columnLineBottom' in update) {
-      setColumnLineBottom(update.columnLineBottom);
+      setColumnLineBottom(/** @type {number | null} */ (update.columnLineBottom));
     }
   }, [containerRef, index.listedById, virtualLayout, virtualRows, visibleRowIds]);
 
+  /** @type {MouseEventHandler<HTMLElement>} */
   const handleTreeMouseMove = useCallback((event) => {
     lastCursorRef.current = { x: event.clientX, y: event.clientY };
     resolveGhostFromCursor(event.clientX, event.clientY);
@@ -64,6 +81,7 @@ export default function useGhostParent({ containerRef, index, virtualRows, virtu
       return undefined;
     }
 
+    /** @param {MouseEvent} event */
     const onDocMouseMove = (event) => {
       lastCursorRef.current = { x: event.clientX, y: event.clientY };
       resolveGhostFromCursor(event.clientX, event.clientY);

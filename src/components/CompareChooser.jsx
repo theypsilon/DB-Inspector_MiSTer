@@ -8,13 +8,20 @@ import { filterPickerEntries } from '../lib/pickerSelection.js';
 import { UPLOAD_ACCEPT, takeChosenFiles } from '../lib/uploads.js';
 import { isTouchDevice } from '../lib/utils.js';
 
+/** @import { Dropzone } from '../hooks/useFileDropzone.js' */
+/** @import { CompareItem, CompareSource } from '../lib/compareChooser.js' */
+/** @import { CatalogEntry } from '../lib/database.js' */
+/** @import { ChoiceEntry } from '../lib/selection.js' */
+/** @import { AppModel, AppState } from '../model/appModel.js' */
+/** @import { CompareState } from '../model/compareTool.js' */
+
 const SEARCH_ID = 'compare-search';
 
 // Chooses the databases to compare: from the catalog, by their URL, or from files. Compare's page shows
 // it until there is something to compare (ComparePanel), and over a comparison, to add another
 // database, it is a dialog (AddComparedModal).
 
-/** @typedef {{ options: any[], status: string, error: string }} CompareCatalog */
+/** @typedef {{ options: CatalogEntry[], status: AppState['runtimeCatalog']['status'], error: string }} CompareCatalog */
 
 /** Gives the focus to the chooser's search, but on touch screens, where it would bring the keyboard over the page. */
 export function focusCompareSearch() {
@@ -71,13 +78,13 @@ function ComparePlaces({ places, onRemove }) {
 // checked. When every place is taken (`full`), only those can be pressed, to take them out.
 /**
  * @param {{
- *   source: import('../lib/compareChooser.js').CompareSource | null,
+ *   source: CompareSource | null,
  *   catalog: CompareCatalog,
- *   items: import('../lib/compareChooser.js').CompareItem[],
+ *   items: CompareItem[],
  *   full: boolean,
  *   search: string,
  *   onSearchChange: (search: string) => void,
- *   onToggle: (entry: any) => void,
+ *   onToggle: (entry: ChoiceEntry) => void,
  *   onShowCatalog: () => void,
  * }} props
  */
@@ -144,10 +151,10 @@ function CompareChoices({ source, catalog, items, full, search, onSearchChange, 
  * The places of the databases to compare (see describeComparePlaces), what could not be opened, and the
  * ways to add one. Files dropped anywhere on what holds it are added too: `dropzone` is its.
  * @param {{
- *   compare: import('../model/compareTool.js').CompareState,
+ *   compare: CompareState,
  *   catalog: CompareCatalog,
- *   actions: ReturnType<typeof import('../model/appModel.js').createAppModel>['compare'],
- *   dropzone: ReturnType<typeof import('../hooks/useFileDropzone.js').default>,
+ *   actions: AppModel['compare'],
+ *   dropzone: Dropzone,
  * }} props
  */
 function CompareChooser({ compare: { items, url, source, search, error }, catalog, actions, dropzone }) {

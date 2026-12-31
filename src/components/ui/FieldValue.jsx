@@ -1,9 +1,12 @@
 import TagChip from './TagChip.jsx';
 
+/** @import { ReactNode } from 'react' */
+/** @import { EntryTag, TagsField, TextField } from '../../lib/database.js' */
+
 /**
  * A field's value: tags and lists as chips, URLs as links, paths and hashes as code. `text` shows in
  * place of the value's own text, for a value with a part that stands out.
- * @param {{ field: any, text?: import('react').ReactNode }} props
+ * @param {{ field: TextField | TagsField, text?: ReactNode }} props
  */
 function FieldValue({ field, text }) {
   const value = field.value;
@@ -11,7 +14,7 @@ function FieldValue({ field, text }) {
   if (field.kind === 'tags' && Array.isArray(value)) {
     return (
       <div className="tag-chip-list">
-        {value.map((tag) => (
+        {/** @type {EntryTag[]} */ (value).map((tag) => (
           <TagChip key={tag.id} tag={tag} />
         ))}
       </div>
@@ -21,7 +24,7 @@ function FieldValue({ field, text }) {
   if (Array.isArray(value)) {
     return (
       <div className="chip-list">
-        {value.map((item, index) => (
+        {/** @type {string[]} */ (value).map((item, index) => (
           <span key={`${item}:${index}`} className="mini-chip">
             {item}
           </span>

@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react';
 
+/**
+ * @template T
+ * @param {T} value
+ * @param {number} delay
+ */
 function useDebouncedValue(value, delay) {
   const [debouncedValue, setDebouncedValue] = useState(value);
 

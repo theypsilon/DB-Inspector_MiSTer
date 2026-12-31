@@ -2,11 +2,17 @@ import { useState, useRef, useEffect } from 'react';
 import { isFileDragEvent } from '../lib/utils.js';
 import { captureDrop } from '../lib/uploads.js';
 
+/** @import { DragEvent } from 'react' */
+/** @import { Drop } from '../lib/uploads.js' */
+
 const DROP_PULSE_DURATION_MS = 560;
 
-// Drag-and-drop state for the Upload card and the chooser of Compare: highlighted while files hover over
-// it, and a short pulse after a drop. What was dropped (see captureDrop) is handed to `onDrop`; text
-// dropped in a box inside is the box's.
+/**
+ * Drag-and-drop state for the Upload card and the chooser of Compare: highlighted while files hover over
+ * it, and a short pulse after a drop. What was dropped (see captureDrop) is handed to `onDrop`; text
+ * dropped in a box inside is the box's.
+ * @param {(drop: Drop) => unknown} onDrop
+ */
 function useFileDropzone(onDrop) {
   const dragDepthRef = useRef(0);
   const dropPulseTimeoutRef = useRef(0);
@@ -39,6 +45,7 @@ function useFileDropzone(onDrop) {
     }, DROP_PULSE_DURATION_MS);
   }
 
+  /** @param {DragEvent<HTMLElement>} event */
   function handleDragEnter(event) {
     if (!isFileDragEvent(event)) {
       return;
@@ -49,6 +56,7 @@ function useFileDropzone(onDrop) {
     setIsDragActive(true);
   }
 
+  /** @param {DragEvent<HTMLElement>} event */
   function handleDragOver(event) {
     if (!isFileDragEvent(event)) {
       return;
@@ -62,6 +70,7 @@ function useFileDropzone(onDrop) {
     }
   }
 
+  /** @param {DragEvent<HTMLElement>} event */
   function handleDragLeave(event) {
     if (!isFileDragEvent(event)) {
       return;
@@ -75,6 +84,7 @@ function useFileDropzone(onDrop) {
     }
   }
 
+  /** @param {DragEvent<HTMLElement>} event */
   function handleDrop(event) {
     if (!isFileDragEvent(event)) {
       return;
@@ -100,3 +110,6 @@ function useFileDropzone(onDrop) {
 }
 
 export default useFileDropzone;
+
+
+/** @typedef {ReturnType<typeof useFileDropzone>} Dropzone */

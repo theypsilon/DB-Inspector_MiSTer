@@ -21,7 +21,7 @@ const THEMES = ['light', 'dark', ...HIDDEN_THEMES];
  * @returns {value is Theme}
  */
 function isTheme(value) {
-  return THEMES.includes(/** @type {string} */ (value));
+  return /** @type {unknown[]} */ (THEMES).includes(value);
 }
 
 /**

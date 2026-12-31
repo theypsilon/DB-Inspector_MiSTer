@@ -1,4 +1,16 @@
+/** @import { TreeNode } from './database.js' */
+/** @import { EntryRow } from './treeIndex.js' */
+
+/** @typedef {Pick<TreeNode, 'path' | 'downloadUrl'>} DownloadableFile */
+/**
+ * Why a file could not be downloaded.
+ * @typedef {{ reason: 'network' | 'http' | 'html', status?: number, url: string, fileName: string }} DownloadFailure
+ */
+/** What the page says of it: at least its URL. @typedef {Partial<DownloadFailure> & { url: string }} DownloadError */
+
+
 export const OPENABLE_TEXT_FILE_EXTENSIONS = new Set(['txt', 'ini', 'md']);
+/** @type {Set<string | null>} */
 export const OPENABLE_IMAGE_FILE_EXTENSIONS = new Set([
   'apng',
   'avif',
@@ -12,13 +24,14 @@ export const OPENABLE_IMAGE_FILE_EXTENSIONS = new Set([
   'webp',
 ]);
 
-// A path's extension, in lower case, or null without one.
+/** A path's extension, in lower case, or null without one. @param {string} path */
 function fileExtension(path) {
   const normalizedPath = String(path).trim().toLowerCase();
   const extension = normalizedPath.split('.').pop();
   return !extension || extension === normalizedPath ? null : extension;
 }
 
+/** @param {string} path */
 export function isBrowserOpenableFile(path) {
   const extension = fileExtension(path);
   if (!extension) {
@@ -32,14 +45,20 @@ export function isBrowserOpenableFile(path) {
   );
 }
 
-// The image of a file record that the explorer's details and a tree row's VIEW show: its URL, when
-// browsers show the file as an image.
+/**
+ * The image of a file record that the explorer's details and a tree row's VIEW show: its URL, when
+ * browsers show the file as an image.
+ * @param {DownloadableFile} file
+ */
 export function getImagePreviewUrl({ path, downloadUrl }) {
   return downloadUrl && OPENABLE_IMAGE_FILE_EXTENSIONS.has(fileExtension(path)) ? downloadUrl : null;
 }
 
-// The links a tree row offers: Download for a file with a URL, and when the browser can show that
-// file itself, VIEW for an image (shown in a dialog over the page, loaded only then) or else OPEN.
+/**
+ * The links a tree row offers: Download for a file with a URL, and when the browser can show that
+ * file itself, VIEW for an image (shown in a dialog over the page, loaded only then) or else OPEN.
+ * @param {EntryRow} row
+ */
 export function getRowFileLinks(row) {
   const isFile = row.type !== 'archive' && row.node.kind === 'file';
   if (!isFile) {
@@ -51,7 +70,7 @@ export function getRowFileLinks(row) {
   return { downloadUrl, openUrl: viewUrl ? null : openUrl, viewUrl };
 }
 
-// The same links for a file record, as the explorer shows it.
+/** The same links for a file record, as the explorer shows it. @param {DownloadableFile} file */
 export function getFileLinks({ path, downloadUrl }) {
   return {
     downloadUrl: downloadUrl ?? null,
@@ -59,6 +78,10 @@ export function getFileLinks({ path, downloadUrl }) {
   };
 }
 
+/**
+ * @param {string} fileName
+ * @param {string} url
+ */
 export function resolveDownloadFileName(fileName, url) {
   const normalizedName = String(fileName || '').trim();
   if (normalizedName) {
@@ -74,6 +97,10 @@ export function resolveDownloadFileName(fileName, url) {
   }
 }
 
+/**
+ * @param {string} href
+ * @param {string} fileName
+ */
 export function triggerBrowserDownload(href, fileName) {
   if (typeof document === 'undefined') {
     return;
@@ -89,6 +116,10 @@ export function triggerBrowserDownload(href, fileName) {
   link.remove();
 }
 
+/**
+ * @param {string} url
+ * @param {string} fileName
+ */
 export async function triggerFileDownload(url, fileName) {
   if (!url || typeof window === 'undefined') {
     return;
@@ -98,16 +129,16 @@ export async function triggerFileDownload(url, fileName) {
   try {
     response = await fetch(url, { redirect: 'follow' });
   } catch {
-    throw { reason: 'network', url, fileName };
+    throw /** @type {DownloadFailure} */ ({ reason: 'network', url, fileName });
   }
 
   if (!response.ok) {
-    throw { reason: 'http', status: response.status, url, fileName };
+    throw /** @type {DownloadFailure} */ ({ reason: 'http', status: response.status, url, fileName });
   }
 
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('text/html')) {
-    throw { reason: 'html', url, fileName };
+    throw /** @type {DownloadFailure} */ ({ reason: 'html', url, fileName });
   }
 
   const blob = await response.blob();

@@ -34,6 +34,7 @@ export function jumpToSection(section) {
 
   let last = goThere();
   let stillSteps = 0;
+  /** @param {number} stepsLeft */
   const settle = (stepsLeft) => {
     const place = readPlace();
     // Less than a pixel counts as well, since it adds to what the browser rounds a scroll by. The places it
@@ -61,8 +62,12 @@ export function jumpToSection(section) {
   runAfterNextPaint(() => settle(MAX_STEPS), STEP_MS);
 }
 
-// A page that scrolls while the section stays where it was in it was scrolled by hand, with its scrollbar,
-// which sends no other event. Unless the page got shorter: the browser then pulls it back to its end.
+/**
+ * A page that scrolls while the section stays where it was in it was scrolled by hand, with its scrollbar,
+ * which sends no other event. Unless the page got shorter: the browser then pulls it back to its end.
+ * @param {{ scrollY: number }} last
+ * @param {{ scrollY: number }} place
+ */
 function wasPulledBack(last, place) {
   return place.scrollY < last.scrollY && place.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1;
 }

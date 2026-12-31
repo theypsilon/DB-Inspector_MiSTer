@@ -1,10 +1,15 @@
 import { extractGitHubRepo } from '../../lib/utils.js';
 import { breakableId } from './breakableId.jsx';
 
-// The GitHub repository of a database's source, or `repo` itself. Where it may not fit in a line, it is
-// `breakable`, as the db_id beside it.
+/** @import { DatabaseSource } from '../../lib/database.js' */
+
+/**
+ * The GitHub repository of a database's source, or `repo` itself. Where it may not fit in a line, it is
+ * `breakable`, as the db_id beside it.
+ * @param {{ source?: DatabaseSource | null, dbId?: string | null, repo?: string | null, breakable?: boolean }} props
+ */
 function GitHubRepoLink({ source = null, dbId = null, repo: knownRepo = null, breakable = false }) {
-  const repo = knownRepo ?? extractGitHubRepo(source);
+  const repo = knownRepo ?? extractGitHubRepo(/** @type {DatabaseSource} */ (source));
   if (!repo) return null;
 
   const label = repo === dbId ? 'Source repository' : repo;

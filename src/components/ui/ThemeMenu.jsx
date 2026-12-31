@@ -1,17 +1,23 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { THEME_STORAGE_KEY, readThemeMode, resolveTheme, storeThemeMode } from '../../lib/theme.js';
 
+/** @import { KeyboardEvent } from 'react' */
+/** @import { ThemeMode } from '../../lib/theme.js' */
+
 const DARK_SCHEME = '(prefers-color-scheme: dark)';
 
-/** @type {{ mode: import('../../lib/theme.js').ThemeMode, label: string }[]} */
+/** @type {{ mode: ThemeMode, label: string }[]} */
 const MODES = [
   { mode: 'system', label: 'Match system' },
   { mode: 'light', label: 'Light' },
   { mode: 'dark', label: 'Dark' },
 ];
 
-// The themes only a hand-written localStorage value picks: the button names them, and none of the
-// menu's modes is checked (see src/lib/theme.js).
+/**
+ * The themes only a hand-written localStorage value picks: the button names them, and none of the
+ * menu's modes is checked (see src/lib/theme.js).
+ * @type {Record<string, string>}
+ */
 const HIDDEN_LABELS = { classic: 'Classic', 'dot-matrix': 'Dot Matrix', phosphor: 'Phosphor' };
 
 // What opening the menu writes to the browser's console: how to pick the themes it does not offer.
@@ -63,8 +69,8 @@ function ThemeMenu() {
   const [systemDark, setSystemDark] = useState(systemPrefersDark);
   const [open, setOpen] = useState(false);
   const menuId = useId();
-  const buttonRef = useRef(null);
-  const menuRef = useRef(null);
+  const buttonRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const menuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const theme = resolveTheme(mode, systemDark);
 
   useEffect(() => {
@@ -87,7 +93,9 @@ function ThemeMenu() {
     if (!open) {
       return undefined;
     }
-    (menuRef.current?.querySelector('[aria-checked="true"]') ?? menuRef.current?.querySelector('[role="menuitemradio"]'))?.focus();
+    /** @type {HTMLElement | null | undefined} */ (
+      menuRef.current?.querySelector('[aria-checked="true"]') ?? menuRef.current?.querySelector('[role="menuitemradio"]')
+    )?.focus();
     /** @param {PointerEvent} event */
     const closeOutside = (event) => {
       const target = /** @type {Node} */ (event.target);
@@ -112,7 +120,7 @@ function ThemeMenu() {
     buttonRef.current?.focus();
   };
 
-  /** @param {import('../../lib/theme.js').ThemeMode} next */
+  /** @param {ThemeMode} next */
   const choose = (next) => {
     storeThemeMode(next);
     setMode(next);
@@ -121,15 +129,16 @@ function ThemeMenu() {
 
   /** @param {number | 'first' | 'last'} step */
   const moveFocus = (step) => {
-    const items = [...(menuRef.current?.querySelectorAll('[role="menuitemradio"]') ?? [])];
-    const index = items.indexOf(document.activeElement);
+    const items = /** @type {HTMLElement[]} */ ([...(menuRef.current?.querySelectorAll('[role="menuitemradio"]') ?? [])]);
+    const index = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
     const next =
       step === 'first' ? 0 : step === 'last' ? items.length - 1 : (index + step + items.length) % items.length;
     items[next]?.focus();
   };
 
-  /** @param {import('react').KeyboardEvent} event */
+  /** @param {KeyboardEvent} event */
   const onMenuKeyDown = (event) => {
+    /** @type {Record<string, Parameters<typeof moveFocus>[0]>} */
     const moves = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
     if (event.key in moves) {
       event.preventDefault();

@@ -1,10 +1,38 @@
 import { findTreeRuns } from './treeRuns.js';
 
+/** @import { ShownArchive, ShownNode } from './compare.js' */
+/** @import { TreeRun, TreeRuns } from './treeRuns.js' */
+
 // Flat row indexes for the filesystem and archive trees, plus the collapse/detail state helpers
 // that operate on them. `rowsById` holds the entries. `listedById` finds any row of the list by its
 // id: an entry, or, in compared databases, the bar over a run of them (`runs`, see treeRuns.js).
 // `closedAtFirst` holds the rows the list starts with closed: none but in compared databases.
 
+/**
+ * What the rows of files, folders and archives have in common.
+ * @typedef {object} EntryRowBase
+ * @property {string} id
+ * @property {string | null} parentId
+ * @property {number} depth
+ * @property {string[]} childIds
+ * @property {boolean} isLastSibling
+ * @property {number[]} ancestorContinuationDepths The depths whose guide goes on below the row.
+ * @property {boolean} canCollapse
+ */
+
+/** @typedef {EntryRowBase & { type: 'node', node: ShownNode, archive?: undefined }} NodeRow */
+/** @typedef {EntryRowBase & { type: 'archive', archive: ShownArchive, node?: undefined }} ArchiveRow */
+/** @typedef {NodeRow | ArchiveRow} EntryRow */
+/** @typedef {EntryRow | TreeRun} ListedRow */
+/** Finds a row of the list by its id. @typedef {{ get: (rowId: string) => ListedRow | undefined }} RowLookup */
+
+/** @typedef {{ rootIds: string[], rowsById: Map<string, EntryRow>, collapsibleIds: string[] }} EntryRows */
+/** @typedef {EntryRows & { runs: TreeRuns | null, closedAtFirst: Set<string>, listedById: RowLookup }} RowIndex */
+
+/**
+ * @param {ShownNode[]} nodes
+ * @returns {RowIndex}
+ */
 export function buildFlatNodeIndex(nodes) {
   const index = createRowIndex();
 
@@ -15,12 +43,18 @@ export function buildFlatNodeIndex(nodes) {
   return addRuns(index);
 }
 
+/**
+ * @param {ShownArchive[]} archiveViews
+ * @returns {RowIndex}
+ */
 export function buildFlatArchiveIndex(archiveViews) {
   const index = createRowIndex();
 
   archiveViews.forEach((archive, archiveIndex) => {
+    /** @type {string[]} */
     const childIds = [];
     const isLastSibling = archiveIndex === archiveViews.length - 1;
+    /** @type {ArchiveRow} */
     const row = {
       id: archive.nodeId,
       type: 'archive',
@@ -57,6 +91,7 @@ export function buildFlatArchiveIndex(archiveViews) {
   return addRuns(index);
 }
 
+/** @returns {EntryRows} */
 function createRowIndex() {
   return {
     rootIds: [],
@@ -65,19 +100,35 @@ function createRowIndex() {
   };
 }
 
+/**
+ * @param {EntryRows} index
+ * @returns {RowIndex}
+ */
 function addRuns(index) {
   const { runs, closedAtFirst } = findTreeRuns(index);
   return {
     ...index,
     runs,
     closedAtFirst,
-    listedById: runs ? { get: (rowId) => index.rowsById.get(rowId) ?? runs.byId.get(rowId) } : index.rowsById,
+    listedById: runs ? { get: (/** @type {string} */ rowId) => index.rowsById.get(rowId) ?? runs.byId.get(rowId) } : index.rowsById,
   };
 }
 
+/**
+ * @param {EntryRows} index
+ * @param {ShownNode} node
+ * @param {number} depth
+ * @param {number[]} ancestorContinuationDepths
+ * @param {number} siblingIndex
+ * @param {number} siblingCount
+ * @param {string | null} parentId
+ * @returns {string}
+ */
 function addNodeRows(index, node, depth, ancestorContinuationDepths, siblingIndex, siblingCount, parentId) {
+  /** @type {string[]} */
   const childIds = [];
   const isLastSibling = siblingIndex === siblingCount - 1;
+  /** @type {NodeRow} */
   const row = {
     id: node.id,
     type: 'node',
@@ -108,7 +159,7 @@ function addNodeRows(index, node, depth, ancestorContinuationDepths, siblingInde
           depth + 1,
           nextAncestorContinuationDepths,
           childIndex,
-          node.children.length,
+          /** @type {ShownNode[]} */ (node.children).length,
           row.id,
         ),
       );
@@ -118,6 +169,7 @@ function addNodeRows(index, node, depth, ancestorContinuationDepths, siblingInde
   return row.id;
 }
 
+/** @param {EntryRow} row */
 export function getRowBadge(row) {
   if (row.type === 'archive') {
     return { badge: 'ZIP', badgeClassName: 'node-badge archive-badge' };
@@ -133,8 +185,13 @@ export function getRowBadge(row) {
   };
 }
 
-// The ids of a row's ancestors, nearest first.
+/**
+ * The ids of a row's ancestors, nearest first.
+ * @param {EntryRows['rowsById']} rowsById
+ * @param {string} rowId
+ */
 export function findAncestorIds(rowsById, rowId) {
+  /** @type {string[]} */
   const ancestorIds = [];
   let parentId = rowsById.get(rowId)?.parentId;
   while (parentId) {
@@ -145,26 +202,41 @@ export function findAncestorIds(rowsById, rowId) {
   return ancestorIds;
 }
 
-// The rows to open to show a row: its ancestors, and the runs that it or they are in.
+/**
+ * The rows to open to show a row: its ancestors, and the runs that it or they are in.
+ * @param {Pick<RowIndex, 'rowsById' | 'runs'>} index
+ * @param {string} rowId
+ */
 export function findRowsHiding({ rowsById, runs }, rowId) {
   const ancestorIds = findAncestorIds(rowsById, rowId);
   const runIds = runs ? [rowId, ...ancestorIds].flatMap((id) => runs.byEntry.get(id)?.id ?? []) : [];
   return [...ancestorIds, ...runIds];
 }
 
-// The rows "Close all" collapses: folders and archives with entries (files have nothing to hide).
+/**
+ * The rows "Close all" collapses: folders and archives with entries (files have nothing to hide).
+ * @param {EntryRows} index
+ */
 export function findCollapsibleRowIds(index) {
   return index.collapsibleIds.filter((id) => {
     const row = index.rowsById.get(id);
-    return row && row.type === 'node' ? row.node.kind !== 'file' : row?.childIds?.length > 0;
+    return row && row.type === 'node' ? row.node.kind !== 'file' : /** @type {number} */ (row?.childIds?.length) > 0;
   });
 }
 
-// The rows the list shows, in order: the entries with nothing closed above them and, before the first
-// entry of each run, its bar, which stands for all of them while it is among the collapsed ones.
+/**
+ * The rows the list shows, in order: the entries with nothing closed above them and, before the first
+ * entry of each run, its bar, which stands for all of them while it is among the collapsed ones.
+ * @param {string[]} rootIds
+ * @param {EntryRows['rowsById']} rowsById
+ * @param {Set<string>} collapsedIds
+ * @param {TreeRuns | null} [runs]
+ */
 export function collectVisibleRowIds(rootIds, rowsById, collapsedIds, runs = null) {
+  /** @type {string[]} */
   const visibleRowIds = [];
 
+  /** @param {string} rowId */
   function visit(rowId) {
     const row = rowsById.get(rowId);
     if (!row) {
@@ -194,6 +266,11 @@ export function collectVisibleRowIds(rootIds, rowsById, collapsedIds, runs = nul
   return visibleRowIds;
 }
 
+/**
+ * @template T
+ * @param {Set<T>} currentSet
+ * @param {T} value
+ */
 export function toggleSetMembership(currentSet, value) {
   const next = new Set(currentSet);
   if (next.has(value)) {
@@ -205,6 +282,12 @@ export function toggleSetMembership(currentSet, value) {
   return next;
 }
 
+/**
+ * @template T
+ * @param {Set<T>} currentSet
+ * @param {T} value
+ * @param {boolean} shouldHave
+ */
 export function setSetMembership(currentSet, value, shouldHave) {
   const hasValue = currentSet.has(value);
   if (hasValue === shouldHave) {
@@ -221,6 +304,11 @@ export function setSetMembership(currentSet, value, shouldHave) {
   return next;
 }
 
+/**
+ * @param {Map<string, boolean>} currentMap
+ * @param {string} rowId
+ * @param {boolean} defaultDetailed
+ */
 export function toggleDetailOverride(currentMap, rowId, defaultDetailed) {
   const currentVisible = currentMap.get(rowId) ?? defaultDetailed;
   const nextVisible = !currentVisible;
@@ -235,6 +323,12 @@ export function toggleDetailOverride(currentMap, rowId, defaultDetailed) {
   return next;
 }
 
+/**
+ * @param {Map<string, boolean>} currentMap
+ * @param {string} rowId
+ * @param {boolean} nextVisible
+ * @param {boolean} defaultDetailed
+ */
 export function setDetailVisibilityOverride(currentMap, rowId, nextVisible, defaultDetailed) {
   const currentVisible = currentMap.get(rowId) ?? defaultDetailed;
   if (currentVisible === nextVisible) {

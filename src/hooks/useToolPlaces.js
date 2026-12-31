@@ -2,8 +2,15 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { readPageScroll, scrollPage } from '../lib/pageScroll.js';
 import { endJump } from '../lib/rowJump.js';
 
-// Where the page is in a tool: how far it is scrolled, and the lists with a scrollbar of their own, and
-// which of its sections are open.
+/** @import { AppModel, AppState, Tool } from '../model/appModel.js' */
+
+/** Where the page is in a tool (see readPlace). @typedef {{ scrollY: number, listTops: number[], sectionsOpen: boolean[] }} Place */
+
+/**
+ * Where the page is in a tool: how far it is scrolled, and the lists with a scrollbar of their own, and
+ * which of its sections are open.
+ * @returns {Place}
+ */
 function readPlace() {
   return {
     scrollY: readPageScroll(),
@@ -21,7 +28,7 @@ function findSections() {
   return document.querySelectorAll('main details');
 }
 
-// The tool shows what it showed then, so its sections and lists are the same ones.
+/** The tool shows what it showed then, so its sections and lists are the same ones. @param {Place} place */
 function returnTo({ scrollY, listTops, sectionsOpen }) {
   findSections().forEach((section, index) => {
     section.open = sectionsOpen[index] ?? section.open;
@@ -35,11 +42,11 @@ function returnTo({ scrollY, listTops, sectionsOpen }) {
 /**
  * The tools share the page, so each is shown again where the page was in it. What an action shows anew
  * (`arrivals`, see appModel.js) starts at the top.
- * @param {ReturnType<typeof import('../model/appModel.js').createAppModel>} model
- * @param {{ tool: string, arrivals: number }} state
+ * @param {AppModel} model
+ * @param {Pick<AppState, 'tool' | 'arrivals'>} state
  */
 export default function useToolPlaces(model, { tool, arrivals }) {
-  const placesRef = useRef(/** @type {Record<string, ReturnType<typeof readPlace>>} */ ({}));
+  const placesRef = useRef(/** @type {Partial<Record<Tool, Place>>} */ ({}));
   // What the page shows, until it renders what the model changed.
   const shownRef = useRef({ tool, arrivals });
 

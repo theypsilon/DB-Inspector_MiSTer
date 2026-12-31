@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+/** @param {{ url: string, tooltip: string }} props */
 function CopyLinkButton({ url, tooltip }) {
   const [copied, setCopied] = useState(false);
 

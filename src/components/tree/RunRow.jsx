@@ -3,15 +3,18 @@ import CompressIcon from '../ui/CompressIcon.jsx';
 import { buildTreeDepthStyle, buildTreeGuideStyle } from '../../lib/treeLayout.js';
 import { countRun, describeRun } from '../../lib/treeRuns.js';
 
+/** @import { CSSProperties, Ref } from 'react' */
+/** @import { TreeRun } from '../../lib/treeRuns.js' */
+
 /**
  * The bar over a run of compared entries (see treeRuns.js): how many there are and whose. All of it is
  * the button that compresses them into the bar, or shows them again.
  * @typedef {object} RunRowProps
- * @property {import('../../lib/treeRuns.js').TreeRun} run
+ * @property {TreeRun} run
  * @property {boolean} compressed
  * @property {(rowId: string) => void} onToggle
- * @property {import('react').Ref<HTMLDivElement>} [containerRef]
- * @property {import('react').CSSProperties} [virtualStyle]
+ * @property {Ref<HTMLDivElement>} [containerRef]
+ * @property {CSSProperties} [virtualStyle]
  */
 const RunRow = memo(/** @param {RunRowProps} props */ function RunRow({ run, compressed, onToggle, containerRef, virtualStyle }) {
   return (

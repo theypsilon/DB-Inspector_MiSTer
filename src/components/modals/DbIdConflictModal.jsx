@@ -1,6 +1,9 @@
 import { memo } from 'react';
 import ModalFrame from './ModalFrame.jsx';
 
+/** @import { ChoiceEntry } from '../../lib/selection.js' */
+
+/** @param {{ label: string, entry: ChoiceEntry }} props */
 function EntrySummary({ label, entry }) {
   return (
     <div>
@@ -15,7 +18,7 @@ function EntrySummary({ label, entry }) {
 // that share a db_id cannot be combined, so the new one can only replace the selected one, or be
 // compared with it, as two versions of a database are.
 const DbIdConflictModal = memo(
-  /** @param {{ selected: any, incoming: any, onReplace: () => void, onCompare: () => void, onCancel: () => void }} props */
+  /** @param {{ selected: ChoiceEntry, incoming: ChoiceEntry, onReplace: () => void, onCompare: () => void, onCancel: () => void }} props */
   function DbIdConflictModal({ selected, incoming, onReplace, onCompare, onCancel }) {
   return (
     <ModalFrame

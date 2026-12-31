@@ -10,7 +10,8 @@
 /**
  * Where a folder is declared, or where a file comes from: the database's own files and folders
  * (`archiveId` null), or one of its archives. `dbId` is set when databases are combined.
- * @typedef {{ record: any, dbId: string | null, archiveId: string | null }} ExplorerOrigin
+ * @template {EntryRecord} [T=EntryRecord]
+ * @typedef {{ record: T, dbId: string | null, archiveId: string | null }} ExplorerOrigin
  */
 
 /**
@@ -20,7 +21,7 @@
  * @property {string} name
  * @property {ExplorerFolder | null} parent
  * @property {ExplorerEntry[]} children
- * @property {ExplorerOrigin[]} origins Where it is declared; none when only what it holds implies it.
+ * @property {ExplorerOrigin<FolderRecord>[]} origins Where it is declared; none when only what it holds implies it.
  * @property {number} fileCount The files it holds, at any depth.
  * @property {number} sizeBytes The size of those files whose size is known.
  * @property {Map<string, ExplorerFolder>} folderIndex Its folders by lowercase name.
@@ -33,12 +34,21 @@
  * @property {string} path
  * @property {string} name
  * @property {ExplorerFolder} parent
- * @property {ExplorerOrigin[]} versions One, or one for each database or source that installs it.
+ * @property {ExplorerOrigin<FileRecord>[]} versions One, or one for each database or source that installs it.
  * @property {boolean} identical Whether its versions are identical copies (same hash and size).
  * @property {number | null} sizeBytes Its size; with several versions, the largest.
  */
 
 /** @typedef {ExplorerFolder | ExplorerFile} ExplorerEntry */
+
+/** @import { ArchiveView, EntryRecord, FileRecord, FolderRecord } from './database.js' */
+/** @import { Collision, FileVersion } from './combine.js' */
+
+/**
+ * What the explorer shows the SD card of.
+ * @typedef {{ filesystemRecords: EntryRecord[], archiveViews: ArchiveView[], collisions?: Collision[] }} ExplorerView
+ */
+
 
 export const EXPLORER_ROOT_NAME = 'SD card';
 
@@ -49,13 +59,15 @@ export const EXPLORER_DETAILS_DELAY_MS = 300;
 
 /**
  * The SD card a view installs: a database's filtered inspection, or combined databases' view.
- * @param {any} view
+ * @param {ExplorerView | null} view
  * @returns {ExplorerFolder}
  */
 export function buildExplorerTree(view) {
   const root = createFolder('', EXPLORER_ROOT_NAME, null);
+  /** @type {Map<ExplorerFile, boolean>} */
   const identicalByFile = new Map();
 
+  /** @param {string[]} segments */
   const folderAt = (segments) => {
     let folder = root;
     for (let index = 0; index < segments.length; index += 1) {
@@ -70,13 +82,22 @@ export function buildExplorerTree(view) {
     return folder;
   };
 
+  /**
+   * @param {FolderRecord} record
+   * @param {ExplorerOrigin} origin
+   */
   const addFolder = (record, origin) => {
     const segments = splitPath(record.path);
     if (segments.length) {
-      folderAt(segments).origins.push(origin);
+      folderAt(segments).origins.push(/** @type {ExplorerOrigin<FolderRecord>} */ (origin));
     }
   };
 
+  /**
+   * @param {string} path
+   * @param {ExplorerOrigin<FileRecord>[]} versions
+   * @param {boolean | null} [identical]
+   */
   const addFile = (path, versions, identical = null) => {
     const segments = splitPath(path);
     if (!segments.length || !versions.length) {
@@ -100,9 +121,13 @@ export function buildExplorerTree(view) {
     }
   };
 
+  /**
+   * @param {EntryRecord} record
+   * @param {ExplorerOrigin} origin
+   */
   const addRecord = (record, origin) => {
     if (record.kind === 'file') {
-      addFile(record.path, [origin]);
+      addFile(record.path, [/** @type {ExplorerOrigin<FileRecord>} */ (origin)]);
     } else if (record.kind === 'folder') {
       addFolder(record, origin);
     }
@@ -121,8 +146,7 @@ export function buildExplorerTree(view) {
   // Combined databases leave collided files out of their views and list them here, with each
   // database's version (and the databases that need a folder there, which have their folder).
   for (const collision of view?.collisions ?? []) {
-    const versions = collision.versions
-      .filter((version) => version.record)
+    const versions = /** @type {FileVersion[]} */ (collision.versions.filter((version) => version.record))
       .map((version) => ({ record: version.record, dbId: version.dbId, archiveId: version.archiveId }));
     addFile(collision.path, versions, collision.identical);
   }
@@ -152,6 +176,10 @@ function createFolder(path, name, parent) {
   };
 }
 
+/**
+ * @param {ExplorerFolder} folder
+ * @param {Map<ExplorerFile, boolean>} identicalByFile
+ */
 function finalizeFolder(folder, identicalByFile) {
   const folders = [...folder.folderIndex.values()].sort(byName);
   const files = [...folder.fileIndex.values()].sort(byName);
@@ -176,15 +204,21 @@ function finalizeFolder(folder, identicalByFile) {
   folder.sizeBytes = sizeBytes;
 }
 
+/**
+ * @param {ExplorerEntry} left
+ * @param {ExplorerEntry} right
+ */
 function byName(left, right) {
   return left.name.localeCompare(right.name);
 }
 
+/** @param {ExplorerOrigin<FileRecord>[]} versions */
 function largestSize(versions) {
-  const sizes = versions.map(({ record }) => record.sizeBytes).filter((size) => Number.isFinite(size));
+  const sizes = versions.map(({ record }) => record.sizeBytes).filter(/** @returns {size is number} */ (size) => Number.isFinite(size));
   return sizes.length ? Math.max(...sizes) : null;
 }
 
+/** @param {ExplorerOrigin<FileRecord>[]} versions */
 function areIdenticalCopies(versions) {
   const [first] = versions;
   return versions.every(
@@ -196,12 +230,17 @@ function areIdenticalCopies(versions) {
   );
 }
 
+/** @param {string} path */
 function splitPath(path) {
   return String(path ?? '').split('/').filter(Boolean);
 }
 
-// Paths are the folders' names as the tree has them, so a path met in another letter case
-// still reads as the one shown.
+/**
+ * Paths are the folders' names as the tree has them, so a path met in another letter case
+ * still reads as the one shown.
+ * @param {string} folderPath
+ * @param {string} name
+ */
 function joinPath(folderPath, name) {
   return folderPath ? `${folderPath}/${name}` : name;
 }
@@ -236,8 +275,9 @@ export function resolveExplorerLocation(root, path) {
  * @param {ExplorerFolder} folder
  */
 export function explorerAncestors(folder) {
+  /** @type {ExplorerFolder[]} */
   const folders = [];
-  for (let current = folder; current; current = current.parent) {
+  for (let current = /** @type {ExplorerFolder | null} */ (folder); current; current = current.parent) {
     folders.unshift(current);
   }
   return folders;
@@ -326,8 +366,12 @@ export function splitTileName(name, width, measure) {
   return [first, `…${restCharacters.slice(restCharacters.length - endLength).join('')}`];
 }
 
-// The largest count in 0..max for which `fits` holds, given that it holds for every count below
-// one that does.
+/**
+ * The largest count in 0..max for which `fits` holds, given that it holds for every count below
+ * one that does.
+ * @param {number} max
+ * @param {(count: number) => boolean} fits
+ */
 function longestFitting(max, fits) {
   let low = 0;
   let high = max;
@@ -402,9 +446,11 @@ export function moveExplorerSelection(index, key, count, columns = 1) {
 
 export const EXPLORER_VIEW_STORAGE_KEY = 'inspector-explorer-view';
 
-// The view the explorer opens in: the icons, unless the list was chosen in this browser, which is
-// remembered. Reaching localStorage throws where a browser blocks it, as some private windows do.
-/** @returns {'list' | 'icons'} */
+/**
+ * The view the explorer opens in: the icons, unless the list was chosen in this browser, which is
+ * remembered. Reaching localStorage throws where a browser blocks it, as some private windows do.
+ * @returns {'list' | 'icons'}
+ */
 export function readExplorerView(storage = globalThis.localStorage) {
   try {
     return storage?.getItem(EXPLORER_VIEW_STORAGE_KEY) === 'list' ? 'list' : 'icons';

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import { TAG_FIT_SAMPLE, sameTagFitMetrics, tagFitMetrics } from '../../lib/tagFit.js';
 
+/** @import { TagFitMetrics } from '../../lib/tagFit.js' */
+
 /** @param {Element} element */
 const box = (element) => element.getBoundingClientRect();
 
@@ -9,14 +11,15 @@ const box = (element) => element.getBoundingClientRect();
 // widths as it mounts, before the page is drawn, and again when the list's width or the tags' font
 // changes (a resized window, the web font arriving), and nothing while there is no layout (a
 // closed section). It is not a `.tree-entry`, so nothing that looks for rows finds it.
-/** @param {{ onMeasure: (metrics: import('../../lib/tagFit.js').TagFitMetrics) => void }} props */
+/** @param {{ onMeasure: (metrics: TagFitMetrics) => void }} props */
 export default function TagFitProbe({ onMeasure }) {
-  const probeRef = useRef(null);
-  const measuredRef = useRef(null);
+  const probeRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const measuredRef = useRef(/** @type {TagFitMetrics | null} */ (null));
 
   useLayoutEffect(() => {
-    const probe = probeRef.current;
-    const part = (name) => probe.querySelector(`[data-tag-fit="${name}"]`);
+    const probe = /** @type {HTMLDivElement} */ (probeRef.current);
+    /** @param {string} name */
+    const part = (name) => /** @type {Element} */ (probe.querySelector(`[data-tag-fit="${name}"]`));
     const measure = () => {
       const next = tagFitMetrics({
         line: box(part('line')),

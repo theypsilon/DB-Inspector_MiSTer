@@ -2,7 +2,18 @@ import InfoHint from './ui/InfoHint.jsx';
 import { formatBytes } from '../lib/database.js';
 import { CLUSTER_SIZE_OPTIONS, CLUSTER_SIZE_TIP, buildRawByteHoverCopy } from '../lib/utils.js';
 
-// What the filters leave: counts, and the size it would take at the chosen cluster size.
+/** @import { StorageSummary } from '../lib/database.js' */
+
+/**
+ * @typedef {object} FilterResultsProps
+ * @property {boolean} filterPending
+ * @property {string} summary
+ * @property {StorageSummary | null} [storageSummary] None for compared databases.
+ * @property {number} [clusterSizeBytes]
+ * @property {(bytes: number) => void} [onClusterSizeChange]
+ */
+
+/** What the filters leave: counts, and the size it would take at the chosen cluster size. @param {FilterResultsProps} props */
 function FilterResults({ filterPending, summary, storageSummary, clusterSizeBytes, onClusterSizeChange }) {
   return (
     <p className="catalog-count-inline disk-usage-inline">
@@ -22,7 +33,7 @@ function FilterResults({ filterPending, summary, storageSummary, clusterSizeByte
                 aria-label="Cluster size"
                 className="cluster-size-select"
                 value={clusterSizeBytes}
-                onChange={(event) => onClusterSizeChange(Number(event.target.value))}
+                onChange={(event) => /** @type {(bytes: number) => void} */ (onClusterSizeChange)(Number(event.target.value))}
               >
                 {CLUSTER_SIZE_OPTIONS.map((option) => (
                   <option key={option} value={option}>

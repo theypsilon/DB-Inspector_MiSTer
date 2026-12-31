@@ -1,5 +1,7 @@
 import { blurOnEnter } from '../lib/interactions.js';
 
+/** @import { Ref } from 'react' */
+
 // A FILTER text box. Enter applies the filter by leaving the box instead of adding a new line.
 /**
  * @param {{
@@ -8,7 +10,7 @@ import { blurOnEnter } from '../lib/interactions.js';
  *   placeholder?: string,
  *   value: string,
  *   onChange: (value: string) => void,
- *   ref?: import('react').Ref<HTMLTextAreaElement>,
+ *   ref?: Ref<HTMLTextAreaElement>,
  * }} props
  */
 function FilterInput({ id, label, placeholder = 'console !cheats', value, onChange, ref }) {

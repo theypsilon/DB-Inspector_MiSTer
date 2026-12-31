@@ -1,5 +1,7 @@
 import { normalizeTagName, resolveInheritedFilterValue } from './database.js';
 
+/** @import { Inspection } from './database.js' */
+
 // The terms a FILTER can use: the tags of the databases it applies to, one term for each tag with
 // every name it has (a tag dictionary can give one tag several names, such as famicom, nes and
 // nintendo), merged across databases where tags share a name, since a FILTER term matches every
@@ -21,23 +23,36 @@ import { normalizeTagName, resolveInheritedFilterValue } from './database.js';
 // these cannot be written in a FILTER, so it is not a term.
 const TERM_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
 
+/** @param {string} name */
 function isTermName(name) {
   return TERM_NAME.test(name) && normalizeTagName(name) !== 'none';
 }
 
 /**
+ * A tag of one database: its names, and how many entries have it.
+ * @typedef {{ dbId: string, names: string[], entries: number, number: number | null }} DatabaseTag
+ */
+
+/**
  * The terms of `databases` ([{ dbId, inspection }], in order, each inspection before its filter),
  * the most used first, and the databases that have none.
- * @param {{ dbId: string, inspection: any }[]} databases
+ * @param {{ dbId: string, inspection: Inspection }[]} databases
  * @returns {{ terms: FilterTerm[], withoutTerms: string[] }}
  */
 export function buildFilterTerms(databases) {
+  /** @type {DatabaseTag[]} */
   const tags = [];
+  /** @type {string[]} */
   const withoutTerms = [];
 
   for (const { dbId, inspection } of databases) {
     // A database's tags, by what its entries name them with: a dictionary number, or a name.
+    /** @type {Map<string, DatabaseTag>} */
     const byKey = new Map();
+    /**
+     * @param {string} key
+     * @param {string[]} names
+     */
     const tagFor = (key, names) => {
       let tag = byKey.get(key);
       if (!tag) {
@@ -59,6 +74,7 @@ export function buildFilterTerms(databases) {
     ];
     for (const record of records) {
       const field = record.primaryFields?.find((candidate) => candidate.kind === 'tags');
+      /** @type {Set<string>} */
       const seen = new Set();
       for (const tag of Array.isArray(field?.value) ? field.value : []) {
         if (!seen.has(tag.key)) {
@@ -81,19 +97,25 @@ export function buildFilterTerms(databases) {
 
   // Tags of different databases that share a name are one term.
   const parents = tags.map((_, index) => index);
+  /**
+   * @param {number} index
+   * @returns {number}
+   */
   const root = (index) => (parents[index] === index ? index : (parents[index] = root(parents[index])));
+  /** @type {Map<string, number>} */
   const firstWithKey = new Map();
   tags.forEach((tag, index) => {
     for (const name of tag.names) {
       const key = normalizeTagName(name);
       if (firstWithKey.has(key)) {
-        parents[root(index)] = root(firstWithKey.get(key));
+        parents[root(index)] = root(/** @type {number} */ (firstWithKey.get(key)));
       } else {
         firstWithKey.set(key, index);
       }
     }
   });
 
+  /** @type {Map<number, DatabaseTag[]>} */
   const merged = new Map();
   tags.forEach((tag, index) => {
     const group = merged.get(root(index)) ?? [];
@@ -107,9 +129,15 @@ export function buildFilterTerms(databases) {
   return { terms, withoutTerms };
 }
 
+/**
+ * @param {DatabaseTag[]} tags
+ * @returns {FilterTerm}
+ */
 function buildTerm(tags) {
   // Every name once, as FILTER compares them, in the order they were met.
+  /** @type {string[]} */
   const names = [];
+  /** @type {Set<string>} */
   const keys = new Set();
   for (const tag of tags) {
     for (const name of tag.names) {
@@ -121,9 +149,16 @@ function buildTerm(tags) {
     }
   }
 
-  // The name written is the one most of its databases know it by, else the shortest (nes rather
-  // than famicom or nintendo), else the first met.
+  /**
+   * The name written is the one most of its databases know it by, else the shortest (nes rather
+   * than famicom or nintendo), else the first met.
+   * @param {string} name
+   */
   const databasesWith = (name) => new Set(tags.filter((tag) => tag.names.some((other) => normalizeTagName(other) === normalizeTagName(name))).map((tag) => tag.dbId)).size;
+  /**
+   * @param {string} candidate
+   * @param {string} best
+   */
   const better = (candidate, best) => {
     const difference = databasesWith(candidate) - databasesWith(best);
     return difference > 0 || (difference === 0 && candidate.length < best.length);
@@ -137,12 +172,12 @@ function buildTerm(tags) {
     keys,
     entries: tags.reduce((sum, tag) => sum + tag.entries, 0),
     dbIds: [...new Set(tags.map((tag) => tag.dbId))],
-    numbers: tags.filter((tag) => tag.number !== null).map(({ dbId, number }) => ({ dbId, number })),
+    numbers: /** @type {FilterTerm['numbers']} */ (tags.filter((tag) => tag.number !== null).map(({ dbId, number }) => ({ dbId, number }))),
   };
 }
 
-// How a FILTER uses a term: kept (a positive term names it), excluded (a negative one does).
 /**
+ * How a FILTER uses a term: kept (a positive term names it), excluded (a negative one does).
  * @param {string} filter
  * @param {FilterTerm} term
  */
@@ -185,10 +220,15 @@ export function toggleSharedFilter(filter, include) {
   return (include ? ['[mister]', ...others] : others).join(' ');
 }
 
+/** @param {string} filter */
 function tokens(filter) {
   return String(filter ?? '').split(/\s+/).filter(Boolean);
 }
 
+/**
+ * @param {string} token
+ * @param {FilterTerm} term
+ */
 function namedTerm(token, term) {
   const excluded = token.startsWith('!');
   if (!term.keys.has(normalizeTagName(excluded ? token.slice(1) : token))) {

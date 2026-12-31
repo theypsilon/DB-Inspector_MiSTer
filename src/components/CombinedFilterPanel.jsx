@@ -7,7 +7,16 @@ import FilterResults from './FilterResults.jsx';
 import { describeAppliedFilter, listAppliedFilters } from '../lib/combinedFilters.js';
 import { COMBINED_DATABASES_IN_FULL_MAX } from '../lib/utils.js';
 
-// How a group of databases that get the same filter is named in the applied filter list.
+/** @import { AppliedFilter } from '../lib/combinedFilters.js' */
+/** @import { FilterValue } from '../lib/filterDefaults.js' */
+/** @import { FilterHelpProps } from './FilterHelp.jsx' */
+/** @import { FilterResultsProps } from './FilterResults.jsx' */
+
+/**
+ * How a group of databases that get the same filter is named in the applied filter list.
+ * @param {number} count
+ * @param {{ others: boolean, grouped: boolean }} group
+ */
 function describeRest(count, { others, grouped }) {
   if (grouped) {
     return `${count} ${count === 1 ? 'database' : 'databases'}`;
@@ -18,10 +27,23 @@ function describeRest(count, { others, grouped }) {
   return count === 1 ? 'The other database' : `The other ${count} databases`;
 }
 
-// FILTER for combined databases, as in downloader.ini: a shared filter for all of them (the
-// [mister] filter), filters of their own for some, and the filter that ends up applying to each.
-// Each FILTER box has its terms to choose from: `onBrowseTerms` gets 'shared', or the db_id of a
-// database's own filter.
+/**
+ * FILTER for combined databases, as in downloader.ini: a shared filter for all of them (the
+ * [mister] filter), filters of their own for some, and the filter that ends up applying to each.
+ * Each FILTER box has its terms to choose from: `onBrowseTerms` gets 'shared', or the db_id of a
+ * database's own filter.
+ * @param {{
+ *   databases: AppliedFilter[],
+ *   sharedFilter: FilterValue,
+ *   overrides: Record<string, string>,
+ *   onSharedFilterChange: (filter: string) => void,
+ *   onSharedFilterReset: () => void,
+ *   onOverrideChange: (dbId: string, filter: string) => void,
+ *   onOverrideAdd: (dbId: string) => void,
+ *   onOverrideRemove: (dbId: string) => void,
+ *   onBrowseTerms: (box: string) => void,
+ * } & FilterHelpProps & FilterResultsProps} props
+ */
 function CombinedFilterPanel({
   databases,
   sharedFilter,
@@ -47,7 +69,11 @@ function CombinedFilterPanel({
   // which all get the shared filter (or none), are counted in a line.
   const applied = listAppliedFilters(databases, { listEach: databases.length <= COMBINED_DATABASES_IN_FULL_MAX });
   // The database just given its own filter: its box takes the cursor, after the filter it had.
-  const pickedRef = useRef(null);
+  const pickedRef = useRef(/** @type {string | null} */ (null));
+  /**
+   * @param {string} dbId
+   * @returns {(element: HTMLTextAreaElement | null) => void}
+   */
   const focusPicked = (dbId) => (element) => {
     if (element && pickedRef.current === dbId) {
       pickedRef.current = null;

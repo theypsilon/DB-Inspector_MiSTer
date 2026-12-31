@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { explorerAncestors } from '../../lib/explorer.js';
 
+/** @import { KeyboardEvent } from 'react' */
+/** @import { ExplorerFolder } from '../../lib/explorer.js' */
+
 /**
  * The path to the folder shown, from the SD card: each folder above it goes there. When they do not
  * fit, the first ones fold into …, which lists them; the folder shown never folds, and is cut short
  * instead. The explorer gives it a new key for each folder, so it starts unfolded.
  * @param {{
- *   folder: import('../../lib/explorer.js').ExplorerFolder,
- *   onOpen: (folder: import('../../lib/explorer.js').ExplorerFolder) => void,
+ *   folder: ExplorerFolder,
+ *   onOpen: (folder: ExplorerFolder) => void,
  * }} props
  */
 export default function ExplorerPath({ folder, onOpen }) {
@@ -15,9 +18,9 @@ export default function ExplorerPath({ folder, onOpen }) {
   const [folded, setFolded] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [width, setWidth] = useState(0);
-  const listRef = useRef(null);
-  const moreRef = useRef(null);
-  const menuRef = useRef(null);
+  const listRef = useRef(/** @type {HTMLOListElement | null} */ (null));
+  const moreRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const menuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const widthRef = useRef(0);
 
   // Folds one more folder while the path is wider than its place.
@@ -53,9 +56,13 @@ export default function ExplorerPath({ folder, onOpen }) {
       return undefined;
     }
 
-    menuRef.current?.querySelector('[role="menuitem"]')?.focus();
+    /** @type {{ querySelector: (selector: string) => HTMLElement | null } | null} */ (menuRef.current)?.querySelector('[role="menuitem"]')?.focus();
+    /** @param {PointerEvent} event */
     const onPointerDown = (event) => {
-      if (!menuRef.current?.contains(event.target) && !moreRef.current?.contains(event.target)) {
+      if (
+        !menuRef.current?.contains(/** @type {Node | null} */ (event.target)) &&
+        !moreRef.current?.contains(/** @type {Node | null} */ (event.target))
+      ) {
         setMenuOpen(false);
       }
     };
@@ -63,9 +70,11 @@ export default function ExplorerPath({ folder, onOpen }) {
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [menuOpen]);
 
+  /** @param {KeyboardEvent} event */
   const handleMenuKeyDown = (event) => {
-    const items = [...(menuRef.current?.querySelectorAll('[role="menuitem"]') ?? [])];
-    const index = items.indexOf(document.activeElement);
+    const items = /** @type {HTMLElement[]} */ ([...(menuRef.current?.querySelectorAll('[role="menuitem"]') ?? [])]);
+    const index = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    /** @type {Record<string, number>} */
     const moves = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 };
     if (event.key === 'Escape' || event.key === 'Tab') {
       // Escape closes only the menu.

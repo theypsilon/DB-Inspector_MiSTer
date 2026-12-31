@@ -8,6 +8,20 @@
 // The app keeps this state in a ref rather than React state: effects running in the same commit
 // must see each other's updates immediately.
 
+/**
+ * @typedef {object} FilterSync
+ * @property {string | null} preservedFilter
+ * @property {string} expectedFilter
+ * @property {boolean} urlWritesEnabled
+ */
+
+/**
+ * @typedef {{ type: 'preserveFilter', filter: string | null }
+ *   | { type: 'sourceChanged', hasInspection: boolean, sharedFilter: { isPresent: boolean, value: string }, effectiveDefaultFilter: string }
+ *   | { type: 'filterSettled', hasInspection: boolean, debouncedFilter: string }} FilterSyncEvent
+ */
+
+/** @type {Readonly<FilterSync>} */
 export const INITIAL_FILTER_SYNC = Object.freeze({
   // FILTER to keep for the next loaded source, or null to let that source decide.
   preservedFilter: null,
@@ -16,7 +30,12 @@ export const INITIAL_FILTER_SYNC = Object.freeze({
   urlWritesEnabled: false,
 });
 
-// Returns the next state and, for `sourceChanged`, the value FILTER must be reset to (or null).
+/**
+ * Returns the next state and, for `sourceChanged`, the value FILTER must be reset to (or null).
+ * @param {FilterSync} state
+ * @param {FilterSyncEvent} event
+ * @returns {{ state: FilterSync, filterToApply: string | null }}
+ */
 export function reduceFilterSync(state, event) {
   switch (event.type) {
     case 'preserveFilter':
@@ -59,6 +78,6 @@ export function reduceFilterSync(state, event) {
     }
 
     default:
-      throw new Error(`Unknown filter sync event: ${event.type}`);
+      throw new Error(`Unknown filter sync event: ${/** @type {FilterSyncEvent} */ (event).type}`);
   }
 }

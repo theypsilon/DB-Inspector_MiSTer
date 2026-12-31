@@ -6,12 +6,20 @@ import MetadataList from './ui/MetadataList.jsx';
 import { breakableId } from './ui/breakableId.jsx';
 import { COMBINED_DATABASES_IN_FULL_MAX, formatCounts, linuxFields, linuxFileFields, readThroughFields } from '../lib/utils.js';
 
+/** @import { SessionDatabase } from '../lib/combinedFilters.js' */
+/** @import { Inspection, TextField } from '../lib/database.js' */
+
 // Up to COMBINED_DATABASES_IN_FULL_MAX combined databases show as cards. More show as a compact
 // list in columns, a row each that opens on its own, in a section that collapses. A row shows only
 // what tells it apart (its db_id, in full in its tooltip when cut short, and its counts), so the
 // whole row opens it; its links and buttons are inside.
 
-// What a database's card shows, and what its row in the compact list opens to.
+/**
+ * What a database's card shows, and what its row in the compact list opens to.
+ * @param {Inspection} inspection
+ * @param {boolean} detailed
+ * @returns {TextField[]}
+ */
 function databaseFields(inspection, detailed) {
   const { linux } = inspection.overview;
 
@@ -23,16 +31,19 @@ function databaseFields(inspection, detailed) {
     { label: 'Counts', value: formatCounts(inspection.overview.counts) },
     ...linuxFields(linux),
     ...(detailed
-      ? [
+      ? /** @type {TextField[]} */ ([
           ...(linux ? linuxFileFields(linux).map((field) => ({ ...field, label: `Linux ${field.label}` })) : []),
           { label: 'base_files_url', value: inspection.overview.baseFilesUrl || 'None', kind: 'url' },
           { label: 'Default filter', value: inspection.overview.defaultFilter || 'None' },
-        ]
+        ])
       : []),
   ];
 }
 
-// Databases loaded from a URL can be installed; uploads cannot.
+/**
+ * Databases loaded from a URL can be installed; uploads cannot.
+ * @param {{ inspection: Inspection, onInstall: (dbId: string) => void }} props
+ */
 function InstallButton({ inspection, onInstall }) {
   if (inspection.source.sourceKind !== 'url' || !inspection.source.requestedUrl) {
     return null;
@@ -49,7 +60,7 @@ function InstallButton({ inspection, onInstall }) {
  * Several combined databases: a card for each, or a compact list when there are many, with the
  * Detailed toggle for all of them, and Clear, which goes back to the start page.
  * @param {{
- *   databases: { inspection: any }[],
+ *   databases: SessionDatabase[],
  *   detailed: boolean,
  *   onDetailedChange: (detailed: boolean) => void,
  *   onInstall: (dbId: string) => void,

@@ -70,14 +70,28 @@ import ExplorerModal from './components/explorer/ExplorerModal.jsx';
 import FilterTermsModal from './components/modals/FilterTermsModal.jsx';
 import { buildFilterTerms } from './lib/filterTerms.js';
 
+/** @import { SubmitEvent } from 'react' */
+/** @import { CombinedView } from './lib/combine.js' */
+/** @import { SessionDatabase } from './lib/combinedFilters.js' */
+/** @import { Comparison } from './lib/compare.js' */
+/** @import { FilteredInspection } from './lib/database.js' */
+/** @import { DownloadError } from './lib/downloads.js' */
+/** @import { RowIndex } from './lib/treeIndex.js' */
+/** @import { NodeAnchor } from './lib/urlState.js' */
+/** @import { Tool } from './model/appModel.js' */
+
 const FIND_SHORTCUT_LABEL =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘F' : 'Ctrl+F';
 
 // The page's title with each tool, for its tab and the browser's history.
+/** @type {Record<Tool, string>} */
 const PAGE_TITLES = {
   inspect: 'MiSTer Custom Database Inspector',
   compare: 'MiSTer Custom Database Comparison',
 };
+
+/** The explorer, while it is open. @typedef {{ path: string, key: number }} OpenExplorer */
+/** The filter terms, while they are open. @typedef {{ tool: Tool, target: string, search: string, key: number }} OpenTerms */
 
 // The page, which shows one of its two tools: the inspector, or Compare. Its state and what changes it
 // live in the app model (src/model/appModel.js); this renders that state, forwards user actions to
@@ -85,7 +99,7 @@ const PAGE_TITLES = {
 // scrolling, and the install (of one database, or of all of them from the console), download,
 // explorer and filter terms dialogs. A dialog belongs to the tool it was opened in.
 export default function App() {
-  const fileInputRef = useRef(null);
+  const fileInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const [model] = useState(createAppModel);
   // The model's changes render as state updates of the page, batched with its own, and each render
   // the page commits is reported back to the model (see createAppModel).
@@ -125,42 +139,47 @@ export default function App() {
   const catalogDisplayStatus = selectCatalogStatus(state);
   const [clusterSizeBytes, setClusterSizeBytes] = useState(DEFAULT_CLUSTER_SIZE_BYTES);
   // Whether each tool shows details, as its link says.
-  const [detailedTools, setDetailedTools] = useState(() => ({ inspect: false, compare: false, [tool]: readLink().detailed }));
+  const [detailedTools, setDetailedTools] = useState(
+    /** @returns {Record<Tool, boolean>} */ () => ({ inspect: false, compare: false, [tool]: readLink().detailed }),
+  );
   const databaseDetailed = detailedTools[tool];
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [installAllOpen, setInstallAllOpen] = useState(false);
-  const [downloadError, setDownloadError] = useState(null);
-  const [installDbId, setInstallDbId] = useState(null);
-  const [nodeAnchor, setNodeAnchor] = useState(null);
+  const [downloadError, setDownloadError] = useState(/** @type {{ tool: Tool, error: DownloadError } | null} */ (null));
+  const [installDbId, setInstallDbId] = useState(/** @type {string | null} */ (null));
+  const [nodeAnchor, setNodeAnchor] = useState(/** @type {(NodeAnchor & { tool: Tool }) | null} */ (null));
   // The explorer, while it is open: the path it opens at, and a key that is new each time it opens.
-  const [explorer, setExplorer] = useState(null);
+  const [explorer, setExplorer] = useState(/** @type {OpenExplorer | null} */ (null));
   // Where the explorer was last, to open there again, until another database is shown.
-  const explorerPathRef = useRef(null);
-  const explorerOpenerRef = useRef(null);
+  const explorerPathRef = useRef(/** @type {string | null} */ (null));
+  const explorerOpenerRef = useRef(/** @type {Element | null} */ (null));
   // The image a tree row's VIEW shows ({ name, url }), and what had the focus before it; null while closed.
-  const [imageViewer, setImageViewer] = useState(null);
-  const imageViewerOpenerRef = useRef(null);
+  const [imageViewer, setImageViewer] = useState(/** @type {{ name: string, url: string, tool: Tool } | null} */ (null));
+  const imageViewerOpenerRef = useRef(/** @type {Element | null} */ (null));
   const explorerKeyRef = useRef(0);
   // The FILTER box whose terms are shown (`target`): 'main' (FILTER, or the shared filter of
   // combined or compared databases), or the db_id of a combined database's own filter; with the search they
   // open with, and a key that opens them afresh when a link names them again. null while closed.
-  const [termsDialog, setTermsDialog] = useState(null);
+  const [termsDialog, setTermsDialog] = useState(/** @type {OpenTerms | null} */ (null));
   const termsKeyRef = useRef(0);
   const termsTarget = termsDialog?.tool === tool ? termsDialog.target : null;
   // The terms open in the page's link too: `terms`, or terms:<db_id> for a database's own filter,
   // then ?<search> while their search holds something.
+  /** @type {(target: string, search?: string) => void} */
   const openTerms = useCallback((target, search = '') => {
     termsKeyRef.current += 1;
     setTermsDialog({ tool, target, search, key: termsKeyRef.current });
     writeLinkAnchor(buildTermsAnchor(target === 'main' ? null : target, search));
   }, [tool]);
   const dropzone = useFileDropzone(model.addDrop);
+  /** @type {(next: boolean) => void} */
   const handleDatabaseDetailedChange = useCallback((next) => {
     startTransition(() => {
       setDetailedTools((current) => ({ ...current, [tool]: next }));
     });
     writeLinkDetailed(next);
   }, [tool]);
+  /** @type {(error: DownloadError) => void} */
   const handleDownloadError = useCallback((error) => {
     setDownloadError({ tool, error });
   }, [tool]);
@@ -174,7 +193,10 @@ export default function App() {
   const shownDatabases = comparing ? compare.databases : databases;
   // The explorer shows the card that databases would leave, which compared ones do not share.
   const explorerOpen = explorer !== null && Boolean(activeView) && !comparing;
-  const explorerTree = useMemo(() => (explorerOpen ? buildExplorerTree(activeView) : null), [explorerOpen, activeView]);
+  const explorerTree = useMemo(
+    () => (explorerOpen ? buildExplorerTree(/** @type {CombinedView | FilteredInspection} */ (activeView)) : null),
+    [explorerOpen, activeView],
+  );
   const termsOpen = termsTarget !== null && Boolean(activeView);
   // The terms of the databases the FILTER box applies to, before their filters.
   const filterTerms = useMemo(() => {
@@ -183,7 +205,7 @@ export default function App() {
     }
     if (comparing) {
       return buildFilterTerms(
-        comparison.sides.map(({ index, name }) => ({ dbId: name, inspection: shownDatabases[index].inspection })),
+        /** @type {Comparison} */ (comparison).sides.map(({ index, name }) => ({ dbId: name, inspection: shownDatabases[index].inspection })),
       );
     }
     const loaded = shownDatabases.map(({ inspection: database }) => ({ dbId: database.overview.dbId, inspection: database }));
@@ -192,7 +214,9 @@ export default function App() {
   // How many files the shown databases list, for the terms' dialog to count matches against:
   // counted once the dialog is on screen (see the effect below), for the databases it was counted for,
   // whose files count differently when they are combined and when they are compared.
-  const [loadedFiles, setLoadedFiles] = useState({ databases: null, comparing: false, count: 0 });
+  const [loadedFiles, setLoadedFiles] = useState(
+    /** @type {{ databases: SessionDatabase[] | null, comparing: boolean, count: number }} */ ({ databases: null, comparing: false, count: 0 }),
+  );
   const loadedFilesCounted = loadedFiles.databases === shownDatabases && loadedFiles.comparing === comparing;
   const loadedFileCount = loadedFilesCounted ? loadedFiles.count : null;
   const downloadErrorOpen = downloadError?.tool === tool;
@@ -246,8 +270,9 @@ export default function App() {
   }, [globalSearch.activeQuery, globalSearch.currentMatch]);
 
   useEffect(() => {
+    /** @param {MouseEvent} event */
     const onMouseDown = (event) => {
-      const tooltip = event.target.closest('.tree-title-tooltip, .chip-tooltip, .info-tip');
+      const tooltip = /** @type {Element} */ (event.target).closest('.tree-title-tooltip, .chip-tooltip, .info-tip');
       if (tooltip) tooltip.setAttribute('data-selecting', '');
     };
     const onMouseUp = () => {
@@ -351,6 +376,7 @@ export default function App() {
 
     const releasePage = holdPage();
 
+    /** @param {KeyboardEvent} event */
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
         model.escape();
@@ -401,6 +427,7 @@ export default function App() {
     };
   }, [termsOpen, shownDatabases, comparing, loadedFilesCounted]);
 
+  /** @param {SubmitEvent} event */
   function loadUrl(event) {
     event.preventDefault();
     /** @type {HTMLElement | null} */ (document.activeElement)?.blur?.();
@@ -435,7 +462,7 @@ export default function App() {
   });
 
   useEffect(() => {
-    const page = /** @type {any} */ (window);
+    const page = /** @type {Window & { install_all?: () => void }} */ (window);
     page.install_all = () => openInstallAll();
     return () => {
       delete page.install_all;
@@ -456,6 +483,7 @@ export default function App() {
     setExplorer({ path: explorerPathRef.current ?? '', key: explorerKeyRef.current });
   }, []);
 
+  /** @type {(path: string) => void} */
   const handleExplorerLocation = useCallback((path) => {
     explorerPathRef.current = path;
     writeLinkAnchor(buildExplorerAnchor(path));
@@ -473,6 +501,7 @@ export default function App() {
     }
   }, []);
 
+  /** @type {(image: { name: string, url: string }) => void} */
   const viewImage = useCallback((image) => {
     imageViewerOpenerRef.current = document.activeElement;
     setImageViewer({ ...image, tool });
@@ -502,12 +531,13 @@ export default function App() {
     compare.show === 'differences' &&
     comparison !== null &&
     comparison.summary.files.total + comparison.summary.folders.total > 0 &&
-    activeView.filesystemTree.children.length === 0;
+    /** @type {Comparison} */ (activeView).filesystemTree.children.length === 0;
 
   // Once a database is loaded or being loaded (from a link, or chosen from a list or uploads), the
   // hero is just its title, so the database starts higher on the page.
   const heroCompact = databases.length > 0 || Boolean(loadingMessage) || Boolean(choice) || readLink().databases.length > 0;
   const comparisonCatalog = { options: selectCatalogVersions(state), status: catalogDisplayStatus, error: runtimeCatalog.error };
+  /** @param {NodeAnchor['section']} section */
   const anchorOf = (section) => (nodeAnchor?.tool === tool && nodeAnchor.section === section ? nodeAnchor : null);
 
   return (
@@ -536,7 +566,7 @@ export default function App() {
         />
       )}
 
-      <div className={comparing && comparison?.sides.length > 2 ? 'results-stack comparing-many' : 'results-stack'}>
+      <div className={comparing && /** @type {number} */ (comparison?.sides.length) > 2 ? 'results-stack comparing-many' : 'results-stack'}>
         {!comparing && errorMessage ? <ErrorPanel message={errorMessage} /> : null}
 
         {!comparing && addingMessage ? (
@@ -653,7 +683,7 @@ export default function App() {
           <>
             <FilesystemSection
               key={`filesystem:${shown.key}`}
-              index={filesystemIndex}
+              index={/** @type {RowIndex} */ (filesystemIndex)}
               emptyMessage={
                 sameFiles
                   ? 'The compared databases have the same files and folders.'
@@ -675,7 +705,7 @@ export default function App() {
             {activeView.archiveViews.length ? (
               <ArchiveSummariesSection
                 key={`archives:${shown.key}`}
-                index={archivesIndex}
+                index={/** @type {RowIndex} */ (archivesIndex)}
                 emptyMessage={
                   isFiltering
                     ? 'No archive summary entries match the current filter.'
@@ -712,7 +742,9 @@ export default function App() {
             <IssuesSection
               issues={activeView.issues}
               emptyMessage={
-                comparing && comparison.issues.length ? 'The compared databases have the same issues and warnings.' : undefined
+                comparing && /** @type {Comparison} */ (comparison).issues.length
+                  ? 'The compared databases have the same issues and warnings.'
+                  : undefined
               }
             />
           </>
@@ -799,7 +831,7 @@ export default function App() {
       {!comparing && installModalOpen && displayedInspection ? (
         <InstallModal
           dbId={displayedInspection.overview.dbId}
-          dbUrl={displayedInspection.source.requestedUrl}
+          dbUrl={/** @type {string} */ (displayedInspection.source.requestedUrl)}
           activeFilter={debouncedFilterInput}
           onClose={() => {
             setInstallModalOpen(false);
@@ -828,7 +860,7 @@ export default function App() {
       {!comparing && installDatabase ? (
         <InstallModal
           dbId={installDatabase.dbId}
-          dbUrl={installDatabase.view.source.requestedUrl}
+          dbUrl={/** @type {string} */ (installDatabase.view.source.requestedUrl)}
           activeFilter={installDatabase.effectiveFilter}
           showInstallLink={false}
           onClose={() => setInstallDbId(null)}
@@ -837,7 +869,7 @@ export default function App() {
 
       {filterTerms ? (
         <FilterTermsModal
-          key={termsDialog.key}
+          key={/** @type {OpenTerms} */ (termsDialog).key}
           intro={
             comparing
               ? 'Keep or exclude the terms of the compared databases in the FILTER they share.'
@@ -857,15 +889,15 @@ export default function App() {
                 ? filterInput
                 : termsTarget === 'main'
                   ? combinedFilters.shared.value
-                  : combinedFilters.overrides[termsTarget] ?? ''
+                  : combinedFilters.overrides[/** @type {string} */ (termsTarget)] ?? ''
           }
           sharedFilter={!comparing && isCombined && termsTarget !== 'main' ? combinedFilters.shared.value : undefined}
           matches={{
             kept: comparing
-              ? comparison.summary.files.total
+              ? /** @type {Comparison} */ (comparison).summary.files.total
               : isCombined
-                ? combinedView.resultCounts.files
-                : displayedInspection.activeFilter.resultCounts.files,
+                ? /** @type {CombinedView} */ (combinedView).resultCounts.files
+                : /** @type {FilteredInspection} */ (displayedInspection).activeFilter.resultCounts.files,
             total: loadedFileCount ?? 0,
             pending:
               loadedFileCount === null ||
@@ -874,9 +906,11 @@ export default function App() {
                 : inspection
                   ? filterPending
                   : combinedFilters !== debouncedCombinedFilters),
-            invalid: comparing ? comparison.hasFilterError : !isCombined && displayedInspection.activeFilter.hasError,
+            invalid: comparing
+              ? /** @type {Comparison} */ (comparison).hasFilterError
+              : !isCombined && /** @type {FilteredInspection} */ (displayedInspection).activeFilter.hasError,
           }}
-          search={termsDialog.search}
+          search={/** @type {OpenTerms} */ (termsDialog).search}
           onFilterChange={
             comparing
               ? model.compare.setFilter
@@ -884,7 +918,7 @@ export default function App() {
                 ? model.setFilterInput
                 : termsTarget === 'main'
                   ? model.setSharedFilter
-                  : (value) => model.setOwnFilter(termsTarget, value)
+                  : (value) => model.setOwnFilter(/** @type {string} */ (termsTarget), value)
           }
           onSearchChange={(search) => writeLinkAnchor(buildTermsAnchor(termsTarget === 'main' ? null : termsTarget, search))}
           onClose={closeTerms}
@@ -893,9 +927,9 @@ export default function App() {
 
       {explorerTree ? (
         <ExplorerModal
-          key={explorer.key}
+          key={/** @type {OpenExplorer} */ (explorer).key}
           tree={explorerTree}
-          initialPath={explorer.path}
+          initialPath={/** @type {OpenExplorer} */ (explorer).path}
           filtering={isFiltering}
           suspended={downloadErrorOpen}
           onLocationChange={handleExplorerLocation}

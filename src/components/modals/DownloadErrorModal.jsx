@@ -1,5 +1,8 @@
 import { useState } from 'react';
 
+/** @import { DownloadError } from '../../lib/downloads.js' */
+
+/** @param {DownloadError} error */
 function describeDownloadError(error) {
   const reason = error?.reason;
   const status = error?.status;
@@ -22,7 +25,7 @@ function describeDownloadError(error) {
   if (reason === 'http' && status === 429) {
     return { message: 'Too many requests. Try again later.', code: 429, copyable: false };
   }
-  if (reason === 'http' && status >= 500) {
+  if (reason === 'http' && /** @type {number} */ (status) >= 500) {
     return { message: 'This is usually temporary \u2014 try again later.', code: status, copyable: false };
   }
   if (reason === 'http') {
@@ -37,6 +40,7 @@ function describeDownloadError(error) {
   return { message: 'This file could not be downloaded directly in the browser.', code: null, copyable: true };
 }
 
+/** @param {{ error: DownloadError, onClose: () => void }} props */
 export default function DownloadErrorModal({ error, onClose }) {
   const [copied, setCopied] = useState(false);
   const url = error?.url || '';

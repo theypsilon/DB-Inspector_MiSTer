@@ -8,6 +8,7 @@ import ImagePreview from '../ui/ImagePreview.jsx';
  * @param {{ name: string, url: string, onClose: () => void }} props
  */
 export default function ImageViewerModal({ name, url, onClose }) {
+  /** @type {(event: KeyboardEvent) => void} */
   const handleKeyDown = useEffectEvent((event) => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
@@ -16,6 +17,7 @@ export default function ImageViewerModal({ name, url, onClose }) {
   });
 
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const listener = (event) => handleKeyDown(event);
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);

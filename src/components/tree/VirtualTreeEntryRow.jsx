@@ -4,6 +4,13 @@ import TreeEntryRow from './TreeEntryRow.jsx';
 import { buildVirtualRowStyle, getRowMeasurementKey, rowTagsHidden } from '../../lib/treeLayout.js';
 import { fitTagCount, getRowTags } from '../../lib/tagFit.js';
 
+/** @import { TagFitMetrics } from '../../lib/tagFit.js' */
+/** @import { ListedRow } from '../../lib/treeIndex.js' */
+/** @import { TreeScreen } from '../../lib/treeLayout.js' */
+/** @import { TreeEntryRowProps } from './TreeEntryRow.jsx' */
+
+/** What a row shows, whoever places it. @typedef {Omit<TreeEntryRowProps, 'containerRef' | 'virtualStyle'>} ShownRowProps */
+
 // A TreeEntryRow, or the bar of a run (RunRow), placed at its virtual offset, and drawn over its place
 // in the list with its part of the list's outline (see rowOutline). It reports its rendered height so
 // the list can replace the estimated height with the measured one. Keeping this apart from TreeEntryRow
@@ -21,11 +28,11 @@ import { fitTagCount, getRowTags } from '../../lib/tagFit.js';
  * @property {string} corners
  * @property {boolean} [trimTopGuide]
  * @property {boolean} [trimBottomGuide]
- * @property {import('../../lib/tagFit.js').TagFitMetrics | null} [tagFit]
- * @property {import('../../lib/treeLayout.js').TreeScreen} [screen] the screen the row is laid out for
+ * @property {TagFitMetrics | null} [tagFit]
+ * @property {TreeScreen} [screen] the screen the row is laid out for
  */
 const VirtualTreeEntryRow = memo(
-  /** @param {VirtualRowProps & Omit<import('./TreeEntryRow.jsx').TreeEntryRowProps, 'containerRef' | 'virtualStyle'>} props */
+  /** @param {VirtualRowProps & Omit<ShownRowProps, 'row'> & { row: ListedRow }} props */
   function VirtualTreeEntryRow({
   onHeightChange,
   virtualTop,
@@ -44,8 +51,8 @@ const VirtualTreeEntryRow = memo(
   const tagsHidden = rowTagsHidden(row, { narrow: screen !== 'wide', phone: screen === 'phone', detailsVisible, tagsExpanded: allTags });
   const tags = getRowTags(row);
   const tagsShown = useMemo(() => fitTagCount(tags, tagFit, row.depth), [tags, tagFit, row.depth]);
-  const rowRef = useRef(null);
-  const previousMeasurementSignatureRef = useRef(null);
+  const rowRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const previousMeasurementSignatureRef = useRef(/** @type {string | null} */ (null));
   const virtualStyle = useMemo(
     () =>
       buildVirtualRowStyle(virtualTop, {
@@ -97,7 +104,7 @@ const VirtualTreeEntryRow = memo(
 
   return (
     <TreeEntryRow
-      {...rowProps}
+      {.../** @type {ShownRowProps} */ (rowProps)}
       tagsShown={tagsShown}
       tagsHidden={tagsHidden}
       phone={screen === 'phone'}
